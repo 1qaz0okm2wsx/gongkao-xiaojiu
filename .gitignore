@@ -30,7 +30,12 @@ tools/7zip/
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
+*.db.bak
+*.sqlite
+*.sqlite3
 dev.db
+test.db
 .agent-lock
 
 # ===== 日志与临时文件 =====
@@ -38,6 +43,14 @@ dev.db
 .zwork/background/
 tmp/
 temp/
+
+# ===== 测试 / 构建缓存 =====
+coverage/
+.nyc_output/
+*.tsbuildinfo
+.eslintcache
+.vitest-tmp/
+.turbo/
 
 # ===== 编辑器 / 系统 =====
 .DS_Store
