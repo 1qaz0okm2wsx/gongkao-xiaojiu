@@ -1,7 +1,7 @@
 /**
  * db/client.ts — better-sqlite3 连接与初始化。
  *
- * - 数据库文件位于 app.getPath('userData')（Windows: %APPDATA%/公考刷题工作台/）。
+ * - 数据库文件位于 app.getPath('userData')（Windows: %APPDATA%/公考小究/）。
  * - 可用环境变量 GONGKAO_DB_PATH 覆盖（开发 / 测试用）。
  * - 首次启动执行内嵌 DDL 建表（幂等，CREATE TABLE IF NOT EXISTS）；
  *   若存在 drizzle-kit 生成的迁移目录则尝试走正式迁移，失败时回退内嵌 DDL。

@@ -1,8 +1,8 @@
 {
-  "name": "gongkao-practice-workbench",
-  "version": "0.1.0",
-  "description": "本地离线优先的公考/行测/申论刷题工作台（Electron + React + TypeScript 严格模式）",
-  "author": "GongKao Workbench Contributors",
+  "name": "gongkao-xiaojiu",
+  "version": "0.2.0",
+  "description": "公考小究 — 本地离线优先的公考/行测/申论刷题工作台（Electron + React + TypeScript 严格模式）",
+  "author": "公考小究 Contributors",
   "license": "MIT",
   "main": "out/main/index.js",
   "private": true,

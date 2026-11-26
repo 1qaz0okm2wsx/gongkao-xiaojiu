@@ -1,7 +1,7 @@
 # 应用标识（NSIS 安装包）
-appId: com.gongkao.workbench
-productName: 公考刷题工作台
-copyright: Copyright © 2026 GongKao Workbench
+appId: com.gongkao.xiaojiu
+productName: 公考小究
+copyright: Copyright © 2026 公考小究
 directories:
   output: release
   buildResources: build
@@ -34,10 +34,11 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: 公考刷题工作台
-  artifactName: 公考刷题工作台-${version}-${arch}-setup.${ext}
+  shortcutName: 公考小究
+  artifactName: 公考小究-${version}-${arch}-setup.${ext}
   # 卸载/升级不触碰用户数据（数据库、AI 密钥在 userData 目录）
   deleteAppDataOnUninstall: false
 
 # 数据（SQLite 数据库、AI 密钥）保存在系统 userData 目录：
-# Windows: %APPDATA%/公考刷题工作台/ 下，不在安装目录内，升级/卸载不丢数据。
+# Windows: %APPDATA%/公考小究/ 下，不在安装目录内，升级/卸载不丢数据。
+# 历史版本应用名为「公考刷题工作台」，主进程首次启动会自动从旧目录迁移数据（见 src/main/index.ts）。

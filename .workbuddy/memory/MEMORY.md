@@ -1,6 +1,7 @@
 # 公考小究 · 项目长期备忘
 
 ## 项目
+- 项目正式名称：**公考小究**（2026-11-26 由「公考刷题工作台」改名；旧数据目录 `%APPDATA%/公考刷题工作台` 由主进程 `migrateLegacyUserData()` 首启自动迁移到 `%APPDATA%/公考小究`）。package.json name=`gongkao-xiaojiu`，appId=`com.gongkao.xiaojiu`。
 - 应用目录：C://Users//lmh12//Desktop//公考小究//gongkao-app（Electron + React + TS 严格模式 + better-sqlite3 + Drizzle）。
 - 需求书：C://Users//lmh12//Desktop//公考小究//公考应用.txt（提示词 0–9 均已实现）。
 - 进度 / 改进队列：gongkao-app/PROGRESS.md、IMPROVEMENTS.md（每轮必须更新）。

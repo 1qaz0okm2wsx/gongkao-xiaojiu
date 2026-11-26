@@ -77,7 +77,7 @@ function Layout(): JSX.Element {
           className="flex items-center gap-2 px-4 py-4 text-left"
         >
           <FilePen size={22} className="text-blue-600" />
-          <span className="whitespace-nowrap text-[15px] font-semibold">公考刷题工作台</span>
+          <span className="whitespace-nowrap text-[15px] font-semibold">公考小究</span>
         </button>
         <nav className="flex-1 space-y-1 px-2 py-2">
           {NAV_ITEMS.map((item) => (

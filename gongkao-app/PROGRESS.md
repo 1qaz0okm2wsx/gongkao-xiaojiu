@@ -1,4 +1,4 @@
-# PROGRESS — 公考刷题工作台开发进度
+# PROGRESS — 公考小究开发进度
 
 > 本文件是持续开发任务的交接枢纽：每次任务开始先读它和 IMPROVEMENTS.md，结束前更新它。
 > 项目根目录：`C:\Users\lmh12\Desktop\公考小究\gongkao-app\`
@@ -26,7 +26,7 @@ npm run build       # electron-vite build，必须成功产出 out/
 - **本轮落地**：①**首页改版为「题库工作台」**——三张入口卡（快速练习 = 行测六模块混合 15 题一键开练 / 历年试卷 / 智能组卷）+「专项练习」知识树（新组件 `KnowledgeTree`：名称 | 已做/总题量 | 去练习，模块级走模块均衡组卷、知识点级走考点专项）+ 右栏练习历史（类型标签 + 继续做题 / 已完成）与四入口（预测分 / 错题 / 笔记 / 收藏）；`OverviewStats` 扩 `scoreEstimate / wrongCount / noteCount`。②**历年试卷页 `/papers`**——`paper:listSources`（按 source 聚合题量 / 平均难度 / 模块构成 / 做过次数 / 最高分 / 最近练习状态，会话按 `paper_config $.config.source` 匹配）+ `paper:startSource`（整卷开练：不抽样不洗牌，按行测模块顺序）。③**错题本页 `/wrongbook`**（页签 错题 / 收藏 / 笔记）——`analytics:knowledgeCounts` 与 `session:startByScope` 共用同一口径 SQL `knowledgeWhereSql`（wrong = 每题最近一次作答仍错，订正即移出；favorite = 收藏标记；note = 关联题目笔记），树行「N道 | 开始练习」。④**练习历史页 `/history`**（分页表格：名称 / 类型 / 开始时间 / 用时 / 得分 / 状态）。⑤考点目录页底部加「标准考点体系（参考）」（行测 / 申论可折叠树）。
 - **探索副作用（已如实告知用户）**：为查看做题页，在其账号下点开了 3 场未交卷练习（2026 国考行测行政执法卷、两场快速智能练习），均未作答未交卷，会以「继续做题」出现在其练习历史里；未点 交卷 / 进入考场 / 立即报名 / 购买，未改任何设置。
 - **测试**：catalogAnalytics 新增 2 用例（三种口径计数 + 订正移出；真题卷聚合）→ **118 tests**；四关全绿；`tools/preview-ui.mjs` 截图核验首页 / 历年试卷 / 错题本。
-- **打包**：`release/` 与 `release-current/` 的 `win-unpacked/resources/app.asar` 都会被外部进程占用（生成后不久即锁），**每次打包用全新的输出目录名**（本轮 `release-v2`），再把安装包复制回 `release/公考刷题工作台-0.1.0-x64-setup.exe`（94.5MB，23:09）；旧目录重启后可删。探索结束时 Edge 停在题库首页行测页签（未关闭、未新开标签页；知识点树停留在展开状态）。
+- **打包**：`release/` 与 `release-current/` 的 `win-unpacked/resources/app.asar` 都会被外部进程占用（生成后不久即锁），**每次打包用全新的输出目录名**（本轮 `release-v2`），再把安装包复制回 `release/公考小究-0.1.0-x64-setup.exe`（94.5MB，23:09）；旧目录重启后可删。探索结束时 Edge 停在题库首页行测页签（未关闭、未新开标签页；知识点树停留在展开状态）。
 
 最近二十六（2026-11-26 深夜，考点目录 + 得分分布 + 学习节奏轮）要点：
 - **调研**：用户指定的粉笔题库目录页（https://www.fenbi.com/spa/tiku/guide/catalog）实录——顶部分类宫格（公务员/事业单位/教师/银行招聘…，选中项白底蓝边）+「类型 / 筛选」下拉 + 「共 36 套」+ 试卷列表行（试卷名 + 难度 4.5）。该页是**套卷目录**（真题卷），不是知识点目录；据此把「考点维度」补成我们自己的产品能力：考点目录（模块 → 知识点 → 专项练习）。
@@ -37,13 +37,13 @@ npm run build       # electron-vite build，必须成功产出 out/
 - **新增④首页学习节奏**：`OverviewStats` 扩 `streakDays / todayAnswers / todaySessions`（`computeStreak` 纯函数：今天未学但昨天学过不算断），首页渐变条展示「N 天连续学习 + 今日作答/场次」；修「进行中会话答对数被染红」→ 未交卷用中性色。
 - **修复⑤native-setup ABI 残留**：旧 Node 副本存在但 ABI 不匹配（137 vs 127）只在 vitest 初始化炸；改为子进程真实加载校验后重下。
 - **工程链路**：本机 Electron 窗口起不来（无交互桌面，exit 3），新增 `tools/preview-ui.mjs`（静态服务 + 无头 Edge + 注入同形 window.api）核验构建产物布局：考点目录 / 专项弹窗 / 首页 / 做题页 / 结果页得分分布逐张截图确认；构建需把 TEMP/TMP 指向项目内（系统 Temp 被拒写导致 esbuild 报 Access is denied）。
-- **测试**：新增 `tests/catalogAnalytics.test.ts`（4 用例，真实 SQLite：考点聚合口径 / 申论主观口径 / 得分分布 / streak）+ analyticsHelpers 6 用例 + paperComposer 5 用例 → **116 tests**；四关全绿。安装包已重出：`release/公考刷题工作台-0.1.0-x64-setup.exe`（94.4MB，21:38）与解包目录 `release-current/win-unpacked`（asar 内已含 `subModuleCatalog` 新通道）。
+- **测试**：新增 `tests/catalogAnalytics.test.ts`（4 用例，真实 SQLite：考点聚合口径 / 申论主观口径 / 得分分布 / streak）+ analyticsHelpers 6 用例 + paperComposer 5 用例 → **116 tests**；四关全绿。安装包已重出：`release/公考小究-0.1.0-x64-setup.exe`（94.4MB，21:38）与解包目录 `release-current/win-unpacked`（asar 内已含 `subModuleCatalog` 新通道）。
 最近二十五（2026-11-26 晚，粉笔配置面板 + 报告模块正确率对标轮）要点：
 - **粉笔实录补充**（内置浏览器登录态）：①「快速练习」无配置面板，一键直接开始跨模块混合的「快速智能练习」（含资料分析题组）；②「智能组卷」卡片弹出极简层：「设置出题年份」不限/近5年/近10年 三选卡（选中白底蓝边+角标 ✓）+ 取消/生成试卷；③「自定义刷题」是**设置面板**（保存生效）：出题模式 做题/背题、出题年份 不限/近3年/近5年/近10年、地区筛选 不限/屏蔽、出题难度 = **正确率 0–100% 双滑块**、每组题量 统一题量/按考点设置 + 5/10/15/20/25/30/35/40 网格；④报告页「模块正确率」= **知识点掌握树**：模块行（蓝 chevron + 名称 | 总题数 | 答对 | 正确率 | 用时）可展开到二/三级考点行，同列结构；答错的题卡在解析流中带淡红底。
 - **落地①组卷年份过滤（全链路）**：ComposeConfig 五种模式均加 `yearFrom?`（shared/types）→ paperComposer 新增 filterByYear（年份未知题在启用筛选时排除；筛空/筛减均产 warning 不静默）→ composeConfigSchema 加 `composeYearFrom = z.number().int().min(1900).max(2100).optional()`（五处）→ ComposePage「出题年份」不限/近3年/近5年/近10年（近 N 年 = 当前年往前 N 个自然年，module_balance/difficulty_gradient/weakness 三模式生效）→ paperComposer.test 补 4 用例（过滤命中/筛空警告/不过滤含未知年份/难度梯度同样生效）。**99 tests**。
 - **落地②组卷页统一题量**（对标粉笔每组题量网格）：module_balance 新增 统一题量 5/10/15/20/25/30 快捷网格（一键设置全部行测模块，选中态高亮）+ 清空按钮，保留逐模块 ± 微调。
 - **落地③分析页知识点掌握树**（对标粉笔报告知识点树）：AnalysisPage 新增「模块与知识点掌握」板块（置于薄弱诊断之上）：模块行（chevron + 名称 | 已答 | 答对 | 正确率着色 | 平均用时）点击展开到 subModule 行（名称 + 正确率彩条 + N%·M 题，数据来自 subModuleHeatmap，答对数按 accuracy×answered 推算展示为 N%·M 题口径）；accuracyText 辅助函数解决 0% 透明色不可见问题。
-- **打包核验**：`npm run package` 重出 release/公考刷题工作台-0.1.0-x64-setup.exe（90.1MB，含新做题页）；用 `GONGKAO_DB_PATH` 临时库启动 win-unpacked 版 + CDP 截图核验：首页渲染 ✓、组卷页年份/统一题量 ✓、作答 2 题后分析页掌握树（模块行 + 展开到 subModule 行）✓；临时库已清理，未触碰真实用户数据。
+- **打包核验**：`npm run package` 重出 release/公考小究-0.1.0-x64-setup.exe（90.1MB，含新做题页）；用 `GONGKAO_DB_PATH` 临时库启动 win-unpacked 版 + CDP 截图核验：首页渲染 ✓、组卷页年份/统一题量 ✓、作答 2 题后分析页掌握树（模块行 + 展开到 subModule 行）✓；临时库已清理，未触碰真实用户数据。
 最近二十四（2026-11-26，粉笔网页版实录对标·做题页重构轮）要点：
 - **调研方式纠偏（重要）**：用户要求用其已登录的 Edge 看粉笔网页版。本轮先错误地关闭并重启了用户 Edge、又尝试复制配置启动自动化实例（Edge 158 对默认配置禁用 --remote-debugging-port），被用户严厉制止；**以后绝不能关闭/重启/新开用户的 Edge**（已存入记忆）。正确做法：用内置浏览器（用户自行登录）+ browser_tool 直接看。tools/edge-profile-launch.ps1 已删除；tools/edge-live.ps1 仅保留 shot（PrintWindow 截图，不动鼠标/键盘，最小化时无激活还原截完再最小化）。
 - **粉笔网页版做题页实录**（内置浏览器登录态，URL https://spa.fenbi.com/ti/exam/exercise/<paperId> → 交卷后 /ti/exam/solution/<paperId>）：整卷连续滚动、顶部固定 60px 白栏（返回 / 计时+暂停 / 标题 / 设置 / 下载 / 交卷）、页面底色 #F8F9FD、模块引导卡（淡蓝渐变 + 模块名（N题）+ 作答说明 + 右侧曲线水印）、题头「N. + 题型标签（#4775FE 字 / rgba(60,124,252,.04) 底 / 12px / 5px 10px / 4px 圆角）+ 右侧圆角方块图标按钮（标记/笔记/收藏）」、题干 16px/30px、选项 = 32px 圆形字母徽标（1px #E9EEF7 边、灰字）+ 16px 文本，选中徽标填充 #4775FE 白字；设置弹层 = 字号三档 Aa 分段控件 + 日间/夜间；夜间配色底 #121212 / 顶栏 #28292B；交卷确认「你还有题目未做完，确认交卷吗？」+ 胶囊按钮；报告页「得分数据」卡（难度 chip、我的得分 0/100 大号蓝字、总用时、最高分/平均分/击败考生小卡）+ 得分分布图；解析区 = 正确项绿圆圈 + 灰色信息条（正确答案 / 你的答案 / 全站正确率 / 答题用时 / 易错项）+ 解析 / 考点（蓝色胶囊）/ 来源 / 笔记（添加笔记）小节标题（双色调圆点图标）。

@@ -89,7 +89,7 @@ const MOCK = `
         case 'session:finish': return { sessionId: 's9', totalQuestions: 2, answeredCount: 1, correctCount: 1, totalTimeSeconds: 615 };
         case 'question:history': return { attempts: 3, correct: 2, topWrong: 'C', topWrongCount: 2 };
         case 'settings:get': return { value: null };
-        case 'app:info': return { info: { appVersion: '0.1.0', electronVersion: '33', nodeVersion: '20', sqliteVersion: '3.45', ftsAvailable: true, userDataPath: 'C:/Users/me/AppData/Roaming/公考刷题工作台' } };
+        case 'app:info': return { info: { appVersion: '0.2.0', electronVersion: '33', nodeVersion: '20', sqliteVersion: '3.45', ftsAvailable: true, userDataPath: 'C:/Users/me/AppData/Roaming/公考小究' } };
         case 'analytics:knowledgeCounts': return { rows: [
           { module: 'judgment', subModule: '图形推理', count: 12 }, { module: 'judgment', subModule: '逻辑判断', count: 9 },
           { module: 'verbal', subModule: '逻辑填空', count: 18 }, { module: 'verbal', subModule: '片段阅读', count: 11 },

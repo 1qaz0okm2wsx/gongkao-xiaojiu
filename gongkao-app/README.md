@@ -1,4 +1,4 @@
-# 公考刷题工作台（GongKao Practice Workbench）
+# 公考小究（GongKao Xiaojiu）
 
 本地离线优先的公考 / 行测 / 申论刷题工作台。前端交互参考粉笔电脑端做题界面（去除广告与冗余信息），题库自主可控、数据分析深度可定制。
 
@@ -31,7 +31,7 @@ npm run package      # 见下方「打包说明」
 
 ## 数据库位置
 
-- 安装版：`%APPDATA%/公考刷题工作台/gongkao.db`（Electron `app.getPath('userData')`），升级/卸载不丢数据。
+- 安装版：`%APPDATA%/公考小究/gongkao.db`（Electron `app.getPath('userData')`），升级/卸载不丢数据。
 - 开发/测试：可用环境变量 `GONGKAO_DB_PATH=/path/to/dev.db` 覆盖。
 - 首次启动自动建表（幂等 DDL，见 `src/main/db/client.ts`）；`src/main/db/migrations/` 内含 drizzle-kit 生成的迁移文件供后续升级。
 - 笔记全文搜索：FTS5 trigram 分词（中文子串可检索，≥3 字），更短关键词与旧库自动回退/迁移为 LIKE 语义。
@@ -99,14 +99,14 @@ src/main/db/migrations/  drizzle-kit 生成的迁移
 
 ```powershell
 . .\env.ps1        # 项目内隔离环境（npm/Electron/electron-builder 缓存全部落在 .cache/，不改系统环境）
-npm run package    # electron-vite build + electron-builder → release/公考刷题工作台-x.x.x-x64-setup.exe
+npm run package    # electron-vite build + electron-builder → release/公考小究-x.x.x-x64-setup.exe
 ```
 
 - `npmRebuild` 会自动把 better-sqlite3 按 Electron ABI 重建（走 prebuild-install 下载预编译包，本机无需 C++ 编译器）。
 - 双 ABI 说明：`scripts/native-setup.mjs` 保证 `build/Release/better_sqlite3.node` 为 Electron 版（开发运行/打包用），
   `build/Release/node/better_sqlite3.node` 为 Node 版（Vitest 用，打包时被 files 规则排除）。
 - 若 GitHub 证书链报 `unable to verify the first certificate`，env.ps1 已设 `NODE_USE_SYSTEM_CA=1`（Node 改用 Windows 系统证书库）。
-- 应用数据（SQLite、AI 密钥）在 `%APPDATA%/公考刷题工作台/`，升级/卸载不丢数据；开发态经 `app.setName` 与安装态共用同一目录。
+- 应用数据（SQLite、AI 密钥）在 `%APPDATA%/公考小究/`，升级/卸载不丢数据；开发态经 `app.setName` 与安装态共用同一目录。
 - 应用图标位于 `build/icon.png`（正式发布前建议替换为设计版图标）。
 
 ## 示例题库

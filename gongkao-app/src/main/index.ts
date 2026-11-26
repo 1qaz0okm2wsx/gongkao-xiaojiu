@@ -5,19 +5,48 @@
  * - IPC 在 app ready 前注册；数据库在首次调用时惰性初始化。
  */
 import { app, BrowserWindow, Menu, screen, shell } from 'electron';
+import { cpSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { registerIpcHandlers } from './ipc/register';
 import { closeDb } from './db/client';
 
 let mainWindow: BrowserWindow | null = null;
 
-// 统一应用名：开发态与安装态共用同一 userData 目录（%APPDATA%/公考刷题工作台），
+/** 应用显示名（窗口标题 / 任务栏 / userData 目录名） */
+const APP_NAME = '公考小究';
+/** 改名前的历史应用名，用于一次性迁移旧 userData 目录，避免升级后用户数据丢失 */
+const LEGACY_APP_NAMES = ['公考刷题工作台'] as const;
+
+// 统一应用名：开发态与安装态共用同一 userData 目录（%APPDATA%/公考小究），
 // 否则开发态会落到 package.json 的 name 目录，两边数据割裂。
-app.setName('公考刷题工作台');
+app.setName(APP_NAME);
 if (process.platform === 'win32') {
   // Windows 任务栏分组 / 通知归属（与 electron-builder.yml 的 appId 保持一致）
-  app.setAppUserModelId('com.gongkao.workbench');
+  app.setAppUserModelId('com.gongkao.xiaojiu');
 }
+
+/**
+ * 品牌改名后的数据迁移：新目录不存在、旧目录存在时整目录复制一次。
+ * 只在首次启动命中，之后新目录已存在即跳过，不会覆盖用户后续数据。
+ * 迁移失败不阻断启动（退化为“首次运行”，用户仍可手动导入备份数据库）。
+ */
+function migrateLegacyUserData(): void {
+  try {
+    const userData = app.getPath('userData');
+    if (existsSync(userData)) return;
+    for (const legacy of LEGACY_APP_NAMES) {
+      const legacyDir = path.join(path.dirname(userData), legacy);
+      if (!existsSync(legacyDir)) continue;
+      cpSync(legacyDir, userData, { recursive: true, errorOnExist: false });
+      console.log(`[migrate] 旧数据目录已迁移：${legacyDir} -> ${userData}`);
+      return;
+    }
+  } catch (error) {
+    console.error('[migrate] 旧数据目录迁移失败（不影响启动）：', error);
+  }
+}
+
+migrateLegacyUserData();
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
@@ -69,7 +98,7 @@ function createWindow(): void {
     minHeight: Math.min(640, height),
     show: false,
     autoHideMenuBar: true,
-    title: '公考刷题工作台',
+    title: APP_NAME,
     backgroundColor: '#f1f5f9',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),

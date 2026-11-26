@@ -1,4 +1,4 @@
-# PROGRESS — 公考刷题工作台开发进度
+# PROGRESS — 公考小究开发进度
 
 > 本文件是持续开发任务的交接枢纽：每次任务开始先读它和 IMPROVEMENTS.md，结束前更新它。
 > 项目根目录：`C:\Users\lmh12\Desktop\公考小究\gongkao-app\`
@@ -20,7 +20,7 @@ npm run build       # electron-vite build，必须成功产出 out/
 - **落地①组卷年份过滤（全链路）**：ComposeConfig 五种模式均加 `yearFrom?`（shared/types）→ paperComposer 新增 filterByYear（年份未知题在启用筛选时排除；筛空/筛减均产 warning 不静默）→ composeConfigSchema 加 `composeYearFrom = z.number().int().min(1900).max(2100).optional()`（五处）→ ComposePage「出题年份」不限/近3年/近5年/近10年（近 N 年 = 当前年往前 N 个自然年，module_balance/difficulty_gradient/weakness 三模式生效）→ paperComposer.test 补 4 用例（过滤命中/筛空警告/不过滤含未知年份/难度梯度同样生效）。**99 tests**。
 - **落地②组卷页统一题量**（对标粉笔每组题量网格）：module_balance 新增 统一题量 5/10/15/20/25/30 快捷网格（一键设置全部行测模块，选中态高亮）+ 清空按钮，保留逐模块 ± 微调。
 - **落地③分析页知识点掌握树**（对标粉笔报告知识点树）：AnalysisPage 新增「模块与知识点掌握」板块（置于薄弱诊断之上）：模块行（chevron + 名称 | 已答 | 答对 | 正确率着色 | 平均用时）点击展开到 subModule 行（名称 + 正确率彩条 + N%·M 题，数据来自 subModuleHeatmap，答对数按 accuracy×answered 推算展示为 N%·M 题口径）；accuracyText 辅助函数解决 0% 透明色不可见问题。
-- **打包核验**：`npm run package` 重出 release/公考刷题工作台-0.1.0-x64-setup.exe（90.1MB，含新做题页）；用 `GONGKAO_DB_PATH` 临时库启动 win-unpacked 版 + CDP 截图核验：首页渲染 ✓、组卷页年份/统一题量 ✓、作答 2 题后分析页掌握树（模块行 + 展开到 subModule 行）✓；临时库已清理，未触碰真实用户数据。
+- **打包核验**：`npm run package` 重出 release/公考小究-0.1.0-x64-setup.exe（90.1MB，含新做题页）；用 `GONGKAO_DB_PATH` 临时库启动 win-unpacked 版 + CDP 截图核验：首页渲染 ✓、组卷页年份/统一题量 ✓、作答 2 题后分析页掌握树（模块行 + 展开到 subModule 行）✓；临时库已清理，未触碰真实用户数据。
 最近二十四（2026-11-26，粉笔网页版实录对标·做题页重构轮）要点：
 - **调研方式纠偏（重要）**：用户要求用其已登录的 Edge 看粉笔网页版。本轮先错误地关闭并重启了用户 Edge、又尝试复制配置启动自动化实例（Edge 158 对默认配置禁用 --remote-debugging-port），被用户严厉制止；**以后绝不能关闭/重启/新开用户的 Edge**（已存入记忆）。正确做法：用内置浏览器（用户自行登录）+ browser_tool 直接看。tools/edge-profile-launch.ps1 已删除；tools/edge-live.ps1 仅保留 shot（PrintWindow 截图，不动鼠标/键盘，最小化时无激活还原截完再最小化）。
 - **粉笔网页版做题页实录**（内置浏览器登录态，URL https://spa.fenbi.com/ti/exam/exercise/<paperId> → 交卷后 /ti/exam/solution/<paperId>）：整卷连续滚动、顶部固定 60px 白栏（返回 / 计时+暂停 / 标题 / 设置 / 下载 / 交卷）、页面底色 #F8F9FD、模块引导卡（淡蓝渐变 + 模块名（N题）+ 作答说明 + 右侧曲线水印）、题头「N. + 题型标签（#4775FE 字 / rgba(60,124,252,.04) 底 / 12px / 5px 10px / 4px 圆角）+ 右侧圆角方块图标按钮（标记/笔记/收藏）」、题干 16px/30px、选项 = 32px 圆形字母徽标（1px #E9EEF7 边、灰字）+ 16px 文本，选中徽标填充 #4775FE 白字；设置弹层 = 字号三档 Aa 分段控件 + 日间/夜间；夜间配色底 #121212 / 顶栏 #28292B；交卷确认「你还有题目未做完，确认交卷吗？」+ 胶囊按钮；报告页「得分数据」卡（难度 chip、我的得分 0/100 大号蓝字、总用时、最高分/平均分/击败考生小卡）+ 得分分布图；解析区 = 正确项绿圆圈 + 灰色信息条（正确答案 / 你的答案 / 全站正确率 / 答题用时 / 易错项）+ 解析 / 考点（蓝色胶囊）/ 来源 / 笔记（添加笔记）小节标题（双色调圆点图标）。

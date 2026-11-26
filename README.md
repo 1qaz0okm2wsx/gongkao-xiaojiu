@@ -1,4 +1,4 @@
-# 公考刷题工作台（GongKao Practice Workbench）
+# 公考小究（GongKao Xiaojiu）
 
 本地离线优先的公务员考试刷题桌面应用。前端交互参考粉笔电脑端做题界面（去除广告与冗余信息），题库自主可控、数据分析深度可定制。
 
@@ -55,7 +55,7 @@ npm run package      # 构建 + electron-builder 打 Windows NSIS 安装包
 
 ## 数据存放位置
 
-- 安装版：`%APPDATA%/公考刷题工作台/gongkao.db`（Electron `app.getPath('userData')`），升级/卸载不丢数据。
+- 安装版：`%APPDATA%/公考小究/gongkao.db`（Electron `app.getPath('userData')`），升级/卸载不丢数据。
 - 开发/测试：可用环境变量 `GONGKAO_DB_PATH=/path/to/dev.db` 覆盖。
 - 首次启动自动建表（幂等 DDL，见 `src/main/db/client.ts`）；`src/main/db/migrations/` 存放 drizzle-kit 生成的迁移文件供后续升级。
 - 笔记全文搜索：FTS5 trigram 分词（中文子串可检索，≥3 字），更短关键词与旧库自动回退/迁移到 LIKE 语义。
