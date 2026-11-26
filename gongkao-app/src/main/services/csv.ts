@@ -1,0 +1,434 @@
+/**
+ * services/csv.ts — 零依赖 CSV 解析（RFC 4180 子集：支持引号包裹、转义引号、CRLF）。
+ * 并提供常见题库 CSV 列名到标准字段的别名映射。
+ */
+import type { QuestionImportDto, QuestionType, CognitiveLevel } from '@shared/types';
+import { QUESTION_TYPES, EXAM_MODULES, COGNITIVE_LEVELS } from '@shared/types';
+
+export const STANDARD_FIELDS = [
+  'type',
+  'stem',
+  'option_a',
+  'option_b',
+  'option_c',
+  'option_d',
+  'option_e',
+  'option_f',
+  'correct_answer',
+  'explanation',
+  'module',
+  'sub_module',
+  'difficulty',
+  'source',
+  'year',
+  'cognitive_level',
+  'material',
+  'group_id',
+  'tags'
+] as const;
+export type StandardField = (typeof STANDARD_FIELDS)[number];
+
+/** 常见别名 -> 标准字段 */
+const FIELD_ALIASES: Record<string, StandardField> = {
+  题目类型: 'type',
+  题型: 'type',
+  type: 'type',
+  题干: 'stem',
+  题目: 'stem',
+  question: 'stem',
+  stem: 'stem',
+  选项a: 'option_a',
+  '选项a.': 'option_a',
+  选项甲: 'option_a',
+  optiona: 'option_a',
+  'option_a': 'option_a',
+  'a': 'option_a',
+  选项b: 'option_b',
+  选项乙: 'option_b',
+  optionb: 'option_b',
+  'option_b': 'option_b',
+  'b': 'option_b',
+  选项c: 'option_c',
+  optionc: 'option_c',
+  'option_c': 'option_c',
+  'c': 'option_c',
+  选项d: 'option_d',
+  optiond: 'option_d',
+  'option_d': 'option_d',
+  'd': 'option_d',
+  选项e: 'option_e',
+  'option_e': 'option_e',
+  选项f: 'option_f',
+  'option_f': 'option_f',
+  答案: 'correct_answer',
+  正确答案: 'correct_answer',
+  answer: 'correct_answer',
+  correct_answer: 'correct_answer',
+  解析: 'explanation',
+  答案解析: 'explanation',
+  explanation: 'explanation',
+  模块: 'module',
+  模块分类: 'module',
+  module: 'module',
+  二级考点: 'sub_module',
+  知识点: 'sub_module',
+  sub_module: 'sub_module',
+  考点: 'sub_module',
+  难度: 'difficulty',
+  difficulty: 'difficulty',
+  来源: 'source',
+  年份地区试卷: 'source',
+  source: 'source',
+  年份: 'year',
+  year: 'year',
+  认知层级: 'cognitive_level',
+  cognitive_level: 'cognitive_level',
+  材料: 'material',
+  题组材料: 'material',
+  material: 'material',
+  题组: 'group_id',
+  题组id: 'group_id',
+  group_id: 'group_id',
+  标签: 'tags',
+  tags: 'tags'
+};
+
+export function suggestMapping(headers: readonly string[]): Record<string, string> {
+  const mapping: Record<string, string> = {};
+  for (const header of headers) {
+    const key = header.trim().toLowerCase().replace(/\s+/g, '');
+    const field = FIELD_ALIASES[key];
+    if (field !== undefined) {
+      mapping[header] = field;
+    }
+  }
+  return mapping;
+}
+
+/** 解析单条 CSV 行文本（处理引号内逗号/换行/双引号转义） */
+export function parseCsv(text: string): string[][] {
+  // 剥离 UTF-8 BOM：Windows 记事本保存的 CSV 首列会被 \uFEFF 污染，导致列映射失配
+  const normalized = text.startsWith('\uFEFF') ? text.slice(1) : text;
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+  let i = 0;
+  const pushField = (): void => {
+    row.push(field);
+    field = '';
+  };
+  const pushRow = (): void => {
+    pushField();
+    // 跳过完全空行
+    if (!(row.length === 1 && row[0] !== undefined && row[0].trim() === '')) {
+      rows.push(row);
+    }
+    row = [];
+  };
+
+  while (i < normalized.length) {
+    const ch = normalized[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        const next = normalized[i + 1];
+        if (next === '"') {
+          field += '"';
+          i += 2;
+          continue;
+        }
+        inQuotes = false;
+        i += 1;
+        continue;
+      }
+      field += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+      i += 1;
+      continue;
+    }
+    if (ch === ',') {
+      pushField();
+      i += 1;
+      continue;
+    }
+    if (ch === '\r') {
+      if (normalized[i + 1] === '\n') i += 1;
+      pushRow();
+      i += 1;
+      continue;
+    }
+    if (ch === '\n') {
+      pushRow();
+      i += 1;
+      continue;
+    }
+    field += ch;
+    i += 1;
+  }
+  if (field.length > 0 || row.length > 0) pushRow();
+  return rows;
+}
+
+function parseType(raw: string): QuestionType | null {
+  const v = raw.trim().toLowerCase();
+  const map: Record<string, QuestionType> = {
+    单选: 'single_choice',
+    单选题: 'single_choice',
+    single: 'single_choice',
+    single_choice: 'single_choice',
+    多选: 'multiple_choice',
+    多选题: 'multiple_choice',
+    multiple: 'multiple_choice',
+    multiple_choice: 'multiple_choice',
+    判断: 'true_false',
+    判断题: 'true_false',
+    true_false: 'true_false',
+    填空: 'fill_blank',
+    填空题: 'fill_blank',
+    fill_blank: 'fill_blank',
+    主观: 'subjective',
+    主观题: 'subjective',
+    subjective: 'subjective',
+    申论: 'essay',
+    申论题: 'essay',
+    essay: 'essay'
+  };
+  return map[v] ?? null;
+}
+
+function parseModule(raw: string): ExamModuleOrThrow | null {
+  const v = raw.trim();
+  const direct = (EXAM_MODULES as readonly string[]).includes(v) ? (v as ExamModuleOrThrow) : null;
+  if (direct !== null) return direct;
+  const labelMap: Record<string, string> = {
+    言语理解: 'verbal',
+    数量关系: 'quantitative',
+    判断推理: 'judgment',
+    资料分析: 'data_analysis',
+    常识判断: 'common_knowledge',
+    政治理论: 'political_theory'
+  };
+  const mapped = labelMap[v];
+  if (mapped !== undefined && (EXAM_MODULES as readonly string[]).includes(mapped)) {
+    return mapped as ExamModuleOrThrow;
+  }
+  return null;
+}
+type ExamModuleOrThrow = (typeof EXAM_MODULES)[number];
+
+function parseCognitive(raw: string): CognitiveLevel | null {
+  const v = raw.trim();
+  const labelMap: Record<string, string> = {
+    识记: 'remember',
+    理解: 'understand',
+    应用: 'apply',
+    分析: 'analyze'
+  };
+  const candidate = (COGNITIVE_LEVELS as readonly string[]).includes(v)
+    ? v
+    : (labelMap[v] ?? null);
+  if (candidate !== null && (COGNITIVE_LEVELS as readonly string[]).includes(candidate)) {
+    return candidate as CognitiveLevel;
+  }
+  return null;
+}
+
+export interface CsvToDtoResult {
+  rows: QuestionImportDto[];
+  errors: { index: number; reason: string }[];
+}
+
+/**
+ * 将 CSV 行（已按 mapping 映射为标准字段）转换为导入 DTO。
+ * mapping: CSV 列名 -> StandardField
+ */
+export function csvRowsToDtos(
+  rows: readonly string[][],
+  mapping: Readonly<Record<string, string>>
+): CsvToDtoResult {
+  const result: CsvToDtoResult = { rows: [], errors: [] };
+  if (rows.length === 0) return result;
+  const headers = rows[0];
+  if (headers === undefined) return result;
+
+  for (let i = 1; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (row === undefined) continue;
+    const record: Record<string, string> = {};
+    for (let c = 0; c < headers.length; c += 1) {
+      const header = headers[c];
+      const cell = row[c] ?? '';
+      if (header === undefined) continue;
+      const field = mapping[header];
+      if (field === undefined) continue;
+      record[field] = cell;
+    }
+    try {
+      const dto = recordToDto(record);
+      result.rows.push(dto);
+    } catch (error) {
+      result.errors.push({
+        index: i - 1,
+        reason: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+  return result;
+}
+
+/** 将一条标准字段记录转换为 DTO；缺失必填字段时抛错 */
+export function recordToDto(record: Readonly<Record<string, string>>): QuestionImportDto {
+  const stem = (record['stem'] ?? '').trim();
+  if (stem.length === 0) throw new Error('题干为空');
+
+  const typeRaw = parseType(record['type'] ?? '');
+  if (typeRaw === null) throw new Error(`无法识别题型: ${record['type'] ?? '(空)'}`);
+
+  const moduleRaw = parseModule(record['module'] ?? '');
+  if (moduleRaw === null) throw new Error(`无法识别模块: ${record['module'] ?? '(空)'}`);
+
+  const answerRaw = (record['correct_answer'] ?? '').trim();
+  if (answerRaw.length === 0) throw new Error('正确答案为空');
+
+  const options: Record<string, string> = {};
+  const optionLetters = ['a', 'b', 'c', 'd', 'e', 'f'] as const;
+  for (const letter of optionLetters) {
+    const content = record[`option_${letter}`];
+    if (content !== undefined && content.trim().length > 0) {
+      options[letter.toUpperCase()] = content.trim();
+    }
+  }
+
+  const isChoice = typeRaw === 'single_choice' || typeRaw === 'multiple_choice';
+  if (isChoice && Object.keys(options).length < 2) {
+    throw new Error('选择题至少需要 2 个选项');
+  }
+
+  let correctAnswer: string | string[];
+  if (isChoice) {
+    const letters = answerRaw
+      .toUpperCase()
+      .split(/[\s、,，/+|]+/)
+      .map((s) => s.trim())
+      .filter((s) => /^[A-H]$/.test(s));
+    if (letters.length === 0) throw new Error(`无法从答案中识别选项字母: ${answerRaw}`);
+    correctAnswer = typeRaw === 'single_choice' ? letters[0] ?? 'A' : letters.sort();
+  } else {
+    correctAnswer = answerRaw;
+  }
+
+  const difficultyRaw = record['difficulty'];
+  let difficulty: number | undefined;
+  if (difficultyRaw !== undefined && difficultyRaw.trim().length > 0) {
+    const d = Number.parseInt(difficultyRaw, 10);
+    if (Number.isFinite(d) && d >= 1 && d <= 5) difficulty = d;
+  }
+
+  const yearRaw = record['year'];
+  let year: number | null = null;
+  if (yearRaw !== undefined && yearRaw.trim().length > 0) {
+    const y = Number.parseInt(yearRaw, 10);
+    if (Number.isFinite(y)) year = y;
+  }
+
+  const tags = (record['tags'] ?? '')
+    .split(/[;；|、]/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+
+  const dto: QuestionImportDto = {
+    type: typeRaw,
+    stem,
+    options: isChoice ? options : undefined,
+    correctAnswer,
+    explanation: record['explanation'] ?? '',
+    module: moduleRaw,
+    subModule: record['sub_module'] ?? '',
+    difficulty,
+    source: record['source'] ?? '',
+    year,
+    cognitiveLevel: parseCognitive(record['cognitive_level'] ?? '') ?? undefined,
+    material: record['material'],
+    groupId: record['group_id'],
+    tags: tags.length > 0 ? tags : undefined
+  };
+  return dto;
+}
+
+/** JSON 导入校验：结构合法返回 DTO，否则抛错（错误信息含下标） */
+export function jsonValueToDto(value: unknown, index: number): QuestionImportDto {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error(`第 ${index} 条不是对象`);
+  }
+  const record = value as Record<string, unknown>;
+  const stem = record['stem'];
+  if (typeof stem !== 'string' || stem.trim().length === 0) {
+    throw new Error(`第 ${index} 条题干为空`);
+  }
+  const type = record['type'];
+  if (typeof type !== 'string' || !(QUESTION_TYPES as readonly string[]).includes(type)) {
+    throw new Error(`第 ${index} 条题型不合法: ${String(type)}`);
+  }
+  const module = record['module'];
+  if (typeof module !== 'string' || !(EXAM_MODULES as readonly string[]).includes(module)) {
+    throw new Error(`第 ${index} 条模块不合法: ${String(module)}`);
+  }
+  const rawAnswer = record['correctAnswer'];
+  let correctAnswer: string | string[];
+  if (typeof rawAnswer === 'string') {
+    correctAnswer = rawAnswer;
+  } else if (
+    Array.isArray(rawAnswer) &&
+    rawAnswer.every((s) => typeof s === 'string')
+  ) {
+    correctAnswer = rawAnswer as string[];
+  } else {
+    throw new Error(`第 ${index} 条正确答案不合法`);
+  }
+
+  const rawOptions = record['options'];
+  let options: Record<string, string> | undefined;
+  if (typeof rawOptions === 'object' && rawOptions !== null && !Array.isArray(rawOptions)) {
+    options = {};
+    for (const [k, v] of Object.entries(rawOptions)) {
+      if (typeof v === 'string') options[k] = v;
+    }
+  }
+
+  const rawTags = record['tags'];
+  const tags = Array.isArray(rawTags)
+    ? rawTags.filter((s): s is string => typeof s === 'string')
+    : undefined;
+
+  const difficulty = record['difficulty'];
+  const year = record['year'];
+  const cognitive = record['cognitiveLevel'];
+  const dto: QuestionImportDto = {
+    type: type as QuestionType,
+    stem,
+    options,
+    correctAnswer,
+    explanation:
+      typeof record['explanation'] === 'string' ? record['explanation'] : '',
+    module: module as (typeof EXAM_MODULES)[number],
+    subModule: typeof record['subModule'] === 'string' ? record['subModule'] : '',
+    difficulty:
+      typeof difficulty === 'number' && difficulty >= 1 && difficulty <= 5
+        ? difficulty
+        : undefined,
+    source: typeof record['source'] === 'string' ? record['source'] : '',
+    year: typeof year === 'number' ? year : null,
+    cognitiveLevel:
+      typeof cognitive === 'string' && (COGNITIVE_LEVELS as readonly string[]).includes(cognitive)
+        ? (cognitive as CognitiveLevel)
+        : undefined,
+    material: typeof record['material'] === 'string' ? record['material'] : undefined,
+    groupId: typeof record['groupId'] === 'string' ? record['groupId'] : undefined,
+    tags
+  };
+  return dto;
+}

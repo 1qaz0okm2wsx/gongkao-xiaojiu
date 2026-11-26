@@ -1,0 +1,328 @@
+@定时任务 按照公考应用.txt执行任务，不要停下，每半个小时执行次，但是任务执行完成后自动运行五分钟后自动执行继续完善的任务，完善项目的要求（强制记住代码是不可能没有问题的，只有越来越完美的，所以你就是要找出不完美的地方，将项目变得更加完美）
+
+## 提示词 0：项目总纲（先发给模型建立全局认知）
+
+```
+你是一名资深 Electron + TypeScript 桌面端架构师。我要开发一个 Windows 桌面刷题应用，前端交互和视觉参考“粉笔电脑端做题界面”，但**去除广告**，并且完全本地优先。
+
+【核心定位】
+- 不是在线教育平台的复刻，而是一个**本地离线优先、题库自主可控、数据分析深度可定制**的公考/行测/申论刷题工作台。
+- 支持上传题目、查重入库、历年真题导入后按模块智能组卷、做题后输出模块正确率与薄弱诊断、AI 辅助分析并生成专题练习、行测与申论笔记。
+
+【技术栈硬性要求】
+- Electron（最新稳定版）+ React 18+ + TypeScript **严格模式**（strict: true，禁止 any，禁止 @ts-ignore，除非注释说明原因）。
+- 构建工具：electron-vite 或 electron-forge + Vite。渲染进程与主进程分别配置 tsconfig。
+- 状态管理：Zustand 或 Redux Toolkit（优先 Zustand，轻量）。
+- 本地数据库：SQLite（better-sqlite3 或 sql.js）+ Drizzle ORM / Kysely（类型安全）。禁止在渲染进程直接操作文件系统，所有数据库读写通过 IPC 走主进程。
+- IPC：必须使用**类型安全的 IPC 契约**，推荐参考 @number10/create-electron-ipc 的模式（invoke / event / broadcast 全部有类型定义），preload 通过 contextBridge 暴露窄接口，禁止直接暴露 ipcRenderer。
+- UI：TailwindCSS + shadcn/ui 或 Radix Primitives。图表使用 Recharts 或 ECharts。
+- Markdown / 富文本：笔记区域使用 TipTap 或 Milkdown，支持 Markdown 与富文本切换。
+- 打包：electron-builder，目标 Windows x64 NSIS 安装包。
+
+【严格模式附加约束】
+- 主进程 tsconfig 的 lib 只包含 ES2022 + Node 类型；渲染进程 tsconfig 的 lib 包含 DOM + ES2022。两者分开，禁止混用。
+- 所有 IPC 通道的入参和返回值必须有显式类型；主进程对每一条 IPC 消息做运行时校验（Zod），不信任渲染进程传来的任何数据。
+- React StrictMode 开启。所有注册 IPC 监听器的 useEffect 必须返回清理函数，防止 StrictMode 双调用导致监听器泄漏。
+- 禁止在渲染进程使用 Node.js API；需要文件对话框、剪贴板、数据库等能力时，一律通过 preload 暴露的类型化 API。
+
+请先不要写代码。用 300 字以内确认你对以上约束的理解，并指出你认为在后续开发中最容易违反严格模式的两处地方。
+```
+
+
+## 提示词 1：数据模型与数据库 Schema（地基）
+
+```
+请为这个应用设计完整的 SQLite 数据库 Schema，使用 TypeScript 类型 + Drizzle ORM 的 schema 定义（或等价类型安全方案）。要求：
+
+【实体与关系】
+1. questions（题目主表）：
+   - id (uuid/text), type (single_choice | multiple_choice | true_false | fill_blank | subjective | essay)
+   - stem (题干，支持 Markdown/LaTeX), options (JSON，仅选择题), correct_answer (text/JSON)
+   - explanation (解析), module (行测模块枚举：verbal / quantitative / judgment / data_analysis / common_knowledge / political_theory；申论单独枚举)
+   - sub_module (二级考点/知识点标签，text)
+   - difficulty (1–5 整数), source (来源：年份+地区+试卷名), year (整数，可空)
+   - cognitive_level (识记/理解/应用/分析，枚举，可空)
+   - created_at, updated_at
+   - fingerprint (text, unique，用于查重)
+
+2. question_tags（多对多标签表）：question_id, tag_id。tags 表含 name, category。
+
+3. practice_sessions（练习/模考会话）：
+   - id, mode (sequential | random | adaptive | paper | special_drill)
+   - paper_config (JSON，组卷参数快照), started_at, finished_at
+   - total_questions, answered_count, correct_count, total_time_seconds
+
+4. answer_records（逐题答题记录）：
+   - id, session_id, question_id, user_answer, is_correct, time_spent_seconds
+   - error_reason_tag (text，错因标签，可空：审题失误/知识点遗忘/计算错误/方法不当/时间不足/蒙对等)
+   - marked_uncertain (boolean，不确定标记), marked_favorite (boolean，收藏)
+   - redo_count (整数，二刷次数), last_redo_at
+
+5. notes（笔记）：
+   - id, target_type (question | module | essay_material | free)
+   - target_id (可空，关联题目或模块)
+   - title, content_markdown (text), content_json (TipTap JSON，用于富文本还原)
+   - created_at, updated_at
+
+6. essay_drafts（申论草稿/作答）：
+   - id, question_id, draft_content (text), ai_feedback (text，可空), self_assessment_score (整数，可空), created_at
+
+7. ai_analyses（AI 分析记录）：
+   - id, scope (session | module | global), input_snapshot (JSON), output_markdown (text), model_used, created_at
+
+8. special_drills（专题练习）：
+   - id, title, target_module, target_tags (JSON), question_ids (JSON), generated_by (ai | rule), status (pending | in_progress | completed), created_at
+
+【要求】
+- 给出完整的 Drizzle schema 代码，包含 relations 定义。
+- 给出所有 TypeScript 枚举类型（用 as const 对象 + 推导类型，而不是 enum，便于 IPC 序列化）。
+- 为 answer_records 设计合适的复合索引，使“按模块统计正确率”“按错因统计”“按时间段查询”都能高效执行。
+- 说明指纹（fingerprint）的生成策略：建议对题干归一化后取 SHA-256，归一化规则包括去除首尾空白、统一标点符号、去除题号前缀。
+
+只输出 schema 代码和索引说明，不要写 UI 代码。
+```
+
+
+## 提示词 2：项目脚手架与目录结构
+
+```
+请生成完整的 Electron + React + TypeScript 严格模式项目脚手架。要求：
+
+【目录结构】
+src/
+├── main/
+│   ├── index.ts                 # 主进程入口，窗口创建
+│   ├── ipc/
+│   │   ├── contract.ts          # 所有 IPC 通道的请求/响应类型
+│   │   ├── handlers/            # 每个领域一个 handler 文件
+│   │   └── register.ts          # 统一注册所有 handler
+│   ├── db/
+│   │   ├── schema.ts            # 提示词 1 的 Drizzle schema
+│   │   ├── migrations/
+│   │   └── client.ts            # better-sqlite3 连接
+│   └── services/                # 组卷、分析、AI 调用等纯逻辑
+├── preload/
+│   └── index.ts                 # contextBridge 暴露窄 API
+├── renderer/
+│   ├── src/
+│   │   ├── App.tsx
+│   │   ├── routes/              # 题库 / 练习 / 分析 / 笔记 / 设置
+│   │   ├── components/
+│   │   │   ├── practice/        # 答题区、答题卡、计时器、解析面板
+│   │   │   ├── analysis/        # 正确率图表、雷达图、薄弱诊断卡
+│   │   │   └── common/
+│   │   ├── stores/              # Zustand stores
+│   │   ├── lib/ipc.ts           # 渲染进程侧的类型安全 IPC 封装
+│   │   └── styles/
+│   └── index.html
+└── shared/                      # 主/渲染共享的类型与常量
+    ├── types.ts
+    └── constants.ts
+
+【IPC 契约示例（必须照此风格实现）】
+- 定义 `type IpcContract = { 'question:list': { req: ListQuestionsReq; res: ListQuestionsRes }; ... }`
+- preload 暴露 `window.api.invoke<K extends keyof IpcContract>(channel: K, payload: IpcContract[K]['req']): Promise<IpcContract[K]['res']>`
+- 主进程 handler 的签名与契约严格对齐。
+- 所有 IPC 入参在主进程用 Zod schema 校验。
+
+【package.json 脚本】
+- dev, build, typecheck, lint, format, package (electron-builder), db:generate, db:migrate。
+
+请输出所有配置文件内容（tsconfig.main.json、tsconfig.renderer.json、electron.vite.config.ts、package.json 关键字段），以及 IPC 契约和 preload 的完整代码。确保 `strict: true`，`noUncheckedIndexedAccess: true`。
+```
+
+
+## 提示词 3：题库管理与导入查重
+
+```
+实现“题库管理”模块，包含以下功能，全部通过类型安全 IPC 与主进程交互：
+
+【功能清单】
+1. 题目导入：
+   - 支持 JSON（首选）和 CSV 格式批量导入。JSON 结构遵循 shared/types 中的 QuestionImportDto。
+   - 导入向导：选择文件 → 预览前 5 条 → 映射字段（如果 CSV 列名与标准字段不一致）→ 查重 → 确认入库。
+   - 主进程使用流式/分批处理，避免大文件阻塞 UI；每批 200 条，通过 event 向渲染进程推送进度。
+
+2. 查重：
+   - 以 fingerprint 为唯一键。导入时对每道题计算 fingerprint，已存在则标记为“重复”，提供“跳过 / 覆盖 / 作为新题保留”三种策略。
+   - 提供一个“全库查重”按钮，扫描现有 questions 表中 fingerprint 相同的记录，展示合并/删除建议。
+
+3. 题目浏览与搜索：
+   - 左侧模块树（行测模块 + 申论 + 自定义标签），右侧题目列表（分页/虚拟滚动）。
+   - 支持按 type、difficulty、year、module、sub_module、tag、是否有笔记/错题标记 组合筛选。
+   - 点击题目打开详情抽屉/详情页，展示题干、选项、答案、解析、历史答题记录、笔记。
+
+4. 题目编辑：
+   - 表单支持 Markdown + LaTeX 预览（使用 react-markdown + remark-math + rehype-katex）。
+   - 选项编辑支持动态增删，正确答案可视化选择。
+   - 保存前做完整性校验：题干非空、选择题至少 2 个选项且有且仅有一个（单选）或至少一个（多选）正确答案。
+
+5. 查重指纹规则（在主进程 services 中实现）：
+   - 题干归一化：trim → 去除首尾题号（如“1.”“（1）”“第1题”）→ 连续空白压缩为单个空格 → 全角标点统一为半角（可选，建议保留原始但用于指纹时统一）。
+   - 对归一化题干做 SHA-256，十六进制输出。
+   - 若题干相同但选项不同，仍视为重复（题干是题目身份的核心）。
+
+请输出：IPC 契约中 question 相关通道的定义、主进程 handler 的完整实现（含 Zod 校验）、渲染进程题库页面的组件结构与关键代码。导入进度用 `webContents.send` 推送。严格模式：所有 catch 分支的 error 类型为 unknown，必须显式收窄。
+```
+
+
+## 提示词 4：做题界面（粉笔风格核心交互）
+
+```
+实现核心做题界面，视觉和交互参考粉笔电脑端做题页，但去除广告和冗余信息。请严格按以下布局和交互实现：
+
+【布局】
+- 顶部栏：左侧返回按钮 + 试卷/练习标题；中间计时器（悬浮固定，支持正计时/倒计时切换，倒计时最低 2 分钟，超时后继续计时）；右侧交卷按钮 + 设置（字号、日/夜间模式、单题/多题浏览模式）。
+- 主区域：题目区占据 80% 以上宽度。题干、选项、作答区域纵向排列。
+- 左侧答题卡侧边栏：可单击开启/双击关闭（参考粉笔练习界面增强脚本的交互）。答题卡按模块分组展示题号，颜色区分：未答（灰）、答对（绿）、答错（红）、不确定标记（黄点/问号）。底部显示各模块已答/总数。
+- 题目区左右两侧或底部：明显的“上一题 / 下一题”按钮（不依赖答题卡也能翻题）。
+- 底部/右侧：解析面板默认收起；提交当前题后自动展开。解析面板内只保留文字解析 + 笔记入口，**移除视频解析、会员广告、来源/考点等冗余信息**（参考“极简模式”）。
+
+【交互】
+- 键盘快捷键：← / → 翻题，A/B/C/D 或 1/2/3/4 选择选项，Enter 提交当前题，Ctrl+Enter 交卷。
+- 答题卡跳题：点击题号直接跳转。
+- 不确定标记：题目右上角提供“?”按钮，标记后不影响答案提交，但在答题卡和后续分析中体现。
+- 收藏：题目右上角星标按钮。
+- 单题/多题浏览模式切换：单题模式一次只显示一道题；多题模式（资料分析题组场景）支持材料与题目分屏，材料固定在左侧/上方，题目滚动。
+- 草稿纸：浮层画板（Canvas），支持简单笔迹和擦除，按 session 保存到本地（可存为图片路径或 JSON 笔迹数据）。
+
+【状态管理】
+- Zustand store: sessionStore 管理当前会话 id、题目列表、当前索引、每道题的 userAnswer、isSubmitted、timeSpent、uncertain、favorite。
+- 每道题的作答和用时在切换题目/提交时通过 IPC 增量写入 answer_records（不是交卷时一次性写入，防止崩溃丢失）。
+- 计时器每秒 tick 由渲染进程实现，但总用时在交卷时以服务端（主进程）时间校正，防止前端篡改。
+
+请输出：做题页面的组件树、Zustand store 定义、IPC 契约中 session/answer 相关通道、答题卡组件和计时器组件的完整代码。CSS 使用 Tailwind。严格模式要求：所有可选 props 显式标注 | undefined，禁止隐式 any 的事件参数。
+```
+
+
+## 提示词 5：智能组卷引擎
+
+```
+实现智能组卷引擎，位于主进程 services/paperComposer.ts，纯 TypeScript 严格模式，不依赖 UI。
+
+【组卷模式】
+1. 模块均衡组卷：用户选择模块（可多选）和每个模块的题量，系统按 sub_module 尽量均匀抽取，同一 sub_module 不超过该模块题量的 40%。
+2. 难度梯度组卷：用户设定易/中/难比例（如 3:5:2）和总题量，系统按 difficulty 1–5 映射到三档（1–2 易，3 中，4–5 难），在各模块内按比例抽取。
+3. 弱项强化组卷：输入来自分析模块的模块正确率排名，对正确率低于阈值的模块增加权重，对已掌握模块减少权重。权重公式：`weight = max(0.1, 1 - (accuracy - 0.5))`，即正确率越低权重越高。
+4. 错题变式组卷：从 answer_records 中筛选 is_correct = 0 且未掌握（redo 后仍错或 redo_count < 2）的题目，优先选择同 module + 同 sub_module 的其他题目；若同 sub_module 题目不足，降级到同 module。
+5. 真题卷组卷：按 source（年份+地区+试卷名）聚合题目，支持“整卷抽取”或“按题型配置抽取”。
+
+【通用约束】
+- 避重：默认排除过去 30 天内已经出现在 practice_sessions 中的题目（可配置天数）。
+- 随机种子：组卷函数接受可选的 seed 参数，使用种子随机保证相同参数+相同种子输出稳定结果，便于复现和测试。
+- 输出：返回 `{ questionIds: string[], meta: { moduleDistribution, difficultyDistribution, totalTimeEstimate } }`。
+- 如果约束无法完全满足（如某模块题量不足），返回 warnings 数组，而不是静默降级。
+
+【实现要求】
+- 使用 Fisher–Yates 洗牌 + 种子随机（自己实现一个简单的 mulberry32 PRNG，禁止依赖 Math.random 做可复现逻辑）。
+- 抽取逻辑用纯函数实现，输入是题目池和约束，输出是 id 列表。便于单元测试。
+- 为每个组卷模式编写 Vitest 单元测试：测试约束满足情况、避重逻辑、种子可复现性。
+
+请输出组卷引擎的完整代码和单元测试。IPC 契约中增加 `paper:compose` 通道，入参为组卷配置，返回组卷结果。
+```
+
+
+## 提示词 6：模块正确率分析与薄弱诊断
+
+```
+实现学习分析模块，包含数据聚合层（主进程）和可视化层（渲染进程）。
+
+【统计维度（必须全部覆盖）】
+1. 模块正确率：按 module 分组，计算 `correct_count / answered_count`。同时输出每个模块的**平均用时**和**用时标准差**。
+2. 薄弱模块识别：综合正确率和用时，定义“双重损失”指标：正确率低于 60% 且平均用时高于全局平均用时的模块，标记为“高优先级薄弱”。正确率 60%–75% 或用时明显偏高的标记为“需关注”。
+3. 趋势：按时间维度（最近 7 天 / 30 天 / 全部）展示各模块正确率变化曲线。
+4. 错因分布：按 error_reason_tag 统计错题数量，输出错因饼图或条形图。
+5. 知识点/标签热力：按 sub_module 或 tags 聚合正确率，用热力矩阵展示（行=模块，列=知识点标签，色深=正确率低）。
+6. 能力雷达图：维度包括各模块正确率、平均用时效率、不稳定度（正确率方差），用于直观呈现能力画像。
+
+【输出格式】
+- 主进程提供 `analytics:moduleSummary` IPC，返回：
+  `{ module: string; accuracy: number; answered: number; avgTime: number; timeStd: number; trend: { date: string; accuracy: number }[]; priority: 'high' | 'medium' | 'low' }[]`
+- 提供 `analytics:errorDistribution` 返回错因统计。
+- 提供 `analytics:subModuleHeatmap` 返回二维矩阵数据。
+
+【可视化要求】
+- 使用 Recharts。模块正确率用分组柱状图 + 折线（趋势叠加）。
+- 薄弱模块卡片：用红色/橙色/灰色标签区分优先级，点击卡片直接跳转到“针对该模块组卷”。
+- 雷达图用 Recharts RadarChart。
+- 所有图表必须响应式，在 1280×800 窗口下不溢出。
+
+请输出：分析服务的 SQL 聚合查询（使用 Drizzle 的 sql 模板或原生 better-sqlite3 查询）、IPC 契约定义、分析页面的 React 组件和 Recharts 配置。严格模式：图表数据的每个字段类型显式声明，不使用 `as` 强制断言。
+```
+
+
+## 提示词 7：AI 智能分析与专题练习生成
+
+```
+实现 AI 辅助分析模块。核心原则：**AI 是可选增强，不是必需依赖**。没有配置模型时，所有基于规则的分析和组卷必须完全可用。
+
+【AI 使用场景】
+1. 薄弱诊断报告：将提示词 6 的模块摘要、错因分布、近期答题记录（脱敏，不含用户身份）组装为结构化 prompt，调用用户配置的 LLM（OpenAI 兼容接口 / DeepSeek / Ollama 本地模型均可），生成 Markdown 格式的诊断报告。
+2. 专题练习生成：
+   - 规则模式（默认）：根据薄弱模块和 sub_module，从题库中抽取 10–20 道题，标注为 special_drill。
+   - AI 增强模式：将薄弱知识点和已有题目样本发给 LLM，让 LLM 从现有题库中**选择**最合适的题目组成练习，而不是让 LLM 凭空生成新题（避免题目质量不可控）。
+3. 错题深度讲解：对单道错题，将题干、选项、正确答案、用户答案、解析发给 LLM，请求生成“为什么你会错 + 正确思路拆解 + 同类题注意点”。
+
+【安全与约束】
+- API Key 使用 Electron safeStorage 加密保存，渲染进程永远拿不到明文密钥；AI 调用在主进程发起。
+- 所有 AI 请求设置超时（默认 30s）和重试上限（1 次）；失败时优雅降级到规则模式，并在 UI 提示。
+- Prompt 中不包含任何本地文件路径、数据库路径、设备信息。
+- AI 返回内容存入 ai_analyses 表，标记 model_used 和 created_at，便于追溯。
+
+【UI】
+- 设置页提供“AI 配置”：服务商（OpenAI 兼容 / DeepSeek / Ollama 自定义）、Base URL、模型名、API Key（密码输入框，只写不读）。
+- 分析报告页：如果 AI 可用，显示“生成 AI 诊断”按钮；生成后以 Markdown 渲染，支持复制和保存。
+- 专题练习页：展示规则模式生成的练习列表，以及“用 AI 优化选题”按钮（调用 AI 从候选题池中重排/筛选）。
+
+请输出：AI 服务的主进程实现（含 safeStorage 加密/解密）、设置页的 AI 配置表单、诊断报告页的组件、专题练习的 IPC 契约与规则生成逻辑。严格模式：LLM 响应解析必须做类型守卫，不允许 `JSON.parse` 后直接 `any`。
+```
+
+
+## 提示词 8：笔记系统（行测 + 申论）
+
+```
+实现笔记系统，覆盖行测题目笔记和申论材料/作答笔记。
+
+【行测笔记】
+- 每道题在解析面板内提供“添加笔记”入口。笔记与 question_id 关联，支持 Markdown + 富文本（TipTap）。
+- 笔记列表页：按模块、时间、关键词筛选；支持将笔记导出为 Markdown 文件（通过主进程的 dialog.showSaveDialog 实现）。
+- 笔记内可以插入题目引用（以 `[[question:id]]` 形式的内部链接），点击跳转到对应题目。
+
+【申论笔记与草稿】
+- 申论题目页面增加“草稿纸”Tab 和“作答”Tab。
+- 草稿纸：纯文本/富文本混合，自动保存（debounce 2s，写入 essay_drafts）。
+- 作答区：支持材料高亮标注（选中文字→高亮色块）、段落折叠、字数实时统计（中文字符计数规则：汉字+标点+字母数字各计 1，连续空白计 1）。
+- 可选 AI 语义评估：用户点击“AI 评估”后，将作答文本和题目要求发给 LLM，返回分维度反馈（立意、结构、论证、语言），存入 ai_feedback。
+- 申论笔记支持“树形结构”的草稿版本历史：每次保存生成一个快照，用户可以在版本列表中恢复或对比。
+
+【数据一致性】
+- notes 和 essay_drafts 的所有写操作通过 IPC 走主进程，渲染进程不直接调用 fs。
+- 笔记搜索使用 SQLite FTS5 虚拟表（如果 better-sqlite3 编译支持），否则用 LIKE 模糊查询 + 前端高亮。
+
+请输出：笔记编辑器的 TipTap 配置（或 Milkdown 配置）、申论草稿自动保存逻辑、IPC 契约中 notes/essay 通道、笔记列表页和申论作答页的组件结构。严格模式：TipTap 的 editor 实例类型显式声明，避免 any。
+```
+
+
+## 提示词 9：整合、自检与打包
+
+```
+现在请对项目进行整合自检，确保所有模块可以协同运行。
+
+【自检清单】
+1. TypeScript 严格模式：运行 `tsc --noEmit`，确保 0 error。检查是否出现 any（包括隐式 any）、@ts-ignore、非空断言 `!` 的滥用。
+2. IPC 类型安全：每个 channel 都有 contract 类型，preload 暴露的 API 是窄接口，渲染进程没有直接接触 ipcRenderer。
+3. React StrictMode：所有 IPC 监听 useEffect 都有 cleanup；开发模式下无监听器泄漏警告。
+4. 数据库迁移：首次启动时自动创建表结构；从旧版本升级时有 migration 路径。
+5. 离线可用：断开网络后，题库、组卷、做题、分析、笔记全部正常；只有 AI 功能提示“未配置或不可用”。
+6. 打包：electron-builder 配置生成 Windows NSIS 安装包，应用图标、产品名称、版本号齐全。安装后能正常启动，数据存储在 `app.getPath('userData')` 下。
+
+【请输出】
+- 最终 package.json 的完整内容。
+- electron-builder 配置（electron-builder.yml 或 package.json 中的 build 字段）。
+- 一个简短的 README.md 草稿，包含开发命令、构建命令、数据库位置、AI 配置说明。
+- 如果你在自检中发现之前模块之间有类型/接口不一致，列出不一致点并给出修复方案，等我确认后再改代码。
+
+不要跳过自检直接输出打包命令。先用 checklist 形式报告自检结果。
+```
+
+

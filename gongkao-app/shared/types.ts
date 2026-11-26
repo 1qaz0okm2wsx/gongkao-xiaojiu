@@ -1,0 +1,755 @@
+/**
+ * shared/types.ts — 主进程 / 渲染进程共享的全部领域类型与 DTO。
+ *
+ * 约定：
+ * - 所有枚举用 `as const` 对象 + 推导类型（便于 IPC 序列化），禁止 TS enum。
+ * - 所有 IPC 通道的请求/响应类型都在此文件或 ipc/contract.ts 显式声明。
+ * - JSON 存储字段（options / correctAnswer / paperConfig 等）在 DTO 层面就是解析后的对象，
+ *   由主进程负责序列化 / 反序列化，渲染进程永远接触不到原始 JSON 字符串。
+ */
+
+/* ============================== 枚举常量 ============================== */
+
+/** 题目类型 */
+export const QUESTION_TYPES = [
+  'single_choice',
+  'multiple_choice',
+  'true_false',
+  'fill_blank',
+  'subjective',
+  'essay'
+] as const;
+export type QuestionType = (typeof QUESTION_TYPES)[number];
+
+/** 行测模块 */
+export const XINGCE_MODULES = [
+  'verbal',
+  'quantitative',
+  'judgment',
+  'data_analysis',
+  'common_knowledge',
+  'political_theory'
+] as const;
+export type XingceModule = (typeof XINGCE_MODULES)[number];
+
+/** 申论模块 */
+export const SHENLUN_MODULES = [
+  'shenlun_summary',
+  'shenlun_analysis',
+  'shenlun_countermeasure',
+  'shenlun_essay',
+  'shenlun_practical_writing'
+] as const;
+export type ShenlunModule = (typeof SHENLUN_MODULES)[number];
+
+/** 全部考试模块 = 行测 + 申论 */
+export const EXAM_MODULES = [...XINGCE_MODULES, ...SHENLUN_MODULES] as const;
+export type ExamModule = (typeof EXAM_MODULES)[number];
+
+/** 认知层级（布鲁姆简化版） */
+export const COGNITIVE_LEVELS = ['remember', 'understand', 'apply', 'analyze'] as const;
+export type CognitiveLevel = (typeof COGNITIVE_LEVELS)[number];
+
+/** 练习模式 */
+export const SESSION_MODES = [
+  'sequential',
+  'random',
+  'adaptive',
+  'paper',
+  'special_drill'
+] as const;
+export type SessionMode = (typeof SESSION_MODES)[number];
+
+/** 组卷模式 */
+export const COMPOSE_MODES = [
+  'module_balance',
+  'difficulty_gradient',
+  'weakness',
+  'wrong_variation',
+  'real_paper',
+  'sub_module'
+] as const;
+export type ComposeMode = (typeof COMPOSE_MODES)[number];
+
+/** 错因标签 */
+export const ERROR_REASON_TAGS = [
+  '审题失误',
+  '知识点遗忘',
+  '计算错误',
+  '方法不当',
+  '时间不足',
+  '蒙对'
+] as const;
+export type ErrorReasonTag = (typeof ERROR_REASON_TAGS)[number];
+
+/** 笔记关联目标类型 */
+export const NOTE_TARGET_TYPES = ['question', 'module', 'essay_material', 'free'] as const;
+export type NoteTargetType = (typeof NOTE_TARGET_TYPES)[number];
+
+/** AI 分析范围 */
+export const AI_SCOPES = ['session', 'module', 'global'] as const;
+export type AiScope = (typeof AI_SCOPES)[number];
+
+/** 专题练习状态 */
+export const DRILL_STATUSES = ['pending', 'in_progress', 'completed'] as const;
+export type DrillStatus = (typeof DRILL_STATUSES)[number];
+
+/** 专题练习生成方式 */
+export const DRILL_GENERATORS = ['ai', 'rule'] as const;
+export type DrillGenerator = (typeof DRILL_GENERATORS)[number];
+
+/** 薄弱模块优先级 */
+export const WEAK_PRIORITIES = ['high', 'medium', 'low'] as const;
+export type WeakPriority = (typeof WEAK_PRIORITIES)[number];
+
+/** 导入查重策略 */
+export const IMPORT_STRATEGIES = ['skip', 'overwrite', 'keep'] as const;
+export type ImportStrategy = (typeof IMPORT_STRATEGIES)[number];
+
+/** AI 服务商 */
+export const AI_PROVIDERS = ['openai_compatible', 'deepseek', 'ollama'] as const;
+export type AiProvider = (typeof AI_PROVIDERS)[number];
+
+/* ============================== 枚举中文映射（UI 用） ============================== */
+
+export const QUESTION_TYPE_LABELS: Readonly<Record<QuestionType, string>> = {
+  single_choice: '单选题',
+  multiple_choice: '多选题',
+  true_false: '判断题',
+  fill_blank: '填空题',
+  subjective: '主观题',
+  essay: '申论题'
+};
+
+export const EXAM_MODULE_LABELS: Readonly<Record<ExamModule, string>> = {
+  verbal: '言语理解',
+  quantitative: '数量关系',
+  judgment: '判断推理',
+  data_analysis: '资料分析',
+  common_knowledge: '常识判断',
+  political_theory: '政治理论',
+  shenlun_summary: '申论·归纳概括',
+  shenlun_analysis: '申论·综合分析',
+  shenlun_countermeasure: '申论·提出对策',
+  shenlun_essay: '申论·文章写作',
+  shenlun_practical_writing: '申论·应用文写作'
+};
+
+/**
+ * 模块引导卡说明（做题页在每个模块首题前展示，对标粉笔真题卷的「模块说明」卡）。
+ * 行测五模块 + 政治理论采用国考卷面上的作答说明；申论模块不展示。
+ */
+export const EXAM_MODULE_DESCRIPTIONS: Readonly<Partial<Record<ExamModule, string>>> = {
+  political_theory: '根据题目要求，在四个选项中选出一个最恰当的答案。',
+  common_knowledge: '根据题目要求，在四个选项中选出一个最恰当的答案。',
+  verbal: '本部分包括表达与理解两方面的内容。请根据题目要求，在四个选项中选出一个最恰当的答案。',
+  quantitative: '在这部分试题中，每道题呈现一段表述数字关系的文字，要求你迅速、准确地计算出答案。',
+  judgment: '本部分包括图形推理、定义判断、类比推理与逻辑判断四种类型的试题，在四个选项中选出一个最恰当的答案。',
+  data_analysis: '所给出的图、表、文字或综合性资料均有若干个问题要你回答。你应根据资料提供的信息进行分析、比较、计算和判断处理。'
+};
+
+export const COGNITIVE_LEVEL_LABELS: Readonly<Record<CognitiveLevel, string>> = {
+  remember: '识记',
+  understand: '理解',
+  apply: '应用',
+  analyze: '分析'
+};
+
+export const SESSION_MODE_LABELS: Readonly<Record<SessionMode, string>> = {
+  sequential: '顺序练习',
+  random: '随机练习',
+  adaptive: '自适应练习',
+  paper: '试卷练习',
+  special_drill: '专题练习'
+};
+
+export const COMPOSE_MODE_LABELS: Readonly<Record<ComposeMode, string>> = {
+  module_balance: '模块均衡组卷',
+  difficulty_gradient: '难度梯度组卷',
+  weakness: '弱项强化组卷',
+  wrong_variation: '错题变式组卷',
+  real_paper: '真题卷组卷',
+  sub_module: '考点专项组卷'
+};
+
+export const AI_PROVIDER_LABELS: Readonly<Record<AiProvider, string>> = {
+  openai_compatible: 'OpenAI 兼容接口',
+  deepseek: 'DeepSeek',
+  ollama: 'Ollama（本地模型）'
+};
+
+/* ============================== 领域实体 DTO ============================== */
+
+/** 选择题选项：键为选项字母（A/B/C/D...），值为选项内容 */
+export type QuestionOptions = Readonly<Record<string, string>>;
+
+/** 选择题正确答案：选项字母数组（单选恰好 1 个，多选至少 1 个） */
+export type ChoiceAnswer = readonly string[];
+
+/** 题目完整实体（主进程返回给渲染进程的形态） */
+export interface Question {
+  id: string;
+  type: QuestionType;
+  stem: string;
+  options: QuestionOptions | null;
+  correctAnswer: string | ChoiceAnswer;
+  explanation: string;
+  module: ExamModule;
+  subModule: string;
+  difficulty: number; // 1–5
+  source: string;
+  year: number | null;
+  cognitiveLevel: CognitiveLevel | null;
+  material: string | null; // 资料分析/申论题组的共享材料
+  groupId: string | null; // 题组 id（同一材料多题）
+  fingerprint: string;
+  tags: string[]; // 标签名列表（join 结果，非原始表结构）
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** 题库列表条目（轻量，用于列表/虚拟滚动） */
+export interface QuestionSummary {
+  id: string;
+  type: QuestionType;
+  stem: string;
+  module: ExamModule;
+  subModule: string;
+  difficulty: number;
+  source: string;
+  year: number | null;
+  hasNote: boolean;
+  favorite: boolean;
+  wrong: boolean; // 最近一次作答是否错误（无记录时为 false）
+  createdAt: number;
+}
+
+/** 题目历史答题记录（题目详情内展示） */
+export interface AnswerRecordView {
+  id: string;
+  sessionId: string;
+  questionId: string;
+  userAnswer: string | ChoiceAnswer | null;
+  isCorrect: boolean | null;
+  timeSpentSeconds: number;
+  errorReasonTag: ErrorReasonTag | string | null;
+  markedUncertain: boolean;
+  markedFavorite: boolean;
+  redoCount: number;
+  answeredAt: number;
+}
+
+export interface Tag {
+  id: string;
+  name: string;
+  category: string;
+}
+
+/** 题目历史作答统计（解析面板信息条使用；单机版替代粉笔全站统计） */
+export interface QuestionHistory {
+  attempts: number;
+  correct: number;
+  /** 历史错选中被选次数最多的选项（易错项，单机版用个人数据替代全站易错项） */
+  topWrong: string | null;
+  topWrongCount: number;
+}
+
+/* ============================== 导入 DTO ============================== */
+
+/** 导入向导统一题目 DTO（JSON 导入的原生格式 / CSV 映射后的结果） */
+export interface QuestionImportDto {
+  type: QuestionType;
+  stem: string;
+  options?: Record<string, string> | undefined;
+  correctAnswer: string | string[];
+  explanation?: string | undefined;
+  module: ExamModule;
+  subModule?: string | undefined;
+  difficulty?: number | undefined;
+  source?: string | undefined;
+  year?: number | null | undefined;
+  cognitiveLevel?: CognitiveLevel | undefined;
+  material?: string | undefined;
+  groupId?: string | undefined;
+  tags?: string[] | undefined;
+}
+
+export interface ImportRowError {
+  index: number;
+  reason: string;
+}
+
+export interface ImportSummary {
+  imported: number;
+  skipped: number;
+  overwritten: number;
+  kept: number; // 作为新题保留（同指纹策略为 keep 时改写题干后缀）
+  failed: ImportRowError[];
+}
+
+export interface ImportErrorItem {
+  index: number;
+  reason: string;
+}
+
+export interface ImportParseResult {
+  format: 'json' | 'csv';
+  /** 预览条目（最多 50 条；完整数据保留在主进程暂存区，凭 stagingToken 在 import:execute 取用） */
+  rows: QuestionImportDto[];
+  /** 可导入总条数（含预览之外的） */
+  totalCount: number;
+  /** 主进程暂存区令牌（import:execute / import:remapCsv 凭此取用） */
+  stagingToken: string;
+  csvColumns: string[]; // CSV 原始列名（JSON 导入时为空数组）
+  suggestedMapping: Record<string, string> | null; // CSV 列名 -> 标准字段名
+  parseErrors: ImportErrorItem[];
+}
+
+export type ImportPhase = 'parsing' | 'deduping' | 'writing' | 'done';
+
+/** 主进程 → 渲染进程的导入进度事件（通道 import:progress） */
+export interface ImportProgress {
+  phase: ImportPhase;
+  processed: number;
+  total: number;
+  batch: number;
+  totalBatches: number;
+}
+
+export interface DedupeGroup {
+  fingerprint: string;
+  questionIds: string[];
+  preview: string; // 题干前 80 字
+}
+
+/* ============================== 练习会话 DTO ============================== */
+
+/** 组卷参数快照（存入 practice_sessions.paper_config） */
+export interface PaperConfigSnapshot {
+  mode: ComposeMode;
+  seed: number | null;
+  config: Record<string, unknown>;
+}
+
+export interface PracticeSession {
+  id: string;
+  mode: SessionMode;
+  title: string;
+  paperConfig: PaperConfigSnapshot | null;
+  startedAt: number;
+  finishedAt: number | null;
+  totalQuestions: number;
+  answeredCount: number;
+  correctCount: number;
+  totalTimeSeconds: number;
+  durationSeconds: number | null; // 倒计时总时长（null = 正计时）
+}
+
+export interface PracticeSessionSummary {
+  id: string;
+  mode: SessionMode;
+  title: string;
+  startedAt: number;
+  finishedAt: number | null;
+  totalQuestions: number;
+  answeredCount: number;
+  correctCount: number;
+  totalTimeSeconds: number;
+}
+
+/** 逐题保存作答的请求（增量写入，防崩溃丢失） */
+export interface SaveAnswerReq {
+  sessionId: string;
+  questionId: string;
+  userAnswer: string | readonly string[] | null;
+  timeSpentSeconds: number;
+  markedUncertain: boolean;
+  markedFavorite: boolean;
+  errorReasonTag?: string | undefined;
+}
+
+export interface SaveAnswerRes {
+  isCorrect: boolean | null;
+  correctAnswer: string | ChoiceAnswer;
+  redoCount: number;
+}
+
+export interface SessionFinishRes {
+  sessionId: string;
+  totalQuestions: number;
+  answeredCount: number;
+  correctCount: number;
+  totalTimeSeconds: number;
+}
+
+/* ============================== 组卷 DTO ============================== */
+
+export interface ModuleBalanceConfig {
+  mode: 'module_balance';
+  /** 模块 -> 题量 */
+  moduleCounts: Record<string, number>;
+  /** 出题年份下限（含）：只抽 year >= yearFrom 的题；缺省不限（对标粉笔「不限/近3年/近5年/近10年」） */
+  yearFrom?: number | undefined;
+  excludeRecentDays?: number | undefined;
+  seed?: number | undefined;
+}
+
+export interface DifficultyRatio {
+  easy: number;
+  medium: number;
+  hard: number;
+}
+
+export interface DifficultyGradientConfig {
+  mode: 'difficulty_gradient';
+  totalQuestions: number;
+  ratio: DifficultyRatio;
+  modules?: ExamModule[] | undefined; // 缺省为全部行测模块
+  yearFrom?: number | undefined;
+  excludeRecentDays?: number | undefined;
+  seed?: number | undefined;
+}
+
+/** 弱项强化的输入：来自分析模块的模块摘要 */
+export interface ModuleWeaknessInput {
+  module: ExamModule;
+  accuracy: number; // 0–1
+  avgTimeSeconds: number;
+  /** 样本量（作答数）。低于 WEAK_MIN_SAMPLE 时组卷引擎对该模块降权（正确率噪声大）；缺省视为样本充足 */
+  answered?: number;
+}
+
+export interface WeaknessConfig {
+  mode: 'weakness';
+  totalQuestions: number;
+  weaknesses: ModuleWeaknessInput[];
+  yearFrom?: number | undefined;
+  excludeRecentDays?: number | undefined;
+  seed?: number | undefined;
+}
+
+export interface WrongVariationConfig {
+  mode: 'wrong_variation';
+  totalQuestions: number;
+  /** 错题（is_correct = 0 且未掌握）的 question id 列表 */
+  wrongQuestionIds: string[];
+  /** 混合模式（错题重做）：把原错题本身也混入练习（前置重做，变式题填充剩余名额） */
+  includeOriginal?: boolean | undefined;
+  yearFrom?: number | undefined;
+  excludeRecentDays?: number | undefined;
+  seed?: number | undefined;
+}
+
+export interface RealPaperConfig {
+  mode: 'real_paper';
+  source: string; // 年份+地区+试卷名
+  /** 按题型抽取配置（与 byModule 二选一；都缺省为整卷抽取） */
+  byType?: Partial<Record<QuestionType, number>> | undefined;
+  /** 按模块抽取配置（真题卷按模块配置抽取；与 byType 二选一） */
+  byModule?: Array<{ module: ExamModule; count: number }> | undefined;
+  yearFrom?: number | undefined;
+  excludeRecentDays?: number | undefined;
+  seed?: number | undefined;
+}
+
+/**
+ * 单考点专项组卷（对标粉笔「考点练习 / 考点闯关」）：
+ * 从「模块 + 知识点」这一最小考点内抽题，是考点目录页点卡片后的直达入口。
+ */
+export interface SubModuleDrillConfig {
+  mode: 'sub_module';
+  module: ExamModule;
+  subModule: string;
+  totalQuestions: number;
+  /** 出题范围：all=全部 / undone=仅未做 / wrong=仅错题（按每题最近一次作答判断） */
+  scope?: 'all' | 'undone' | 'wrong' | undefined;
+  yearFrom?: number | undefined;
+  excludeRecentDays?: number | undefined;
+  seed?: number | undefined;
+}
+
+export type ComposeConfig =
+  | ModuleBalanceConfig
+  | DifficultyGradientConfig
+  | WeaknessConfig
+  | WrongVariationConfig
+  | RealPaperConfig
+  | SubModuleDrillConfig;
+
+export interface ComposeResult {
+  questionIds: string[];
+  meta: {
+    moduleDistribution: Record<string, number>;
+    difficultyDistribution: Record<string, number>;
+    totalTimeEstimateSeconds: number;
+    warnings: string[];
+  };
+}
+
+/* ============================== 分析 DTO（提示词 6） ============================== */
+
+export interface ModuleTrendPoint {
+  date: string; // YYYY-MM-DD
+  accuracy: number; // 0–1
+}
+
+export interface ModuleSummary {
+  module: ExamModule;
+  accuracy: number; // 0–1；无数据时为 0
+  answered: number;
+  correct: number;
+  avgTime: number; // 秒
+  timeStd: number; // 用时标准差（秒）
+  trend: ModuleTrendPoint[];
+  priority: WeakPriority;
+}
+
+/** 错因分布统计视角：wrong=真实错题 / lucky=蒙对标记 / all=两者合并 */
+export type ErrorDistScope = 'all' | 'wrong' | 'lucky';
+
+export interface ErrorDistributionItem {
+  tag: string;
+  count: number;
+}
+
+export interface SubModuleHeatCell {
+  subModule: string;
+  accuracy: number;
+  answered: number;
+}
+
+export interface SubModuleHeatRow {
+  module: ExamModule;
+  cells: SubModuleHeatCell[];
+}
+
+/** 考点掌握状态（对标粉笔考点闯关的四种状态色） */
+export type SubModuleStatus = 'unpracticed' | 'weak' | 'watch' | 'good';
+
+/**
+ * 考点目录行：题库题量 + 个人练习进度。
+ * answered/correct 按「每题最近一次作答」统计（与错题池、薄弱诊断口径一致），
+ * 因此同一题重复刷不会把进度刷超过 100%。
+ */
+export interface SubModuleCatalogRow {
+  module: ExamModule;
+  subModule: string;
+  total: number;
+  /** 已练题数（有任何作答记录即算，含申论主观作答） */
+  answered: number;
+  /** 其中有客观判分的题数（选择题/判断题/填空题；申论为 0） */
+  judged: number;
+  correct: number;
+  accuracy: number; // 0–1；按 judged 计算，未判分时为 0
+  lastAnsweredAt: number | null;
+  status: SubModuleStatus;
+}
+
+/** 题目集合口径（对标粉笔「我的错题 / 我的收藏 / 我的笔记」三种知识树） */
+export const KNOWLEDGE_KINDS = ['wrong', 'favorite', 'note'] as const;
+export type KnowledgeKind = (typeof KNOWLEDGE_KINDS)[number];
+
+export const KNOWLEDGE_KIND_LABELS: Readonly<Record<KnowledgeKind, string>> = {
+  wrong: '错题',
+  favorite: '收藏',
+  note: '笔记'
+};
+
+/** 错题 / 收藏 / 笔记按知识点聚合的数量行（只含有题的考点） */
+export interface KnowledgeCountRow {
+  module: ExamModule;
+  subModule: string;
+  count: number;
+}
+
+/** 个人历史得分分布（单机版替代粉笔全站得分分布图） */
+export interface ScoreBucket {
+  /** 区间下界（0/10/20…90），区间为 [from, from+10) */
+  from: number;
+  count: number;
+}
+
+export interface ScoreDistribution {
+  buckets: ScoreBucket[];
+  total: number;
+  average: number | null;
+  best: number | null;
+  /** 本次成绩（传入 sessionId 且该会话已结束且有作答时给出） */
+  current: number | null;
+}
+
+export interface RadarDimension {
+  label: string;
+  value: number; // 0–100
+}
+
+export interface OverviewStats {
+  totalQuestions: number;
+  totalSessions: number;
+  totalAnswers: number;
+  overallAccuracy: number; // 0–1，无数据为 0
+  recent7DaysAnswers: number;
+  favoriteCount: number;
+  /** 连续学习天数（含今天；今天还没学但昨天学过时按截至昨天计，不打断连击） */
+  streakDays: number;
+  /** 今日（本地时区自然日）作答数 */
+  todayAnswers: number;
+  /** 今日完成的练习场次 */
+  todaySessions: number;
+  /** 预测分（对标粉笔首页「预测分 X/100」）：累计已答正确率 × 100，无作答为 0 */
+  scoreEstimate: number;
+  /** 错题数：最近一次作答仍错误的题目数（与错题池同口径） */
+  wrongCount: number;
+  /** 笔记总数 */
+  noteCount: number;
+}
+
+/** 真题卷（同一 source 的题目集合）摘要 —— 对标粉笔「历年试卷」列表行 */
+export interface PaperSourceSummary {
+  source: string;
+  year: number | null;
+  questionCount: number;
+  avgDifficulty: number; // 1–5，保留一位小数
+  moduleCounts: Partial<Record<ExamModule, number>>;
+  /** 做过几次（含未交卷） */
+  attempts: number;
+  bestScore: number | null; // 已交卷场次里的最高得分（正确率 × 100）
+  /** 最近一次练习会话：未交卷 => 继续做题；已交卷 => 查看报告；从未做过 => null */
+  lastSessionId: string | null;
+  lastFinished: boolean;
+}
+
+/* ============================== AI DTO（提示词 7） ============================== */
+
+export interface AiConfigView {
+  provider: AiProvider;
+  baseUrl: string;
+  model: string;
+  hasKey: boolean; // 永远不返回明文密钥
+}
+
+/** 保存 AI 配置请求（apiKey 为空字符串表示不修改已保存的密钥） */
+export interface SaveAiConfigReq {
+  provider: AiProvider;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
+
+export interface AiDiagnoseRes {
+  ok: boolean;
+  reportMarkdown: string;
+  modelUsed: string;
+  error: string | null; // 降级原因（ok=false 时有值）
+}
+
+export interface AiExplainRes {
+  ok: boolean;
+  markdown: string;
+  modelUsed: string;
+  error: string | null;
+}
+
+export interface AiOptimizeDrillRes {
+  ok: boolean;
+  selectedIds: string[];
+  rationale: string;
+  error: string | null;
+}
+
+export interface AiAnalysisRecordView {
+  id: string;
+  scope: AiScope;
+  outputMarkdown: string;
+  modelUsed: string;
+  createdAt: number;
+}
+
+/* ============================== 笔记 DTO（提示词 8） ============================== */
+
+export interface Note {
+  id: string;
+  targetType: NoteTargetType;
+  targetId: string | null;
+  title: string;
+  contentMarkdown: string;
+  contentJson: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface NoteSummary {
+  id: string;
+  targetType: NoteTargetType;
+  targetId: string | null;
+  title: string;
+  excerpt: string;
+  updatedAt: number;
+}
+
+/* ============================== 申论 DTO（提示词 8） ============================== */
+
+export interface EssayDraftMeta {
+  id: string;
+  questionId: string;
+  contentLength: number;
+  selfAssessmentScore: number | null;
+  hasAiFeedback: boolean;
+  createdAt: number;
+}
+
+export interface EssayDraft {
+  id: string;
+  questionId: string;
+  draftContent: string;
+  aiFeedback: string | null;
+  selfAssessmentScore: number | null;
+  createdAt: number;
+}
+
+export interface MaterialHighlightRange {
+  paragraphIndex: number;
+  start: number;
+  end: number;
+}
+
+/* ============================== 专题练习 DTO（提示词 7） ============================== */
+
+export interface SpecialDrill {
+  id: string;
+  title: string;
+  targetModule: ExamModule | null;
+  targetTags: string[];
+  questionIds: string[];
+  generatedBy: DrillGenerator;
+  status: DrillStatus;
+  createdAt: number;
+  /** 已作答题数（drill:list 返回时计算；对齐粉笔专题卡"已做 x/y"进度副标题） */
+  answeredCount?: number;
+}
+
+/* ============================== 通用 ============================== */
+
+export interface PageReq {
+  page: number;
+  pageSize: number;
+}
+
+export interface PageRes<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface AppInfo {
+  version: string;
+  dbPath: string;
+  ftsAvailable: boolean;
+  platform: string;
+  userDataPath: string;
+}
+
+export interface OkRes {
+  ok: true;
+}

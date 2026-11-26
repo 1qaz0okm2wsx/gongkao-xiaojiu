@@ -1,0 +1,159 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-slate-100 text-slate-800 dark:bg-slate-900 dark:text-slate-200 antialiased;
+    font-family:
+      'Microsoft YaHei UI',
+      'Microsoft YaHei',
+      'PingFang SC',
+      system-ui,
+      sans-serif;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex cursor-pointer items-center justify-center gap-1 rounded-md px-3 py-1.5 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply btn bg-blue-600 text-white hover:bg-blue-700;
+  }
+  .btn-ghost {
+    @apply btn text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700;
+  }
+  .btn-outline {
+    @apply btn border border-slate-300 bg-transparent hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800;
+  }
+  .card {
+    @apply rounded-lg border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800;
+  }
+  .input {
+    @apply rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm outline-none focus:border-blue-500 dark:border-slate-600 dark:bg-slate-700;
+  }
+  .chip {
+    @apply inline-flex cursor-pointer items-center rounded-full border px-2.5 py-0.5 text-xs transition-colors;
+  }
+}
+
+/* TipTap 编辑器基础样式 */
+.tiptap {
+  outline: none;
+  min-height: 200px;
+}
+.tiptap p {
+  margin: 0.5em 0;
+}
+.tiptap ul,
+.tiptap ol {
+  padding-left: 1.5em;
+  margin: 0.5em 0;
+}
+.tiptap ul {
+  list-style: disc;
+}
+.tiptap ol {
+  list-style: decimal;
+}
+.tiptap h1,
+.tiptap h2,
+.tiptap h3 {
+  font-weight: 600;
+  margin: 0.8em 0 0.4em;
+}
+.tiptap h1 {
+  font-size: 1.4em;
+}
+.tiptap h2 {
+  font-size: 1.25em;
+}
+.tiptap blockquote {
+  border-left: 3px solid #94a3b8;
+  padding-left: 0.8em;
+  color: #64748b;
+  margin: 0.5em 0;
+}
+.tiptap code {
+  background: #e2e8f0;
+  border-radius: 3px;
+  padding: 0.1em 0.3em;
+}
+.tiptap pre {
+  background: #1e293b;
+  color: #e2e8f0;
+  padding: 0.8em;
+  border-radius: 6px;
+  overflow-x: auto;
+}
+
+/* Markdown 渲染区域 */
+.markdown-body p {
+  margin: 0.6em 0;
+  line-height: 1.75;
+}
+.markdown-body ul,
+.markdown-body ol {
+  padding-left: 1.5em;
+  margin: 0.5em 0;
+}
+.markdown-body ul {
+  list-style: disc;
+}
+.markdown-body ol {
+  list-style: decimal;
+}
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3 {
+  font-weight: 600;
+  margin: 0.9em 0 0.4em;
+}
+.markdown-body h1 {
+  font-size: 1.3em;
+}
+.markdown-body h2 {
+  font-size: 1.15em;
+}
+.markdown-body blockquote {
+  border-left: 3px solid #94a3b8;
+  padding-left: 0.8em;
+  color: #64748b;
+}
+.markdown-body table {
+  border-collapse: collapse;
+  margin: 0.6em 0;
+}
+.markdown-body th,
+.markdown-body td {
+  border: 1px solid #cbd5e1;
+  padding: 0.3em 0.6em;
+}
+.markdown-body code {
+  background: rgba(148, 163, 184, 0.2);
+  border-radius: 3px;
+  padding: 0.1em 0.3em;
+}
+
+/* 选项文本：行内展示，去掉段落默认边距，行高与字母徽标对齐 */
+.option-text p {
+  margin: 0;
+  line-height: inherit;
+}
+.option-text img {
+  max-width: 100%;
+}
+
+/* 高亮材料 */
+.material-highlight mark {
+  background: #fef08a;
+  border-radius: 2px;
+  padding: 0 1px;
+  color: inherit;
+}

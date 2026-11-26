@@ -1,0 +1,93 @@
+/**
+ * shared/constants.ts — 主/渲染进程共享的常量。
+ */
+
+/** 导入分批大小（每批 200 条，主进程分批处理并推送进度） */
+export const IMPORT_BATCH_SIZE = 200;
+
+/** 导入预览条数上限（完整数据驻主进程暂存区，渲染层只拿前 N 条预览） */
+export const IMPORT_PREVIEW_LIMIT = 50;
+
+/** 默认每道题的预估用时（秒），组卷 totalTimeEstimate 兜底值 */
+export const DEFAULT_SECONDS_PER_QUESTION = 60;
+
+/** 倒计时最低 2 分钟（提示词 4：倒计时最低 2 分钟，超时后继续计时） */
+export const MIN_COUNTDOWN_SECONDS = 120;
+
+/** 组卷默认避重窗口（天）：排除过去 30 天内出现在练习中的题目 */
+export const DEFAULT_EXCLUDE_RECENT_DAYS = 30;
+
+/** 同一 sub_module 在模块均衡组卷中允许的最大占比 */
+export const MAX_SUB_MODULE_RATIO = 0.4;
+
+/** 薄弱诊断阈值（提示词 6） */
+export const WEAK_ACCURACY_THRESHOLD = 0.6;
+export const WATCH_ACCURACY_THRESHOLD = 0.75;
+export const SLOW_TIME_FACTOR = 1.3;
+
+/** 弱项强化组卷权重下限（提示词 5：weight = max(0.1, 1 - (accuracy - 0.5))） */
+export const MIN_WEAKNESS_WEIGHT = 0.1;
+
+/** 弱项强化样本量下限：作答数低于该值的模块正确率噪声大，组卷权重按样本量线性降权 */
+export const WEAK_MIN_SAMPLE = 5;
+
+/** 专题练习默认题量区间 */
+export const DRILL_MIN_QUESTIONS = 10;
+export const DRILL_MAX_QUESTIONS = 20;
+
+/** AI 请求默认超时（毫秒）与重试上限（提示词 7：超时 30s，重试上限 1 次） */
+export const AI_TIMEOUT_MS = 30_000;
+export const AI_MAX_RETRIES = 1;
+
+/** 各 AI 服务商默认 Base URL */
+export const AI_DEFAULT_BASE_URLS: Record<string, string> = {
+  openai_compatible: 'https://api.openai.com/v1',
+  deepseek: 'https://api.deepseek.com/v1',
+  ollama: 'http://localhost:11434/v1'
+};
+
+/** app_kv 中 appearance 设置的键 */
+export const KV_KEY_APPEARANCE = 'appearance';
+/** app_kv 中 AI 配置的键 */
+export const KV_KEY_AI_CONFIG = 'ai.config';
+export const KV_KEY_AI_KEY_ENC = 'ai.apiKey.enc';
+/** 草稿纸笔迹键前缀（draft:{sessionId}） */
+export const KV_KEY_DRAFT_PREFIX = 'draft:';
+/** 申论材料高亮键前缀（essay:highlights:{questionId}） */
+export const KV_KEY_HIGHLIGHT_PREFIX = 'essay:highlights:';
+
+/** 选项字母序列 */
+export const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const;
+
+/** 难度标签 */
+export const DIFFICULTY_LABELS: Record<number, string> = {
+  1: '极易',
+  2: '较易',
+  3: '中等',
+  4: '较难',
+  5: '极难'
+};
+
+/* ==== 枚举常量与中文标签的统一出口（转引自 types.ts，UI 统一从本文件导入） ==== */
+export {
+  QUESTION_TYPES,
+  EXAM_MODULES,
+  XINGCE_MODULES,
+  SHENLUN_MODULES,
+  COGNITIVE_LEVELS,
+  SESSION_MODES,
+  COMPOSE_MODES,
+  ERROR_REASON_TAGS,
+  NOTE_TARGET_TYPES,
+  AI_PROVIDERS,
+  WEAK_PRIORITIES,
+  IMPORT_STRATEGIES,
+  DRILL_STATUSES,
+  QUESTION_TYPE_LABELS,
+  EXAM_MODULE_LABELS,
+  EXAM_MODULE_DESCRIPTIONS,
+  COGNITIVE_LEVEL_LABELS,
+  SESSION_MODE_LABELS,
+  COMPOSE_MODE_LABELS,
+  AI_PROVIDER_LABELS
+} from './types';

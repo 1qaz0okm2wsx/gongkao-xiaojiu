@@ -1,0 +1,53 @@
+URL=https://spa.fenbi.com/cube-module-cms/
+DOCUMENT name=粉笔魔方
+[1] Group '' cls=mat-button-toggle-group ng-untouched ng-pristine ng-valid mat-button-toggle-group-appearance-standard off=False pat=
+[2] Button '立体图形切割' cls=mat-button-toggle-button mat-focus-indicator off=False pat=T
+[3] Button '六面体展开' cls=mat-button-toggle-button mat-focus-indicator off=False pat=T
+[4] Group '' cls=polyhedron-selector-container off=False pat=I
+[5] Image '要获取缺失的图片说明，请打开上下文菜单。' cls=polyhedron-selector-preview off=False pat=
+[6] Text '正方体' cls= off=False pat=
+[7] Group '' cls=polyhedron-selector-container off=False pat=I
+[8] Image '' cls=polyhedron-selector-preview off=False pat=
+[9] Text '长方体' cls= off=False pat=
+[10] Group '' cls=polyhedron-selector-container off=False pat=I
+[11] Image '' cls=polyhedron-selector-preview off=False pat=
+[12] Text '三棱柱' cls= off=False pat=
+[13] Group '' cls=polyhedron-selector-container off=False pat=I
+[14] Image '' cls=polyhedron-selector-preview off=False pat=
+[15] Text '圆柱' cls= off=True pat=
+[16] Group '' cls=polyhedron-selector-container off=False pat=I
+[17] Image '' cls=polyhedron-selector-preview off=False pat=
+[18] Text '圆锥' cls= off=True pat=
+[19] Group '' cls=polyhedron-selector-container off=False pat=I
+[20] Image '' cls=polyhedron-selector-preview off=False pat=
+[21] Text '圆台' cls= off=True pat=
+[22] Group '' cls=polyhedron-selector-container off=True pat=I
+[23] Image '' cls=polyhedron-selector-preview off=True pat=
+[24] Text '2017年河南省公务员录用考试(网友回忆版)第51题"' cls= off=True pat=
+[25] Group '' cls=polyhedron-selector-container off=True pat=I
+[26] Image '' cls=polyhedron-selector-preview off=True pat=
+[27] Text '2020年国家公务员录用考试(副省级网友回忆版)第82题' cls= off=True pat=
+[28] Group '' cls=polyhedron-selector-container off=True pat=I
+[29] Image '' cls=polyhedron-selector-preview off=True pat=
+[30] Text '2019年四川省公务员录用考试(下半年网友回忆版)第61题' cls= off=True pat=
+[31] Group '' cls=polyhedron-selector-container off=True pat=I
+[32] Image '' cls=polyhedron-selector-preview off=True pat=
+[33] Text '2019年江苏省公务员录用考试(B类网友回忆版)第90题' cls= off=True pat=
+[34] Group '' cls=polyhedron-selector-container off=True pat=I
+[35] Image '' cls=polyhedron-selector-preview off=True pat=
+[36] Text '2020年国家公务员录用考试(地市级网友回忆版)第77题' cls= off=True pat=
+[37] Group '' cls=polyhedron-selector-container off=True pat=I
+[38] Image '' cls=polyhedron-selector-preview off=True pat=
+[39] Text '2020年江苏省公务员录用考试(A类网友回忆版)第90题' cls= off=True pat=
+[40] Group '' cls=polyhedron-selector-container off=True pat=I
+[41] Image '' cls=polyhedron-selector-preview off=True pat=
+[42] Text '2020年上半年省考第十七季行测模考大赛(通用卷)第74题' cls= off=True pat=
+[43] Group '' cls=polyhedron-selector-container off=True pat=I
+[44] Image '' cls=polyhedron-selector-preview off=True pat=
+[45] Text '2022年国考行测（地市级）第75题' cls= off=True pat=
+[46] Group '' cls=polyhedron-selector-container off=True pat=I
+[47] Image '' cls=polyhedron-selector-preview off=True pat=
+[48] Text '2019年江苏省公务员录用考试(A类网友回忆版)第90题' cls= off=True pat=
+[49] Group '' cls=polyhedron-selector-container off=True pat=I
+[50] Image '' cls=polyhedron-selector-preview off=True pat=
+[51] Text '2019年广东省选调优秀大学毕业生笔试(网友回忆版)第74题' cls= off=True pat=

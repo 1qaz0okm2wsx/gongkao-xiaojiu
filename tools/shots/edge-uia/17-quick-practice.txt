@@ -1,0 +1,468 @@
+URL=https://spa.fenbi.com/ti/exam/exercise/1_1_41v7cej?routecs=xingce&examcatid=1000183
+DOCUMENT name=快速智能练习
+[1] Group '' cls=header-container off=False pat=
+[2] Hyperlink '' cls=back-btn ng-star-inserted off=False pat=IV
+[3] Image '' cls= off=False pat=
+[4] Image '' cls=timer-icon off=False pat=
+[5] Text '00:07' cls= off=False pat=
+[6] Group '' cls=continue-btn ng-star-inserted off=False pat=I
+[7] Image '' cls=stop-svg ng-star-inserted off=False pat=
+[8] Text '快速智能练习' cls= off=False pat=
+[9] Image '' cls=setting-icon ng-tns-c3157843706-1 off=False pat=
+[10] Text '设置' cls= off=False pat=
+[11] Group '' cls=download-btn off=False pat=I
+[12] Image '' cls=download-icon off=False pat=
+[13] Text '下载' cls= off=False pat=
+[14] Group '' cls=submit-btn ng-star-inserted off=False pat=I
+[15] Image '' cls=submit-icon off=False pat=
+[16] Text '交卷' cls= off=False pat=
+[17] Text '材料' cls= off=False pat=
+[18] Group '' cls=material-content off=False pat=I
+[19] Group '' cls=material-content ng-star-inserted off=False pat=I
+[20] Image '要获取缺失的图片说明，请打开上下文菜单。' cls= off=False pat=
+[21] Image '' cls= off=False pat=
+[22] Group '' cls=nz-resizable-handle nz-resizable-handle-right nz-resizable-handle-cursor-type-window off=False pat=I
+[23] Image '' cls=handler off=False pat=
+[24] Group '' cls=nav-container off=False pat=
+[25] Hyperlink '1题' cls=tab active ng-star-inserted off=False pat=IV
+[26] Hyperlink '2题' cls=tab ng-star-inserted off=False pat=IV
+[27] Hyperlink '3题' cls=tab ng-star-inserted off=False pat=IV
+[28] Hyperlink '4题' cls=tab ng-star-inserted off=False pat=IV
+[29] Hyperlink '5题' cls=tab ng-star-inserted off=False pat=IV
+[30] Group '' cls=mask off=True pat=I
+[31] Group '' cls=choose-container off=False pat=I
+[32] Group '' cls=choose-header off=True pat=I
+[33] Text '请选择题' cls= off=True pat=
+[34] Image '' cls=arrow-up-bg off=True pat=
+[35] Hyperlink '1题' cls=choose-tab border-gray-mid font-color-textarea active ng-star-inserted off=True pat=IV
+[36] Hyperlink '2题' cls=choose-tab border-gray-mid font-color-textarea ng-star-inserted off=True pat=IV
+[37] Hyperlink '3题' cls=choose-tab border-gray-mid font-color-textarea ng-star-inserted off=True pat=IV
+[38] Hyperlink '4题' cls=choose-tab border-gray-mid font-color-textarea ng-star-inserted off=True pat=IV
+[39] Hyperlink '5题' cls=choose-tab border-gray-mid font-color-textarea ng-star-inserted off=True pat=IV
+[40] Group '' cls=ti-container off=False pat=I
+[41] Text '1.' cls= off=False pat=
+[42] Text '单选题' cls= off=False pat=
+[43] List '' cls=title-right off=False pat=
+[44] ListItem '' cls=mark tool ng-star-inserted off=False pat=I
+[45] Image '' cls=tool-icon off=False pat=
+[46] ListItem '' cls=draft tool ng-star-inserted off=False pat=I
+[47] Image '' cls=tool-icon off=False pat=
+[48] ListItem '' cls=collect tool ng-star-inserted off=False pat=I
+[49] Image '' cls=tool-icon off=False pat=
+[50] Text '2023年全球发明专利授权量约为多少万件？' cls= off=False pat=
+[51] List '' cls=choice-radios allow off=False pat=
+[52] ListItem 'A200' cls=choice-radio ng-star-inserted off=False pat=
+[53] Text 'A' cls= off=False pat=
+[54] Text '200' cls= off=False pat=
+[55] ListItem 'B184' cls=choice-radio ng-star-inserted off=False pat=
+[56] Text 'B' cls= off=False pat=
+[57] Text '184' cls= off=False pat=
+[58] ListItem 'C39' cls=choice-radio ng-star-inserted off=False pat=
+[59] Text 'C' cls= off=False pat=
+[60] Text '39' cls= off=False pat=
+[61] ListItem 'D20' cls=choice-radio ng-star-inserted off=False pat=
+[62] Text 'D' cls= off=False pat=
+[63] Text '20' cls= off=False pat=
+[64] Group '' cls=ti-container off=False pat=I
+[65] Text '2.' cls= off=False pat=
+[66] Text '单选题' cls= off=False pat=
+[67] List '' cls=title-right off=False pat=
+[68] ListItem '' cls=mark tool ng-star-inserted off=False pat=I
+[69] Image '' cls=tool-icon off=False pat=
+[70] ListItem '' cls=draft tool ng-star-inserted off=False pat=I
+[71] Image '' cls=tool-icon off=False pat=
+[72] ListItem '' cls=collect tool ng-star-inserted off=False pat=I
+[73] Image '' cls=tool-icon off=False pat=
+[74] Text '2017-2023年间，数字经济核心产业全球发明专利授权量同比增速不到5%的年份有几个？' cls= off=False pat=
+[75] List '' cls=choice-radios allow off=False pat=
+[76] ListItem 'A0' cls=choice-radio ng-star-inserted off=False pat=
+[77] Text 'A' cls= off=True pat=
+[78] Text '0' cls= off=True pat=
+[79] ListItem 'B1' cls=choice-radio ng-star-inserted off=True pat=
+[80] Text 'B' cls= off=True pat=
+[81] Text '1' cls= off=True pat=
+[82] ListItem 'C2' cls=choice-radio ng-star-inserted off=True pat=
+[83] Text 'C' cls= off=True pat=
+[84] Text '2' cls= off=True pat=
+[85] ListItem 'D3' cls=choice-radio ng-star-inserted off=True pat=
+[86] Text 'D' cls= off=True pat=
+[87] Text '3' cls= off=True pat=
+[88] Group '' cls=ti-container off=True pat=I
+[89] Text '3.' cls= off=True pat=
+[90] Text '单选题' cls= off=True pat=
+[91] List '' cls=title-right off=True pat=
+[92] ListItem '' cls=mark tool ng-star-inserted off=True pat=I
+[93] Image '' cls=tool-icon off=True pat=
+[94] ListItem '' cls=draft tool ng-star-inserted off=True pat=I
+[95] Image '' cls=tool-icon off=True pat=
+[96] ListItem '' cls=collect tool ng-star-inserted off=True pat=I
+[97] Image '' cls=tool-icon off=True pat=
+[98] Text '2023年数字产品制造业全球发明专利授权量占该年全球发明专利授权量的比重约为：' cls= off=True pat=
+[99] List '' cls=choice-radios allow off=True pat=
+[100] ListItem 'A51.2%' cls=choice-radio ng-star-inserted off=True pat=
+[101] Text 'A' cls= off=True pat=
+[102] Text '51.2%' cls= off=True pat=
+[103] ListItem 'B44.4%' cls=choice-radio ng-star-inserted off=True pat=
+[104] Text 'B' cls= off=True pat=
+[105] Text '44.4%' cls= off=True pat=
+[106] ListItem 'C31.6%' cls=choice-radio ng-star-inserted off=True pat=
+[107] Text 'C' cls= off=True pat=
+[108] Text '31.6%' cls= off=True pat=
+[109] ListItem 'D22.7%' cls=choice-radio ng-star-inserted off=True pat=
+[110] Text 'D' cls= off=True pat=
+[111] Text '22.7%' cls= off=True pat=
+[112] Group '' cls=ti-container off=True pat=I
+[113] Text '4.' cls= off=True pat=
+[114] Text '单选题' cls= off=True pat=
+[115] List '' cls=title-right off=True pat=
+[116] ListItem '' cls=mark tool ng-star-inserted off=True pat=I
+[117] Image '' cls=tool-icon off=True pat=
+[118] ListItem '' cls=draft tool ng-star-inserted off=True pat=I
+[119] Image '' cls=tool-icon off=True pat=
+[120] ListItem '' cls=collect tool ng-star-inserted off=True pat=I
+[121] Image '' cls=tool-icon off=True pat=
+[122] Text '如保持2023年同比增速不变，则2024年数字产品制造业全球发明专利授权量约是数字要素驱动业全球发明专利授权量的多少倍?' cls= off=True pat=
+[123] List '' cls=choice-radios allow off=True pat=
+[124] ListItem 'A1.2' cls=choice-radio ng-star-inserted off=True pat=
+[125] Text 'A' cls= off=True pat=
+[126] Text '1.2' cls= off=True pat=
+[127] ListItem 'B1.5' cls=choice-radio ng-star-inserted off=True pat=
+[128] Text 'B' cls= off=True pat=
+[129] Text '1.5' cls= off=True pat=
+[130] ListItem 'C1.9' cls=choice-radio ng-star-inserted off=True pat=
+[131] Text 'C' cls= off=True pat=
+[132] Text '1.9' cls= off=True pat=
+[133] ListItem 'D2.4' cls=choice-radio ng-star-inserted off=True pat=
+[134] Text 'D' cls= off=True pat=
+[135] Text '2.4' cls= off=True pat=
+[136] Group '' cls=ti-container off=True pat=I
+[137] Text '5.' cls= off=True pat=
+[138] Text '单选题' cls= off=True pat=
+[139] List '' cls=title-right off=True pat=
+[140] ListItem '' cls=mark tool ng-star-inserted off=True pat=I
+[141] Image '' cls=tool-icon off=True pat=
+[142] ListItem '' cls=draft tool ng-star-inserted off=True pat=I
+[143] Image '' cls=tool-icon off=True pat=
+[144] ListItem '' cls=collect tool ng-star-inserted off=True pat=I
+[145] Image '' cls=tool-icon off=True pat=
+[146] Text '以下折线图反映了哪一时间段内，数字经济核心产业全球发明专利授权量同比增速的变化趋势？' cls= off=True pat=
+[147] Image '' cls= off=True pat=
+[148] List '' cls=choice-radios allow off=True pat=
+[149] ListItem 'A2016-2018年' cls=choice-radio ng-star-inserted off=True pat=
+[150] Text 'A' cls= off=True pat=
+[151] Text '2016-2018年' cls= off=True pat=
+[152] ListItem 'B2017-2019年' cls=choice-radio ng-star-inserted off=True pat=
+[153] Text 'B' cls= off=True pat=
+[154] Text '2017-2019年' cls= off=True pat=
+[155] ListItem 'C2018-2020年' cls=choice-radio ng-star-inserted off=True pat=
+[156] Text 'C' cls= off=True pat=
+[157] Text '2018-2020年' cls= off=True pat=
+[158] ListItem 'D2020-2022年' cls=choice-radio ng-star-inserted off=True pat=
+[159] Text 'D' cls= off=True pat=
+[160] Text '2020-2022年' cls= off=True pat=
+[161] Text '材料' cls= off=False pat=
+[162] Group '' cls=material-content off=False pat=I
+[163] Group '' cls=material-content ng-star-inserted off=False pat=I
+[164] Image '' cls= off=False pat=
+[165] Group '' cls=nz-resizable-handle nz-resizable-handle-right nz-resizable-handle-cursor-type-window off=False pat=I
+[166] Image '' cls=handler off=True pat=
+[167] Group '' cls=nav-container off=False pat=
+[168] Hyperlink '6题' cls=tab active ng-star-inserted off=False pat=IV
+[169] Hyperlink '7题' cls=tab ng-star-inserted off=False pat=IV
+[170] Hyperlink '8题' cls=tab ng-star-inserted off=False pat=IV
+[171] Hyperlink '9题' cls=tab ng-star-inserted off=False pat=IV
+[172] Hyperlink '10题' cls=tab ng-star-inserted off=False pat=IV
+[173] Group '' cls=mask off=True pat=I
+[174] Group '' cls=choose-container off=False pat=I
+[175] Group '' cls=choose-header off=True pat=I
+[176] Text '请选择题' cls= off=True pat=
+[177] Image '' cls=arrow-up-bg off=True pat=
+[178] Hyperlink '6题' cls=choose-tab border-gray-mid font-color-textarea active ng-star-inserted off=True pat=IV
+[179] Hyperlink '7题' cls=choose-tab border-gray-mid font-color-textarea ng-star-inserted off=True pat=IV
+[180] Hyperlink '8题' cls=choose-tab border-gray-mid font-color-textarea ng-star-inserted off=True pat=IV
+[181] Hyperlink '9题' cls=choose-tab border-gray-mid font-color-textarea ng-star-inserted off=True pat=IV
+[182] Hyperlink '10题' cls=choose-tab border-gray-mid font-color-textarea ng-star-inserted off=True pat=IV
+[183] Group '' cls=ti-container off=False pat=I
+[184] Text '6.' cls= off=False pat=
+[185] Text '单选题' cls= off=False pat=
+[186] List '' cls=title-right off=False pat=
+[187] ListItem '' cls=mark tool ng-star-inserted off=False pat=I
+[188] Image '' cls=tool-icon off=False pat=
+[189] ListItem '' cls=draft tool ng-star-inserted off=False pat=I
+[190] Image '' cls=tool-icon off=False pat=
+[191] ListItem '' cls=collect tool ng-star-inserted off=False pat=I
+[192] Image '' cls=tool-icon off=False pat=
+[193] Text '2023年1~11月，G省社会消费品零售额约为（    ）万亿元。' cls= off=True pat=
+[194] List '' cls=choice-radios allow off=True pat=
+[195] ListItem 'A4.34' cls=choice-radio ng-star-inserted off=True pat=
+[196] Text 'A' cls= off=True pat=
+[197] Text '4.34' cls= off=True pat=
+[198] ListItem 'B4.43' cls=choice-radio ng-star-inserted off=True pat=
+[199] Text 'B' cls= off=True pat=
+[200] Text '4.43' cls= off=True pat=
+[201] ListItem 'C4.54' cls=choice-radio ng-star-inserted off=True pat=
+[202] Text 'C' cls= off=True pat=
+[203] Text '4.54' cls= off=True pat=
+[204] ListItem 'D4.63' cls=choice-radio ng-star-inserted off=True pat=
+[205] Text 'D' cls= off=True pat=
+[206] Text '4.63' cls= off=True pat=
+[207] Group '' cls=ti-container off=True pat=I
+[208] Text '7.' cls= off=True pat=
+[209] Text '单选题' cls= off=True pat=
+[210] List '' cls=title-right off=True pat=
+[211] ListItem '' cls=mark tool ng-star-inserted off=True pat=I
+[212] Image '' cls=tool-icon off=True pat=
+[213] ListItem '' cls=draft tool ng-star-inserted off=True pat=I
+[214] Image '' cls=tool-icon off=True pat=
+[215] ListItem '' cls=collect tool ng-star-inserted off=True pat=I
+[216] Image '' cls=tool-icon off=True pat=
+[217] Text '2023年，G省社会消费品零售额同比增长（    ）。' cls= off=True pat=
+[218] List '' cls=choice-radios allow off=True pat=
+[219] ListItem 'A不到5%' cls=choice-radio ng-star-inserted off=True pat=
+[220] Text 'A' cls= off=True pat=
+[221] Text '不到5%' cls= off=True pat=
+[222] ListItem 'B在5%到10%之间' cls=choice-radio ng-star-inserted off=True pat=
+[223] Text 'B' cls= off=True pat=
+[224] Text '在5%到10%之间' cls= off=True pat=
+[225] ListItem 'C在10%到15%之间' cls=choice-radio ng-star-inserted off=True pat=
+[226] Text 'C' cls= off=True pat=
+[227] Text '在10%到15%之间' cls= off=True pat=
+[228] ListItem 'D超过15%' cls=choice-radio ng-star-inserted off=True pat=
+[229] Text 'D' cls= off=True pat=
+[230] Text '超过15%' cls= off=True pat=
+[231] Group '' cls=ti-container off=True pat=I
+[232] Text '8.' cls= off=True pat=
+[233] Text '单选题' cls= off=True pat=
+[234] List '' cls=title-right off=True pat=
+[235] ListItem '' cls=mark tool ng-star-inserted off=True pat=I
+[236] Image '' cls=tool-icon off=True pat=
+[237] ListItem '' cls=draft tool ng-star-inserted off=True pat=I
+[238] Image '' cls=tool-icon off=True pat=
+[239] ListItem '' cls=collect tool ng-star-inserted off=True pat=I
+[240] Image '' cls=tool-icon off=True pat=
+[241] Text '2023年，G省城镇社会消费品零售额约占社会消费品零售额的（    ）。' cls= off=True pat=
+[242] List '' cls=choice-radios allow off=True pat=
+[243] ListItem 'A79.8%' cls=choice-radio ng-star-inserted off=True pat=
+[244] Text 'A' cls= off=True pat=
+[245] Text '79.8%' cls= off=True pat=
+[246] ListItem 'B83.4%' cls=choice-radio ng-star-inserted off=True pat=
+[247] Text 'B' cls= off=True pat=
+[248] Text '83.4%' cls= off=True pat=
+[249] ListItem 'C87.1%' cls=choice-radio ng-star-inserted off=True pat=
+[250] Text 'C' cls= off=True pat=
+[251] Text '87.1%' cls= off=True pat=
+[252] ListItem 'D90.0%' cls=choice-radio ng-star-inserted off=True pat=
+[253] Text 'D' cls= off=True pat=
+[254] Text '90.0%' cls= off=True pat=
+[255] Group '' cls=ti-container off=True pat=I
+[256] Text '9.' cls= off=True pat=
+[257] Text '单选题' cls= off=True pat=
+[258] List '' cls=title-right off=True pat=
+[259] ListItem '' cls=mark tool ng-star-inserted off=True pat=I
+[260] Image '' cls=tool-icon off=True pat=
+[261] ListItem '' cls=draft tool ng-star-inserted off=True pat=I
+[262] Image '' cls=tool-icon off=True pat=
+[263] ListItem '' cls=collect tool ng-star-inserted off=True pat=I
+[264] Image '' cls=tool-icon off=True pat=
+[265] Text '2023年，G省下列指标的社会消费品零售额同比增长率最高的是（    ）。' cls= off=True pat=
+[266] List '' cls=choice-radios allow off=True pat=
+[267] ListItem 'A城镇' cls=choice-radio ng-star-inserted off=True pat=
+[268] Text 'A' cls= off=True pat=
+[269] Text '城镇' cls= off=True pat=
+[270] ListItem 'B乡村' cls=choice-radio ng-star-inserted off=True pat=
+[271] Text 'B' cls= off=True pat=
+[272] Text '乡村' cls= off=True pat=
+[273] ListItem 'C商品零售' cls=choice-radio ng-star-inserted off=True pat=
+[274] Text 'C' cls= off=True pat=
+[275] Text '商品零售' cls= off=True pat=
+[276] ListItem 'D餐饮收入' cls=choice-radio ng-star-inserted off=True pat=
+[277] Text 'D' cls= off=True pat=
+[278] Text '餐饮收入' cls= off=True pat=
+[279] Group '' cls=ti-container off=True pat=I
+[280] Text '10.' cls= off=True pat=
+[281] Text '单选题' cls= off=True pat=
+[282] List '' cls=title-right off=True pat=
+[283] ListItem '' cls=mark tool ng-star-inserted off=True pat=I
+[284] Image '' cls=tool-icon off=True pat=
+[285] ListItem '' cls=draft tool ng-star-inserted off=True pat=I
+[286] Image '' cls=tool-icon off=True pat=
+[287] ListItem '' cls=collect tool ng-star-inserted off=True pat=I
+[288] Image '' cls=tool-icon off=True pat=
+[289] Text '根据资料，以下说法有误的是（    ）。' cls= off=True pat=
+[290] List '' cls=choice-radios allow off=True pat=
+[291] ListItem 'A2023年12月G省社会消费品零售额高于当年月平均数' cls=choice-radio ng-star-inserted off=True pat=
+[292] Text 'A' cls= off=True pat=
+[293] Text '2023年12月G省社会消费品零售额高于当年月平均数' cls= off=True pat=
+[294] ListItem 'B2023年12月G省餐饮收入社会消费品零售额同比增长率超过50%' cls=choice-radio ng-star-inserted off=True pat=
+[295] Text 'B' cls= off=True pat=
+[296] Text '2023年12月G省餐饮收入社会消费品零售额同比增长率超过50%' cls= off=True pat=
+[297] ListItem 'C2022年12月G省城镇社会消费品零售额中，城区占比超过九成' cls=choice-radio ng-star-inserted off=True pat=
+[298] Text 'C' cls= off=True pat=
+[299] Text '2022年12月G省城镇社会消费品零售额中，城区占比超过九成' cls= off=True pat=
+[300] ListItem 'D2022年12月G省社会消费品零售额中，餐饮收入占比不足一成' cls=choice-radio ng-star-inserted off=True pat=
+[301] Text 'D' cls= off=True pat=
+[302] Text '2022年12月G省社会消费品零售额中，餐饮收入占比不足一成' cls= off=True pat=
+[303] Text '材料' cls= off=True pat=
+[304] Group '' cls=material-content off=True pat=I
+[305] Group '' cls=material-content ng-star-inserted off=True pat=I
+[306] Image '' cls= off=True pat=
+[307] Group '' cls=nz-resizable-handle nz-resizable-handle-right nz-resizable-handle-cursor-type-window off=True pat=I
+[308] Image '' cls=handler off=True pat=
+[309] Group '' cls=nav-container off=True pat=
+[310] Hyperlink '11题' cls=tab active ng-star-inserted off=True pat=IV
+[311] Hyperlink '12题' cls=tab ng-star-inserted off=True pat=IV
+[312] Hyperlink '13题' cls=tab ng-star-inserted off=True pat=IV
+[313] Hyperlink '14题' cls=tab ng-star-inserted off=True pat=IV
+[314] Hyperlink '15题' cls=tab ng-star-inserted off=True pat=IV
+[315] Group '' cls=mask off=True pat=I
+[316] Group '' cls=choose-container off=False pat=I
+[317] Group '' cls=choose-header off=True pat=I
+[318] Text '请选择题' cls= off=True pat=
+[319] Image '' cls=arrow-up-bg off=True pat=
+[320] Hyperlink '11题' cls=choose-tab border-gray-mid font-color-textarea active ng-star-inserted off=True pat=IV
+[321] Hyperlink '12题' cls=choose-tab border-gray-mid font-color-textarea ng-star-inserted off=True pat=IV
+[322] Hyperlink '13题' cls=choose-tab border-gray-mid font-color-textarea ng-star-inserted off=True pat=IV
+[323] Hyperlink '14题' cls=choose-tab border-gray-mid font-color-textarea ng-star-inserted off=True pat=IV
+[324] Hyperlink '15题' cls=choose-tab border-gray-mid font-color-textarea ng-star-inserted off=True pat=IV
+[325] Group '' cls=ti-container off=True pat=I
+[326] Text '11.' cls= off=True pat=
+[327] Text '单选题' cls= off=True pat=
+[328] List '' cls=title-right off=True pat=
+[329] ListItem '' cls=mark tool ng-star-inserted off=True pat=I
+[330] Image '' cls=tool-icon off=True pat=
+[331] ListItem '' cls=draft tool ng-star-inserted off=True pat=I
+[332] Image '' cls=tool-icon off=True pat=
+[333] ListItem '' cls=collect tool ng-star-inserted off=True pat=I
+[334] Image '' cls=tool-icon off=True pat=
+[335] Text '2023上半年，全国白酒产量为多少（    ）。' cls= off=True pat=
+[336] List '' cls=choice-radios allow off=True pat=
+[337] ListItem 'A不到150千万升' cls=choice-radio ng-star-inserted off=True pat=
+[338] Text 'A' cls= off=True pat=
+[339] Text '不到150千万升' cls= off=True pat=
+[340] ListItem 'B180～200千万升' cls=choice-radio ng-star-inserted off=True pat=
+[341] Text 'B' cls= off=True pat=
+[342] Text '180～200千万升' cls= off=True pat=
+[343] ListItem 'C200～220千万升' cls=choice-radio ng-star-inserted off=True pat=
+[344] Text 'C' cls= off=True pat=
+[345] Text '200～220千万升' cls= off=True pat=
+[346] ListItem 'D220千万升以上' cls=choice-radio ng-star-inserted off=True pat=
+[347] Text 'D' cls= off=True pat=
+[348] Text '220千万升以上' cls= off=True pat=
+[349] Group '' cls=ti-container off=True pat=I
+[350] Text '12.' cls= off=True pat=
+[351] Text '单选题' cls= off=True pat=
+[352] List '' cls=title-right off=True pat=
+[353] ListItem '' cls=mark tool ng-star-inserted off=True pat=I
+[354] Image '' cls=tool-icon off=True pat=
+[355] ListItem '' cls=draft tool ng-star-inserted off=True pat=I
+[356] Image '' cls=tool-icon off=True pat=
+[357] ListItem '' cls=collect tool ng-star-inserted off=True pat=I
+[358] Image '' cls=tool-icon off=True pat=
+[359] Text '2024年3-11月，全国啤酒当期产量增长率高于累计增长率的有几个？' cls= off=True pat=
+[360] List '' cls=choice-radios allow off=True pat=
+[361] ListItem 'A3' cls=choice-radio ng-star-inserted off=True pat=
+[362] Text 'A' cls= off=True pat=
+[363] Text '3' cls= off=True pat=
+[364] ListItem 'B4' cls=choice-radio ng-star-inserted off=True pat=
+[365] Text 'B' cls= off=True pat=
+[366] Text '4' cls= off=True pat=
+[367] ListItem 'C5' cls=choice-radio ng-star-inserted off=True pat=
+[368] Text 'C' cls= off=True pat=
+[369] Text '5' cls= off=True pat=
+[370] ListItem 'D6' cls=choice-radio ng-star-inserted off=True pat=
+[371] Text 'D' cls= off=True pat=
+[372] Text '6' cls= off=True pat=
+[373] Group '' cls=ti-container off=True pat=I
+[374] Text '13.' cls= off=True pat=
+[375] Text '单选题' cls= off=True pat=
+[376] List '' cls=title-right off=True pat=
+[377] ListItem '' cls=mark tool ng-star-inserted off=True pat=I
+[378] Image '' cls=tool-icon off=True pat=
+[379] ListItem '' cls=draft tool ng-star-inserted off=True pat=I
+[380] Image '' cls=tool-icon off=True pat=
+[381] ListItem '' cls=collect tool ng-star-inserted off=True pat=I
+[382] Image '' cls=tool-icon off=True pat=
+[383] Text '2023年一季度全国啤酒累计产量是白酒产量的几倍？' cls= off=True pat=
+[384] List '' cls=choice-radios allow off=True pat=
+[385] ListItem 'A不到5倍' cls=choice-radio ng-star-inserted off=True pat=
+[386] Text 'A' cls= off=True pat=
+[387] Text '不到5倍' cls= off=True pat=
+[388] ListItem 'B5～6倍' cls=choice-radio ng-star-inserted off=True pat=
+[389] Text 'B' cls= off=True pat=
+[390] Text '5～6倍' cls= off=True pat=
+[391] ListItem 'C6～7倍' cls=choice-radio ng-star-inserted off=True pat=
+[392] Text 'C' cls= off=True pat=
+[393] Text '6～7倍' cls= off=True pat=
+[394] ListItem 'D7倍以上' cls=choice-radio ng-star-inserted off=True pat=
+[395] Text 'D' cls= off=True pat=
+[396] Text '7倍以上' cls= off=True pat=
+[397] Group '' cls=ti-container off=True pat=I
+[398] Text '14.' cls= off=True pat=
+[399] Text '单选题' cls= off=True pat=
+[400] List '' cls=title-right off=True pat=
+[401] ListItem '' cls=mark tool ng-star-inserted off=True pat=I
+[402] Image '' cls=tool-icon off=True pat=
+[403] ListItem '' cls=draft tool ng-star-inserted off=True pat=I
+[404] Image '' cls=tool-icon off=True pat=
+[405] ListItem '' cls=collect tool ng-star-inserted off=True pat=I
+[406] Image '' cls=tool-icon off=True pat=
+[407] Text '2023年三季度全国白酒当季度产量为多少?' cls= off=True pat=
+[408] List '' cls=choice-radios allow off=True pat=
+[409] ListItem 'A不到80千万升' cls=choice-radio ng-star-inserted off=True pat=
+[410] Text 'A' cls= off=True pat=
+[411] Text '不到80千万升' cls= off=True pat=
+[412] ListItem 'B80~120千万升' cls=choice-radio ng-star-inserted off=True pat=
+[413] Text 'B' cls= off=True pat=
+[414] Text '80~120千万升' cls= off=True pat=
+[415] ListItem 'C120到160千万升' cls=choice-radio ng-star-inserted off=True pat=
+[416] Text 'C' cls= off=True pat=
+[417] Text '120到160千万升' cls= off=True pat=
+[418] ListItem 'D160到180千万升' cls=choice-radio ng-star-inserted off=True pat=
+[419] Text 'D' cls= off=True pat=
+[420] Text '160到180千万升' cls= off=True pat=
+[421] Group '' cls=ti-container off=True pat=I
+[422] Text '15.' cls= off=True pat=
+[423] Text '单选题' cls= off=True pat=
+[424] List '' cls=title-right off=True pat=
+[425] ListItem '' cls=mark tool ng-star-inserted off=True pat=I
+[426] Image '' cls=tool-icon off=True pat=
+[427] ListItem '' cls=draft tool ng-star-inserted off=True pat=I
+[428] Image '' cls=tool-icon off=True pat=
+[429] ListItem '' cls=collect tool ng-star-inserted off=True pat=I
+[430] Image '' cls=tool-icon off=True pat=
+[431] Text '下图为2024年全国白酒或啤酒哪个季度各月当期环比增长率的变化趋势？' cls= off=True pat=
+[432] Image '' cls= off=True pat=
+[433] List '' cls=choice-radios allow off=True pat=
+[434] ListItem 'A白酒、第二季度' cls=choice-radio ng-star-inserted off=True pat=
+[435] Text 'A' cls= off=True pat=
+[436] Text '白酒、第二季度' cls= off=True pat=
+[437] ListItem 'B白酒、第三季度' cls=choice-radio ng-star-inserted off=True pat=
+[438] Text 'B' cls= off=True pat=
+[439] Text '白酒、第三季度' cls= off=True pat=
+[440] ListItem 'C啤酒、第二季度' cls=choice-radio ng-star-inserted off=True pat=
+[441] Text 'C' cls= off=True pat=
+[442] Text '啤酒、第二季度' cls= off=True pat=
+[443] ListItem 'D啤酒、第三季度' cls=choice-radio ng-star-inserted off=True pat=
+[444] Text 'D' cls= off=True pat=
+[445] Text '啤酒、第三季度' cls= off=True pat=
+[446] Group '' cls=answer-card-tag ng-tns-c3107199811-2 off=False pat=I
+[447] Image '' cls=answer-card-tag-icon ng-tns-c3107199811-2 off=False pat=
+[448] Text '答题卡' cls= off=False pat=
+[449] Text '0' cls= off=False pat=
+[450] Text '/15' cls= off=False pat=
+[451] Image '' cls=tag-arrow ng-tns-c3107199811-2 off=False pat=
+[452] Button '1' cls=answer-btn off=True pat=I
+[453] Button '2' cls=answer-btn off=True pat=I
+[454] Button '3' cls=answer-btn off=True pat=I
+[455] Button '4' cls=answer-btn off=True pat=I
+[456] Button '5' cls=answer-btn off=True pat=I
+[457] Button '6' cls=answer-btn off=True pat=I
+[458] Button '7' cls=answer-btn off=True pat=I
+[459] Button '8' cls=answer-btn off=True pat=I
+[460] Button '9' cls=answer-btn off=True pat=I
+[461] Button '10' cls=answer-btn off=True pat=I
+[462] Button '11' cls=answer-btn off=True pat=I
+[463] Button '12' cls=answer-btn off=True pat=I
+[464] Button '13' cls=answer-btn off=True pat=I
+[465] Button '14' cls=answer-btn off=True pat=I
+[466] Button '15' cls=answer-btn off=True pat=I

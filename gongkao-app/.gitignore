@@ -1,0 +1,11 @@
+node_modules/
+out/
+release/
+dist/
+dev.db
+*.db
+*.db-wal
+*.db-shm
+.npm-install.log
+.agent-lock
+.DS_Store

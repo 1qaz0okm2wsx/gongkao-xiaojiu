@@ -1,0 +1,43 @@
+# 应用标识（NSIS 安装包）
+appId: com.gongkao.workbench
+productName: 公考刷题工作台
+copyright: Copyright © 2026 GongKao Workbench
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - out/**
+  - package.json
+  # better-sqlite3 的 Node ABI 副本只给 Vitest 用（见 scripts/native-setup.mjs），应用内不需要
+  - "!node_modules/better-sqlite3/build/Release/node/**"
+
+asar: true
+
+# better-sqlite3 为原生模块，不能打包进 asar，由 electron-builder 自动解压
+asarUnpack:
+  - "**/node_modules/better-sqlite3/**"
+
+# 打包时按 Electron ABI 重建原生依赖（better-sqlite3 走 prebuild-install 下载预编译包，无需本机编译器）
+npmRebuild: true
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.png
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 公考刷题工作台
+  artifactName: 公考刷题工作台-${version}-${arch}-setup.${ext}
+  # 卸载/升级不触碰用户数据（数据库、AI 密钥在 userData 目录）
+  deleteAppDataOnUninstall: false
+
+# 数据（SQLite 数据库、AI 密钥）保存在系统 userData 目录：
+# Windows: %APPDATA%/公考刷题工作台/ 下，不在安装目录内，升级/卸载不丢数据。

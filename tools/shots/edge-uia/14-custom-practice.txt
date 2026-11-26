@@ -1,0 +1,211 @@
+URL=https://www.fenbi.com/spa/tiku/guide/catalog
+DOCUMENT name=粉笔题库-公考笔试
+[1] Group '' cls= off=True pat=
+[2] Hyperlink '粉笔' cls=fenbi-icon-url off=True pat=IV
+[3] Image '粉笔' cls=header-content-image off=True pat=
+[4] Group '' cls=fb-web-nav off=True pat=
+[5] List '' cls= off=True pat=
+[6] ListItem '首页' cls= off=True pat=
+[7] Hyperlink '首页' cls= off=True pat=IV
+[8] ListItem '课程' cls= off=True pat=
+[9] Hyperlink '课程' cls= off=True pat=IV
+[10] ListItem '题库' cls= off=True pat=
+[11] Hyperlink '题库' cls=active off=True pat=IV
+[12] ListItem '关于粉笔' cls= off=True pat=
+[13] Hyperlink '关于粉笔' cls= off=True pat=IV
+[14] ListItem '下载客户端' cls= off=True pat=
+[15] Hyperlink '下载客户端' cls= off=True pat=IV
+[16] ListItem '投资者关系' cls= off=True pat=
+[17] Hyperlink '投资者关系' cls= off=True pat=IV
+[18] Image '用户头像' cls=head off=True pat=
+[19] Group '' cls=ng-tns-c38-0 ng-star-inserted off=True pat=
+[20] List '' cls=course-bar ng-tns-c38-0 off=True pat=
+[21] ListItem '公考笔试国考·行政执法类行测会员卡尚未开通打开粉笔App购买行测会员，发现更多权益粉笔魔方试题' cls=course-bar-item exam-header-row ng-tns-c38-0 off=True pat=
+[22] Group '' cls=current-exam ng-tns-c38-0 off=True pat=I
+[23] Text '公考笔试' cls= off=True pat=
+[24] Text '国考·行政执法类' cls= off=True pat=
+[25] Image '' cls=current-exam-arrow ng-tns-c38-0 off=True pat=
+[26] Group '' cls=member-icon ng-tns-c38-0 off=True pat=I
+[27] Group '' cls=buy-member-app buy-member-app-popup ng-tns-c38-0 off=True pat=
+[28] Group '' cls=member-info off=True pat=
+[29] Text '行测会员卡' cls= off=True pat=
+[30] Text '尚未开通' cls= off=True pat=
+[31] Image '要获取缺失的图片说明，请打开上下文菜单。' cls= off=True pat=
+[32] Text '打开粉笔App' cls= off=True pat=
+[33] Text '购买行测会员，发现更多权益' cls= off=True pat=
+[34] Hyperlink '粉笔魔方' cls=cube-module-button ng-tns-c38-0 off=True pat=IV
+[35] Text '试题' cls= off=True pat=
+[36] Edit '输入试题关键字' cls=h-5 ng-tns-c38-0 ng-untouched ng-pristine ng-valid off=True pat=V
+[37] Image '' cls=ng-tns-c38-0 off=True pat=I
+[38] ListItem '行测申论' cls=course-bar-item exam-course-row ng-tns-c38-0 ng-star-inserted off=True pat=
+[39] List '' cls=exam-course-tabs ng-tns-c38-0 off=True pat=
+[40] ListItem '行测' cls=exam-course-tab ng-tns-c38-0 active ng-star-inserted off=True pat=I
+[41] ListItem '申论' cls=exam-course-tab ng-tns-c38-0 ng-star-inserted off=True pat=I
+[42] Group '' cls=main ng-tns-c38-0 ng-star-inserted off=False pat=
+[43] List '' cls=info-block ng-star-inserted off=True pat=
+[44] ListItem '' cls=info-item ng-star-inserted off=True pat=
+[45] Group '' cls=icon-exercice-blue off=True pat=I
+[46] ListItem '' cls=info-item ng-star-inserted off=True pat=
+[47] Group '' cls=icon-exercice-green off=True pat=I
+[48] ListItem '' cls=info-item ng-star-inserted off=True pat=
+[49] Group '' cls=icon-exercice-yellow off=True pat=I
+[50] Group '' cls=award-exam-banner off=False pat=I
+[51] Text '19:30开考，和全站考生同场竞技' cls=banner-title off=True pat=
+[52] Text '周二至周五' cls= off=False pat=
+[53] Text '19:30统一限时模考，统一收卷揭晓排名，冲榜赢惊喜奖励，粉笔奖学金随机抽！还有机会抽无门槛优惠券！（APP、电脑端均可参与）' cls= off=False pat=
+[54] Text '火热体验中' cls= off=False pat=
+[55] Text '今日场3元' cls= off=False pat=
+[56] Text '第60期' cls= off=True pat=
+[57] Text '2026年11月27日 19:30-20:30' cls= off=True pat=
+[58] Text '已报名 ' cls= off=False pat=
+[59] Text '1,582' cls= off=False pat=
+[60] Text ' 人' cls= off=False pat=
+[61] Button '进入考场' cls=btn-enter off=False pat=I
+[62] Text '排名规则' cls= off=False pat=
+[63] Group '' cls=mokao-item ng-star-inserted off=False pat=I
+[64] Text '模考大赛' cls= off=False pat=
+[65] Text '把握考前实战机会，提前了解岗位竞争' cls= off=False pat=
+[66] Text '开始考试' cls= off=False pat=
+[67] Hyperlink '自定义刷题' cls=content-centered ng-tns-c32-1 ng-star-inserted off=False pat=IV
+[68] Image '' cls=setting-icon ng-tns-c32-1 off=False pat=
+[69] List '' cls=key-points ng-tns-c32-1 off=False pat=
+[70] ListItem '政治理论' cls=ng-tns-c32-1 ng-star-inserted off=False pat=
+[71] Group '' cls=keypoint-tree-title ng-tns-c32-1 off=False pat=I
+[72] Text '政治理论' cls= off=False pat=
+[73] ListItem '常识判断' cls=ng-tns-c32-1 ng-star-inserted off=False pat=
+[74] Group '' cls=keypoint-tree-title ng-tns-c32-1 off=False pat=I
+[75] Text '常识判断' cls= off=False pat=
+[76] ListItem '言语理解与表达' cls=ng-tns-c32-1 ng-star-inserted off=False pat=
+[77] Group '' cls=keypoint-tree-title ng-tns-c32-1 off=False pat=I
+[78] Text '言语理解与表达' cls= off=False pat=
+[79] ListItem '数量关系' cls=ng-tns-c32-1 ng-star-inserted off=False pat=
+[80] Group '' cls=keypoint-tree-title ng-tns-c32-1 off=False pat=I
+[81] Text '数量关系' cls= off=False pat=
+[82] ListItem '判断推理' cls=ng-tns-c32-1 ng-star-inserted off=False pat=
+[83] Group '' cls=keypoint-tree-title ng-tns-c32-1 off=False pat=I
+[84] Text '判断推理' cls= off=False pat=
+[85] ListItem '资料分析' cls=ng-tns-c32-1 ng-star-inserted off=False pat=
+[86] Group '' cls=keypoint-tree-title ng-tns-c32-1 off=False pat=I
+[87] Text '资料分析' cls= off=False pat=
+[88] Text '练习历史' cls= off=True pat=
+[89] Hyperlink '全部' cls=h-5 content-centered link-button off=True pat=IV
+[90] Image '' cls= off=True pat=
+[91] Group '' cls=shenlun-history-list p-b-8 off=False pat=
+[92] Group '' cls=list-detail-item ng-star-inserted off=True pat=I
+[93] Text '2026年国家公务员录用考试《行测》题（行政执法卷网友回忆版）' cls= off=True pat=
+[94] Text '试卷' cls= off=True pat=
+[95] Text '难度4.5' cls= off=True pat=
+[96] Text '2026.11.26' cls= off=True pat=
+[97] Text '继续做题' cls= off=True pat=
+[98] Group '' cls=list-detail-item ng-star-inserted off=False pat=I
+[99] Text '快速智能练习' cls= off=True pat=
+[100] Text '练习' cls= off=True pat=
+[101] Text '难度4.3' cls= off=True pat=
+[102] Text '2026.11.26' cls= off=True pat=
+[103] Text '继续做题' cls= off=True pat=
+[104] Group '' cls=list-detail-item ng-star-inserted off=False pat=I
+[105] Text '2026年国家公务员录用考试《行测》题（行政执法卷网友回忆版）' cls= off=False pat=
+[106] Text '试卷' cls= off=False pat=
+[107] Text '难度4.5' cls= off=False pat=
+[108] Text '2026.11.26' cls= off=False pat=
+[109] Text '已完成' cls= off=False pat=
+[110] Group '' cls=list-detail-item ng-star-inserted off=False pat=I
+[111] Text '专项智能练习（言语理解与表达）' cls= off=False pat=
+[112] Text '练习' cls= off=False pat=
+[113] Text '难度4.3' cls= off=False pat=
+[114] Text '2026.11.16' cls= off=False pat=
+[115] Text '已完成' cls= off=False pat=
+[116] List '' cls=report-list off=False pat=
+[117] ListItem '预测分48.9/100' cls=report-list-item forecast-item ng-star-inserted off=False pat=
+[118] Hyperlink '预测分 48.9/100' cls=report-list-item-content off=False pat=IV
+[119] Text '预测分' cls=content-centered off=False pat=
+[120] ListItem '错题161' cls=report-list-item report-list-item1 ng-star-inserted off=False pat=
+[121] Hyperlink '错题 161' cls=report-list-item-content off=False pat=IV
+[122] Text '错题' cls=content-centered off=False pat=
+[123] ListItem '笔记2' cls=report-list-item report-list-item3 ng-star-inserted off=False pat=
+[124] Hyperlink '笔记 2' cls=report-list-item-content off=False pat=IV
+[125] Text '笔记' cls=content-centered off=False pat=
+[126] ListItem '收藏23' cls=report-list-item report-list-item2 ng-star-inserted off=False pat=
+[127] Hyperlink '收藏 23' cls=report-list-item-content off=False pat=IV
+[128] Text '收藏' cls=content-centered off=False pat=
+[129] Hyperlink '关于我们' cls=link off=True pat=IV
+[130] Hyperlink '联系我们' cls=link off=True pat=IV
+[131] Hyperlink '加入粉笔' cls=link off=True pat=IV
+[132] Hyperlink '企业报道' cls=link off=True pat=IV
+[133] Hyperlink '法律声明' cls=link off=True pat=IV
+[134] Hyperlink '隐私协议' cls=link off=True pat=IV
+[135] Hyperlink '用户协议' cls=link off=True pat=IV
+[136] Hyperlink '投资者关系' cls=link off=True pat=IV
+[137] Hyperlink '粉笔公考教育' cls=qr-code-title-wrapper off=True pat=IV
+[138] Text '招考资讯 报考资料' cls= off=True pat=
+[139] Text '关注 粉笔公考' cls= off=True pat=
+[140] Text '招考资讯 报考资料' cls= off=True pat=
+[141] Hyperlink '下载 粉笔APP' cls=qr-code-title-wrapper off=True pat=IV
+[142] Text '免费题库 直播讲解' cls= off=True pat=
+[143] Text '客服热线: 400 8536 100 周一至周日 9:00 - 21:00' cls= off=True pat=
+[144] Text '|' cls= off=True pat=
+[145] Text '媒体接洽: fbpr@fenbi.com' cls= off=True pat=
+[146] Text '|' cls= off=True pat=
+[147] Text '在线客服: 粉笔APP - 我 - 在线客服' cls= off=True pat=
+[148] Text '|' cls= off=True pat=
+[149] Text '违法、不良信息和涉未成年人举报电话: 400 8536 100 转7' cls= off=True pat=
+[150] Text '|' cls= off=True pat=
+[151] Text '举报邮箱: gwykf@fenbi.com' cls= off=True pat=
+[152] Text '|' cls= off=True pat=
+[153] Hyperlink '网上有害信息举报' cls= off=True pat=IV
+[154] Text '教APP备1101517号' cls= off=True pat=
+[155] Text '|' cls= off=True pat=
+[156] Hyperlink '京ICP备15039397号-1' cls= off=True pat=IV
+[157] Text '|' cls= off=True pat=
+[158] Hyperlink ' 京公网安备 11010502035430号' cls= off=True pat=IV
+[159] Text '|' cls= off=True pat=
+[160] Text '京B2-20222794' cls= off=True pat=
+[161] Text '|' cls= off=True pat=
+[162] Text '开发者: 北京粉笔蓝天科技有限公司' cls= off=True pat=
+[163] Text '|' cls= off=True pat=
+[164] Text '北京市朝阳区酒仙桥北路甲10号院103号楼-1至7层101内6层601室' cls= off=True pat=
+[165] Text '|' cls= off=True pat=
+[166] Hyperlink '营业执照' cls= off=True pat=IV
+[167] Text '|' cls= off=True pat=
+[168] Hyperlink '出版物证' cls= off=True pat=IV
+[169] Group '' cls=cq-header ng-tns-c29-1191 off=False pat=
+[170] Text '自定义刷题' cls=cq-header-title ng-tns-c29-1191 off=False pat=
+[171] Text '上次未完成的题组不受此设置影响' cls= off=False pat=
+[172] Text '设置出题模式' cls= off=False pat=
+[173] Button '做题模式' cls=cq-segment-item ng-tns-c29-1191 is-active ng-star-inserted off=False pat=I
+[174] Button '背题模式' cls=cq-segment-item ng-tns-c29-1191 ng-star-inserted off=False pat=I
+[175] Text '设置出题年份' cls= off=False pat=
+[176] Button '不限' cls=cq-segment-item ng-tns-c29-1191 is-active ng-star-inserted off=False pat=I
+[177] Button '近3年' cls=cq-segment-item ng-tns-c29-1191 ng-star-inserted off=False pat=I
+[178] Button '近5年' cls=cq-segment-item ng-tns-c29-1191 ng-star-inserted off=False pat=I
+[179] Button '近10年' cls=cq-segment-item ng-tns-c29-1191 ng-star-inserted off=False pat=I
+[180] Text '地区筛选' cls= off=False pat=
+[181] Text '不限制题目所属地区，所有题目都会出现' cls= off=False pat=
+[182] Button '不限地区' cls=cq-segment-item ng-tns-c29-1191 is-active off=False pat=I
+[183] Button '屏蔽地区' cls=cq-segment-item ng-tns-c29-1191 off=False pat=I
+[184] Text '出题难度' cls= off=False pat=
+[185] Text '只推送所选正确率范围内的试题' cls= off=False pat=
+[186] Text '0%' cls= off=False pat=
+[187] Text '100%' cls= off=False pat=
+[188] Slider '' cls=slider ng-tns-c29-1191 ng-untouched ng-pristine ng-valid off=True pat=V
+[189] Slider '' cls=slider ng-tns-c29-1191 ng-untouched ng-pristine ng-valid off=True pat=V
+[190] Text '0' cls= off=True pat=
+[191] Text '20' cls= off=True pat=
+[192] Text '40' cls= off=True pat=
+[193] Text '60' cls= off=True pat=
+[194] Text '80' cls= off=True pat=
+[195] Text '100' cls= off=True pat=
+[196] Text '每组题的数量' cls= off=True pat=
+[197] Button '统一题量' cls=quantity-switch-item ng-tns-c29-1191 is-active off=True pat=I
+[198] Button '按考点设置' cls=quantity-switch-item ng-tns-c29-1191 off=True pat=I
+[199] Button '5' cls=quantity-grid-item ng-tns-c29-1191 ng-star-inserted off=True pat=I
+[200] Button '10' cls=quantity-grid-item ng-tns-c29-1191 ng-star-inserted off=True pat=I
+[201] Button '15' cls=quantity-grid-item ng-tns-c29-1191 is-active ng-star-inserted off=True pat=I
+[202] Button '20' cls=quantity-grid-item ng-tns-c29-1191 ng-star-inserted off=True pat=I
+[203] Button '25' cls=quantity-grid-item ng-tns-c29-1191 ng-star-inserted off=True pat=I
+[204] Button '30' cls=quantity-grid-item ng-tns-c29-1191 ng-star-inserted off=True pat=I
+[205] Button '35' cls=quantity-grid-item ng-tns-c29-1191 ng-star-inserted off=True pat=I
+[206] Button '40' cls=quantity-grid-item ng-tns-c29-1191 ng-star-inserted off=True pat=I
+[207] Group '' cls=modal-action ng-tns-c29-1191 off=False pat=
+[208] Button '取消' cls=modal-action-btn btn-cancel ng-tns-c29-1191 off=False pat=I
+[209] Button '保存' cls=modal-action-btn btn-submit ng-tns-c29-1191 off=False pat=I

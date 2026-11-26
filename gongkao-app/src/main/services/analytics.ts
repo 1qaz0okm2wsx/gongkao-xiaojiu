@@ -1,0 +1,770 @@
+/**
+ * services/analytics.ts — 学习分析数据聚合层（提示词 6）。
+ *
+ * 全部统计在主进程完成：模块正确率、平均用时、用时标准差、趋势、
+ * 错因分布、知识点热力、能力雷达、总览。
+ * 纯函数（classifyPriority / stdDev / buildRadar）单独导出便于单元测试。
+ */
+import type {
+  ErrorDistributionItem,
+  ErrorDistScope,
+  ExamModule,
+  KnowledgeCountRow,
+  KnowledgeKind,
+  ModuleSummary,
+  ModuleTrendPoint,
+  OverviewStats,
+  PaperSourceSummary,
+  RadarDimension,
+  ScoreBucket,
+  ScoreDistribution,
+  SubModuleCatalogRow,
+  SubModuleHeatRow,
+  SubModuleStatus,
+  WeakPriority
+} from '@shared/types';
+import { EXAM_MODULE_LABELS, EXAM_MODULES } from '@shared/types';
+import {
+  WATCH_ACCURACY_THRESHOLD,
+  WEAK_ACCURACY_THRESHOLD,
+  SLOW_TIME_FACTOR
+} from '@shared/constants';
+import type { DbContext } from '@main/db/client';
+import { ATTEMPTED_SQL, queryAll, queryOne } from '@main/db/sql';
+
+/* ============================== 纯函数（可单测） ============================== */
+
+/** 总体标准差（除以 N）；样本不足 2 个时返回 0 */
+export function stdDev(values: readonly number[]): number {
+  if (values.length < 2) return 0;
+  const mean = values.reduce((s, v) => s + v, 0) / values.length;
+  const variance = values.reduce((s, v) => s + (v - mean) * (v - mean), 0) / values.length;
+  return Math.sqrt(Math.max(0, variance));
+}
+
+/**
+ * 薄弱优先级分类（提示词 6）：
+ * - high：正确率 < 60% 且平均用时高于全局平均
+ * - medium：正确率 60%–75%，或用时明显高于全局（> 1.3 倍）
+ * - low：其余
+ */
+export function classifyPriority(
+  accuracy: number,
+  avgTime: number,
+  globalAvgTime: number
+): WeakPriority {
+  if (accuracy < WEAK_ACCURACY_THRESHOLD && avgTime > globalAvgTime) return 'high';
+  if (
+    (accuracy >= WEAK_ACCURACY_THRESHOLD && accuracy < WATCH_ACCURACY_THRESHOLD) ||
+    (avgTime > globalAvgTime * SLOW_TIME_FACTOR && globalAvgTime > 0)
+  ) {
+    return 'medium';
+  }
+  return 'low';
+}
+
+function globalAverageTime(summaries: readonly ModuleSummary[]): number {
+  let totalAnswered = 0;
+  let weighted = 0;
+  for (const s of summaries) {
+    totalAnswered += s.answered;
+    weighted += s.avgTime * s.answered;
+  }
+  return totalAnswered > 0 ? weighted / totalAnswered : 0;
+}
+
+/** 由模块摘要构建能力雷达维度（提示词 6：各模块正确率 + 用时效率 + 稳定度） */
+export function buildRadar(summaries: readonly ModuleSummary[]): RadarDimension[] {
+  const dims: RadarDimension[] = [];
+  let unstableSum = 0;
+  let unstableCount = 0;
+  const globalAvg = globalAverageTime(summaries);
+  for (const s of summaries) {
+    if (s.answered === 0) continue;
+    dims.push({
+      label: EXAM_MODULE_LABELS[s.module],
+      value: Math.round(s.accuracy * 100)
+    });
+    if (s.avgTime > 0) {
+      // 用时效率 = 全局平均用时 / 模块平均用时（上限 100）
+      const eff = globalAvg > 0 ? Math.min(100, Math.round((globalAvg / s.avgTime) * 100)) : 50;
+      dims.push({ label: `${EXAM_MODULE_LABELS[s.module]}·用时效率`, value: eff });
+      // 不稳定度 = 用时变异系数（CV），转成 0–100 的“稳定度”
+      const cv = s.timeStd / s.avgTime;
+      unstableSum += Math.min(1, cv);
+      unstableCount += 1;
+    }
+  }
+  dims.push({
+    label: '整体稳定度',
+    value:
+      unstableCount > 0 ? Math.max(0, Math.round((1 - unstableSum / unstableCount) * 100)) : 100
+  });
+  return dims;
+}
+
+/* ============================== SQL 聚合 ============================== */
+
+interface ModuleAggRow {
+  module: string;
+  is_correct: number | null;
+  time_spent_seconds: number;
+}
+
+interface TrendAggRow {
+  module: string;
+  week: string;
+  answered: number;
+  correct: number;
+}
+
+interface ErrorAggRow {
+  tag: string;
+  count: number;
+}
+
+interface HeatAggRow {
+  module: string;
+  sub_module: string;
+  answered: number;
+  correct: number;
+}
+
+interface CountRow {
+  c: number;
+}
+
+interface SumRow {
+  c: number;
+  correct: number | null;
+}
+
+interface AvgTimeRow {
+  module: string;
+  avg_time: number | null;
+}
+
+interface QuestionIdRow {
+  question_id: string;
+}
+
+const DAY_MS = 86_400_000;
+
+function cutoffFor(days: number | undefined): number {
+  return days !== undefined && days > 0 ? Date.now() - days * DAY_MS : 0;
+}
+
+/** 模块摘要（正确率 / 平均用时 / 用时标准差 / 趋势 / 优先级） */
+export function moduleSummary(ctx: DbContext, days: number | undefined): ModuleSummary[] {
+  const cutoff = cutoffFor(days);
+  const aggRows = queryAll<ModuleAggRow>(
+    ctx.raw,
+    `SELECT q.module AS module, ar.is_correct AS is_correct, ar.time_spent_seconds AS time_spent_seconds
+     FROM answer_records ar JOIN questions q ON q.id = ar.question_id
+     WHERE ar.answered_at >= ? AND ar.is_correct IS NOT NULL`,
+    [cutoff]
+  );
+
+  // 趋势按周聚合（同一周合并为 1 点，长期使用不再无限增长；点数仍设上限双保险）
+  const trendRows = queryAll<TrendAggRow>(
+    ctx.raw,
+    `SELECT q.module AS module,
+            date(ar.answered_at / 1000, 'unixepoch', 'localtime', 'weekday 0', '-6 days') AS week,
+            COUNT(*) AS answered, SUM(ar.is_correct) AS correct
+     FROM answer_records ar JOIN questions q ON q.id = ar.question_id
+     WHERE ar.answered_at >= ? AND ar.is_correct IS NOT NULL
+     GROUP BY module, week ORDER BY week ASC`,
+    [cutoff]
+  );
+
+  // 按模块聚合
+  const byModule = new Map<string, { times: number[]; correct: number; answered: number }>();
+  for (const row of aggRows) {
+    const entry = byModule.get(row.module) ?? { times: [], correct: 0, answered: 0 };
+    entry.answered += 1;
+    if (row.is_correct === 1) entry.correct += 1;
+    entry.times.push(row.time_spent_seconds);
+    byModule.set(row.module, entry);
+  }
+
+  const globalAvgTime = globalAverageTimeCompat(byModule);
+
+  // 趋势按模块分组（每周 1 点，date 为该周周一；最多保留最近 26 周）
+  const TREND_MAX_POINTS = 26;
+  const trendByModule = new Map<string, ModuleTrendPoint[]>();
+  for (const row of trendRows) {
+    const list = trendByModule.get(row.module) ?? [];
+    list.push({
+      date: row.week,
+      accuracy: row.answered > 0 ? row.correct / row.answered : 0
+    });
+    trendByModule.set(row.module, list.length > TREND_MAX_POINTS ? list.slice(-TREND_MAX_POINTS) : list);
+  }
+
+  const summaries: ModuleSummary[] = [];
+  for (const module of EXAM_MODULES) {
+    const entry = byModule.get(module);
+    const trend = trendByModule.get(module) ?? [];
+    if (entry === undefined || entry.answered === 0) {
+      summaries.push({
+        module,
+        accuracy: 0,
+        answered: 0,
+        correct: 0,
+        avgTime: 0,
+        timeStd: 0,
+        trend: [],
+        priority: 'low'
+      });
+      continue;
+    }
+    const accuracy = entry.correct / entry.answered;
+    const avgTime = entry.times.reduce((s, v) => s + v, 0) / entry.times.length;
+    summaries.push({
+      module,
+      accuracy,
+      answered: entry.answered,
+      correct: entry.correct,
+      avgTime,
+      timeStd: stdDev(entry.times),
+      trend,
+      priority: classifyPriority(accuracy, avgTime, globalAvgTime)
+    });
+  }
+  return summaries;
+}
+
+function globalAverageTimeCompat(
+  byModule: ReadonlyMap<string, { times: number[]; correct: number; answered: number }>
+): number {
+  let totalAnswered = 0;
+  let weighted = 0;
+  for (const entry of byModule.values()) {
+    totalAnswered += entry.answered;
+    weighted += (entry.times.reduce((s, v) => s + v, 0) / entry.times.length) * entry.answered;
+  }
+  return totalAnswered > 0 ? weighted / totalAnswered : 0;
+}
+
+/**
+ * 错因分布（双视角）：wrong=真实错题（is_correct=0）；lucky=蒙对标记（用户自标"蒙对"，
+ * 含答对但没把握的题——粉笔复盘同款视角）；all=两者合并。蒙对题也是薄弱点信号。
+ */
+export function errorDistribution(
+  ctx: DbContext,
+  days: number | undefined,
+  scope: ErrorDistScope = 'all'
+): ErrorDistributionItem[] {
+  const cutoff = cutoffFor(days);
+  const scopeCond =
+    scope === 'wrong'
+      ? 'is_correct = 0'
+      : scope === 'lucky'
+        ? "error_reason_tag = '蒙对'"
+        : "is_correct = 0 OR error_reason_tag = '蒙对'";
+  const rows = queryAll<ErrorAggRow>(
+    ctx.raw,
+    `SELECT error_reason_tag AS tag, COUNT(*) AS count
+     FROM answer_records
+     WHERE answered_at >= ? AND error_reason_tag IS NOT NULL
+       AND (${scopeCond})
+     GROUP BY error_reason_tag ORDER BY count DESC`,
+    [cutoff]
+  );
+  return rows.map((r) => ({ tag: r.tag, count: r.count }));
+}
+
+/** 知识点热力矩阵：行 = 模块，列 = 知识点（含答题数为 0 的知识点，前端可过滤） */
+export function subModuleHeatmap(ctx: DbContext, days: number | undefined): SubModuleHeatRow[] {
+  const cutoff = cutoffFor(days);
+
+  const aggRows = queryAll<HeatAggRow>(
+    ctx.raw,
+    `SELECT q.module AS module, q.sub_module AS sub_module,
+            COUNT(*) AS answered, SUM(ar.is_correct) AS correct
+     FROM answer_records ar JOIN questions q ON q.id = ar.question_id
+     WHERE ar.answered_at >= ? AND ar.is_correct IS NOT NULL AND q.sub_module != ''
+     GROUP BY q.module, q.sub_module`,
+    [cutoff]
+  );
+
+  const bankRows = queryAll<HeatAggRow>(
+    ctx.raw,
+    `SELECT module AS module, sub_module AS sub_module, 0 AS answered, 0 AS correct
+     FROM questions WHERE sub_module != ''
+     GROUP BY module, sub_module`
+  );
+
+  const cellMap = new Map<string, { answered: number; correct: number }>();
+  for (const r of aggRows) {
+    const key = `${r.module}::${r.sub_module}`;
+    cellMap.set(key, { answered: r.answered, correct: r.correct });
+  }
+  for (const r of bankRows) {
+    const key = `${r.module}::${r.sub_module}`;
+    if (!cellMap.has(key)) cellMap.set(key, { answered: 0, correct: 0 });
+  }
+
+  const byModule = new Map<string, SubModuleHeatRow['cells']>();
+  for (const [key, value] of cellMap) {
+    const [module, subModule] = key.split('::');
+    if (module === undefined || subModule === undefined) continue;
+    const list = byModule.get(module) ?? [];
+    list.push({
+      subModule,
+      accuracy: value.answered > 0 ? value.correct / value.answered : 0,
+      answered: value.answered
+    });
+    byModule.set(module, list);
+  }
+
+  const rows: SubModuleHeatRow[] = [];
+  for (const module of EXAM_MODULES) {
+    const cells = byModule.get(module);
+    if (cells === undefined) continue;
+    rows.push({ module, cells: cells.sort((a, b) => a.subModule.localeCompare(b.subModule)) });
+  }
+  return rows;
+}
+
+/** 首页总览 */
+export function overviewStats(ctx: DbContext): OverviewStats {
+  const qCount = queryOne<CountRow>(ctx.raw, 'SELECT COUNT(*) AS c FROM questions');
+  const sCount = queryOne<CountRow>(ctx.raw, 'SELECT COUNT(*) AS c FROM practice_sessions');
+  const aAgg = queryOne<SumRow>(
+    ctx.raw,
+    'SELECT COUNT(*) AS c, SUM(is_correct) AS correct FROM answer_records WHERE is_correct IS NOT NULL'
+  );
+  const recent = queryOne<CountRow>(
+    ctx.raw,
+    'SELECT COUNT(*) AS c FROM answer_records WHERE answered_at >= ?',
+    [Date.now() - 7 * DAY_MS]
+  );
+  const fav = queryOne<CountRow>(
+    ctx.raw,
+    'SELECT COUNT(DISTINCT question_id) AS c FROM answer_records WHERE marked_favorite = 1'
+  );
+
+  const todayStart = startOfLocalDay(Date.now());
+  const todayRows = queryOne<CountRow>(
+    ctx.raw,
+    'SELECT COUNT(*) AS c FROM answer_records WHERE answered_at >= ?',
+    [todayStart]
+  );
+  const todaySessions = queryOne<CountRow>(
+    ctx.raw,
+    'SELECT COUNT(*) AS c FROM practice_sessions WHERE finished_at IS NOT NULL AND finished_at >= ?',
+    [todayStart]
+  );
+  const wrong = queryOne<CountRow>(
+    ctx.raw,
+    `SELECT COUNT(*) AS c FROM (
+       SELECT ar.question_id AS question_id, ar.is_correct AS is_correct,
+              ROW_NUMBER() OVER (PARTITION BY ar.question_id ORDER BY ar.answered_at DESC, ar.id DESC) AS rn
+       FROM answer_records ar JOIN questions q ON q.id = ar.question_id
+     )
+     WHERE rn = 1 AND is_correct = 0`
+  );
+  const notes = queryOne<CountRow>(ctx.raw, 'SELECT COUNT(*) AS c FROM notes');
+
+  const dayRows = queryAll<{ d: string }>(
+    ctx.raw,
+    `SELECT DISTINCT date(answered_at / 1000, 'unixepoch', 'localtime') AS d
+     FROM answer_records ORDER BY d DESC LIMIT 400`
+  );
+
+  const answered = aAgg?.c ?? 0;
+  const correct = aAgg?.correct ?? 0;
+  return {
+    totalQuestions: qCount?.c ?? 0,
+    totalSessions: sCount?.c ?? 0,
+    totalAnswers: answered,
+    overallAccuracy: answered > 0 ? correct / answered : 0,
+    recent7DaysAnswers: recent?.c ?? 0,
+    favoriteCount: fav?.c ?? 0,
+    streakDays: computeStreak(
+      dayRows.map((r) => r.d),
+      Date.now()
+    ),
+    todayAnswers: todayRows?.c ?? 0,
+    todaySessions: todaySessions?.c ?? 0,
+    // 预测分：累计已答正确率 × 100（保留一位小数），与结果页 / 仪表盘同口径
+    scoreEstimate: answered > 0 ? Math.round((correct / answered) * 1000) / 10 : 0,
+    wrongCount: wrong?.c ?? 0,
+    noteCount: notes?.c ?? 0
+  };
+}
+
+/* ============================== 真题卷列表（历年试卷） ============================== */
+
+interface SourceAggRow {
+  source: string;
+  question_count: number;
+  avg_difficulty: number | null;
+  year: number | null;
+}
+
+interface SourceModuleRow {
+  source: string;
+  module: string;
+  c: number;
+}
+
+interface SourceSessionRow {
+  id: string;
+  source: string | null;
+  answered: number;
+  correct: number;
+  finished: number | null;
+  started: number;
+}
+
+/**
+ * 历年试卷列表（对标粉笔「历年试卷」）：按 source 聚合题库里的真题，
+ * 附带题量、平均难度、模块构成、做过的次数与最高得分、最近一次练习的状态。
+ * 「做过几次」按会话 paperConfig.source 匹配（真题卷组卷 / 整卷开练都会带上 source）。
+ */
+export function paperSources(ctx: DbContext): PaperSourceSummary[] {
+  const agg = queryAll<SourceAggRow>(
+    ctx.raw,
+    `SELECT source AS source, COUNT(*) AS question_count, AVG(difficulty) AS avg_difficulty, MAX(year) AS year
+     FROM questions WHERE source != ''
+     GROUP BY source ORDER BY source DESC`
+  );
+  const moduleRows = queryAll<SourceModuleRow>(
+    ctx.raw,
+    'SELECT source AS source, module AS module, COUNT(*) AS c FROM questions WHERE source != \'\' GROUP BY source, module'
+  );
+  const sessionRows = queryAll<SourceSessionRow>(
+    ctx.raw,
+    `SELECT id, json_extract(paper_config, '$.config.source') AS source, answered_count AS answered, correct_count AS correct,
+            finished_at AS finished, started_at AS started
+     FROM practice_sessions
+     WHERE paper_config IS NOT NULL AND json_extract(paper_config, '$.config.source') IS NOT NULL`
+  );
+
+  const modulesBySource = new Map<string, Partial<Record<ExamModule, number>>>();
+  for (const r of moduleRows) {
+    const m = modulesBySource.get(r.source) ?? {};
+    m[r.module as ExamModule] = r.c;
+    modulesBySource.set(r.source, m);
+  }
+  const sessionsBySource = new Map<string, SourceSessionRow[]>();
+  for (const r of sessionRows) {
+    if (r.source === null) continue;
+    const list = sessionsBySource.get(r.source) ?? [];
+    list.push(r);
+    sessionsBySource.set(r.source, list);
+  }
+
+  return agg.map((r) => {
+    const sessions = (sessionsBySource.get(r.source) ?? []).sort((a, b) => b.started - a.started);
+    const latest = sessions[0];
+    let best: number | null = null;
+    for (const s of sessions) {
+      if (s.finished === null || s.answered <= 0) continue;
+      const score = sessionScore(s.correct, s.answered);
+      best = best === null ? score : Math.max(best, score);
+    }
+    return {
+      source: r.source,
+      year: r.year,
+      questionCount: r.question_count,
+      avgDifficulty: r.avg_difficulty !== null ? Math.round(r.avg_difficulty * 10) / 10 : 0,
+      moduleCounts: modulesBySource.get(r.source) ?? {},
+      attempts: sessions.length,
+      bestScore: best,
+      lastSessionId: latest !== undefined ? latest.id : null,
+      lastFinished: latest !== undefined && latest.finished !== null
+    };
+  });
+}
+
+/* ============================== 错题 / 收藏 / 笔记（知识树数量） ============================== */
+
+/**
+ * 题目集合口径（三种知识树共用，统计与开练必须同口径）：
+ * - wrong：每题最近一次作答仍为错（订正答对即自动移出错题）；
+ * - favorite：任一作答记录带收藏标记；
+ * - note：存在关联到该题的笔记。
+ */
+export function knowledgeWhereSql(kind: KnowledgeKind, alias: string): string {
+  if (kind === 'wrong') {
+    return `${alias}.id IN (
+      SELECT question_id FROM (
+        SELECT ar.question_id AS question_id, ar.is_correct AS is_correct,
+               ROW_NUMBER() OVER (PARTITION BY ar.question_id ORDER BY ar.answered_at DESC, ar.id DESC) AS rn
+        FROM answer_records ar
+      )
+      WHERE rn = 1 AND is_correct = 0
+    )`;
+  }
+  if (kind === 'favorite') {
+    return `EXISTS (SELECT 1 FROM answer_records ar WHERE ar.question_id = ${alias}.id AND ar.marked_favorite = 1)`;
+  }
+  return `EXISTS (SELECT 1 FROM notes n WHERE n.target_type = 'question' AND n.target_id = ${alias}.id)`;
+}
+
+/** 错题 / 收藏 / 笔记按「模块 + 知识点」计数（只返回有题的考点；模块顺序与题库一致） */
+export function knowledgeCounts(ctx: DbContext, kind: KnowledgeKind): KnowledgeCountRow[] {
+  const rows = queryAll<CatalogTotalRow>(
+    ctx.raw,
+    `SELECT q.module AS module, q.sub_module AS sub_module, COUNT(*) AS total
+     FROM questions q
+     WHERE ${knowledgeWhereSql(kind, 'q')}
+     GROUP BY q.module, q.sub_module`
+  );
+  const moduleIndex = new Map<string, number>(EXAM_MODULES.map((m, i) => [m, i]));
+  return rows
+    .map((r) => ({ module: r.module as ExamModule, subModule: r.sub_module, count: r.total }))
+    .sort((x, y) => {
+      const mx = moduleIndex.get(x.module) ?? 99;
+      const my = moduleIndex.get(y.module) ?? 99;
+      if (mx !== my) return mx - my;
+      return y.count - x.count;
+    });
+}
+
+/* ============================== 连续学习天数 ============================== */
+
+/** 本地时区自然日的 0 点时间戳 */
+export function startOfLocalDay(ts: number): number {
+  const d = new Date(ts);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+/** 本地时区日期键 YYYY-MM-DD */
+export function localDateKey(ts: number): string {
+  const d = new Date(ts);
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
+/**
+ * 连续学习天数：从今天往前逐日检查（今天尚未学习时从昨天起算，不打断连击）。
+ * 输入为 SQL 取出的本地日期键（倒序、已去重）。
+ */
+export function computeStreak(dayKeys: readonly string[], now: number): number {
+  const set = new Set(dayKeys);
+  const cursor = new Date(startOfLocalDay(now));
+  if (!set.has(localDateKey(cursor.getTime()))) {
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  let streak = 0;
+  while (set.has(localDateKey(cursor.getTime()))) {
+    streak += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
+}
+
+/* ============================== 考点目录 ============================== */
+
+interface CatalogTotalRow {
+  module: string;
+  sub_module: string;
+  total: number;
+}
+
+interface CatalogAnsweredRow {
+  module: string;
+  sub_module: string;
+  answered: number;
+  judged: number;
+  correct: number | null;
+  last: number | null;
+}
+
+/** 考点掌握状态分档：未做 / 无客观判分（申论） / 薄弱（<60%）/ 待关注（60–75%）/ 良好（≥75%） */
+export function subModuleStatus(
+  answered: number,
+  accuracy: number,
+  judged?: number
+): SubModuleStatus {
+  if (answered === 0) return 'unpracticed';
+  // 只有主观作答（申论草稿）没有对错，不能算薄弱，标为「待关注」
+  if (judged !== undefined && judged === 0) return 'watch';
+  if (accuracy < WEAK_ACCURACY_THRESHOLD) return 'weak';
+  if (accuracy < WATCH_ACCURACY_THRESHOLD) return 'watch';
+  return 'good';
+}
+
+/**
+ * 考点目录（对标粉笔「考点闯关」）：以「模块 + 知识点」为最小考点，
+ * 汇总题库题量与个人进度（每题取最近一次作答，重复刷题不会把进度刷超 100%）。
+ *
+ * 口径：answered = 有任何作答的题数（含申论主观作答，复用 ATTEMPTED_SQL）；
+ * accuracy 只在有客观判分的题（judged）上计算，避免申论题把正确率拉到 0。
+ */
+export function subModuleCatalog(ctx: DbContext): SubModuleCatalogRow[] {
+  const totalRows = queryAll<CatalogTotalRow>(
+    ctx.raw,
+    'SELECT module AS module, sub_module AS sub_module, COUNT(*) AS total FROM questions GROUP BY module, sub_module'
+  );
+  const answeredRows = queryAll<CatalogAnsweredRow>(
+    ctx.raw,
+    `SELECT module, sub_module,
+            COUNT(*) AS answered,
+            SUM(CASE WHEN is_correct IS NOT NULL THEN 1 ELSE 0 END) AS judged,
+            SUM(CASE WHEN is_correct = 1 THEN 1 ELSE 0 END) AS correct,
+            MAX(answered_at) AS last
+     FROM (
+       SELECT q.module AS module, q.sub_module AS sub_module, ar.is_correct AS is_correct,
+              ar.answered_at AS answered_at,
+              ROW_NUMBER() OVER (PARTITION BY ar.question_id ORDER BY ar.answered_at DESC, ar.id DESC) AS rn
+       FROM answer_records ar JOIN questions q ON q.id = ar.question_id
+       WHERE ${ATTEMPTED_SQL}
+     )
+     WHERE rn = 1
+     GROUP BY module, sub_module`
+  );
+
+  const answeredMap = new Map<string, CatalogAnsweredRow>();
+  for (const r of answeredRows) answeredMap.set(`${r.module}::${r.sub_module}`, r);
+
+  const rows: SubModuleCatalogRow[] = totalRows.map((r) => {
+    const a = answeredMap.get(`${r.module}::${r.sub_module}`);
+    const answered = a?.answered ?? 0;
+    const judged = a?.judged ?? 0;
+    const correct = a?.correct ?? 0;
+    const accuracy = judged > 0 ? correct / judged : 0;
+    return {
+      module: r.module as ExamModule,
+      subModule: r.sub_module,
+      total: r.total,
+      answered,
+      judged,
+      correct,
+      accuracy,
+      lastAnsweredAt: a?.last ?? null,
+      status: subModuleStatus(answered, accuracy, judged)
+    };
+  });
+
+  const moduleIndex = new Map<string, number>(EXAM_MODULES.map((m, i) => [m, i]));
+  rows.sort((x, y) => {
+    const mx = moduleIndex.get(x.module) ?? 99;
+    const my = moduleIndex.get(y.module) ?? 99;
+    if (mx !== my) return mx - my;
+    return x.subModule.localeCompare(y.subModule, 'zh-CN');
+  });
+  return rows;
+}
+
+/* ============================== 历史得分分布 ============================== */
+
+interface SessionScoreRow {
+  id: string;
+  answered: number;
+  correct: number;
+}
+
+/** 按正确率折算的单场得分（0–100，与结果页/仪表盘同口径） */
+export function sessionScore(correct: number, answered: number): number {
+  if (answered <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round((correct / answered) * 100)));
+}
+
+/**
+ * 个人历史得分分布（对标粉笔报告页「得分分布图」；单机版只有自己的数据）：
+ * 固定 10 个 10 分档（0–9 … 90–100），并给出本次成绩在分布中的位置。
+ */
+export function scoreDistribution(ctx: DbContext, sessionId?: string): ScoreDistribution {
+  const rows = queryAll<SessionScoreRow>(
+    ctx.raw,
+    `SELECT id, answered_count AS answered, correct_count AS correct
+     FROM practice_sessions
+     WHERE finished_at IS NOT NULL AND answered_count > 0`
+  );
+  const buckets: ScoreBucket[] = [];
+  for (let from = 0; from <= 90; from += 10) buckets.push({ from, count: 0 });
+
+  let sum = 0;
+  let best: number | null = null;
+  let current: number | null = null;
+  for (const r of rows) {
+    const score = sessionScore(r.correct, r.answered);
+    const idx = Math.min(9, Math.floor(score / 10));
+    const bucket = buckets[idx];
+    if (bucket !== undefined) bucket.count += 1;
+    sum += score;
+    best = best === null ? score : Math.max(best, score);
+    if (sessionId !== undefined && r.id === sessionId) current = score;
+  }
+
+  return {
+    buckets,
+    total: rows.length,
+    average: rows.length > 0 ? Math.round((sum / rows.length) * 10) / 10 : null,
+    best,
+    current
+  };
+}
+
+
+/** 组卷用：各模块平均用时 */
+export function avgTimeByModule(ctx: DbContext): Record<string, number> {
+  const rows = queryAll<AvgTimeRow>(
+    ctx.raw,
+    `SELECT q.module AS module, AVG(ar.time_spent_seconds) AS avg_time
+     FROM answer_records ar JOIN questions q ON q.id = ar.question_id
+     GROUP BY q.module`
+  );
+  const out: Record<string, number> = {};
+  for (const r of rows) {
+    if (r.avg_time !== null && r.avg_time > 0) out[r.module] = r.avg_time;
+  }
+  return out;
+}
+
+/** 组卷用：过去 N 天内作答过的题目 id（避重窗口） */
+export function recentlyUsedQuestionIds(ctx: DbContext, days: number): string[] {
+  const cutoff = Date.now() - Math.max(0, days) * DAY_MS;
+  const rows = queryAll<QuestionIdRow>(
+    ctx.raw,
+    'SELECT DISTINCT question_id AS question_id FROM answer_records WHERE answered_at >= ?',
+    [cutoff]
+  );
+  return rows.map((r) => r.question_id);
+}
+
+/**
+ * 出题范围题目 id 集合（考点目录 / 自定义刷题共用口径）：
+ * - undone：还没有任何已判分作答记录的题（= 未做）
+ * - wrong：每题最近一次作答为错的题（旧错已订正的不再计入）
+ */
+export function scopeQuestionIds(ctx: DbContext, scope: 'undone' | 'wrong'): Set<string> {
+  if (scope === 'undone') {
+    const rows = queryAll<QuestionIdRow>(
+      ctx.raw,
+      `SELECT id AS question_id FROM questions
+       WHERE id NOT IN (
+         SELECT DISTINCT question_id FROM answer_records WHERE ${ATTEMPTED_SQL}
+       )`
+    );
+    return new Set(rows.map((r) => r.question_id));
+  }
+  const rows = queryAll<QuestionIdRow>(
+    ctx.raw,
+    `SELECT question_id FROM (
+       SELECT ar.question_id AS question_id, ar.is_correct AS is_correct,
+              ROW_NUMBER() OVER (PARTITION BY ar.question_id ORDER BY ar.answered_at DESC, ar.id DESC) AS rn
+       FROM answer_records ar
+       WHERE ${ATTEMPTED_SQL}
+     )
+     WHERE rn = 1 AND is_correct = 0`
+  );
+  return new Set(rows.map((r) => r.question_id));
+}
+
+
+/** 弱项强化组卷输入：模块正确率摘要（仅含有数据的模块） */
+export function weaknessInputs(
+  summaries: readonly ModuleSummary[]
+): Array<{ module: ExamModule; accuracy: number; avgTimeSeconds: number }> {
+  return summaries
+    .filter((s) => s.answered > 0)
+    .map((s) => ({ module: s.module, accuracy: s.accuracy, avgTimeSeconds: s.avgTime }));
+}

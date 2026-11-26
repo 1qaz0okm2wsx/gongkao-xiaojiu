@@ -1,0 +1,163 @@
+URL=https://www.fenbi.com/spa/tiku/report/profile/xingce/xingce/tree/3
+DOCUMENT name=粉笔题库-公考笔试-我的笔记
+[1] Group '' cls= off=False pat=
+[2] Hyperlink '粉笔' cls=fenbi-icon-url off=False pat=IV
+[3] Image '粉笔' cls=header-content-image off=False pat=
+[4] Group '' cls=fb-web-nav off=False pat=
+[5] List '' cls= off=False pat=
+[6] ListItem '首页' cls= off=False pat=
+[7] Hyperlink '首页' cls= off=False pat=IV
+[8] ListItem '课程' cls= off=False pat=
+[9] Hyperlink '课程' cls= off=False pat=IV
+[10] ListItem '题库' cls= off=False pat=
+[11] Hyperlink '题库' cls=active off=False pat=IV
+[12] ListItem '关于粉笔' cls= off=False pat=
+[13] Hyperlink '关于粉笔' cls= off=False pat=IV
+[14] ListItem '下载客户端' cls= off=False pat=
+[15] Hyperlink '下载客户端' cls= off=False pat=IV
+[16] ListItem '投资者关系' cls= off=False pat=
+[17] Hyperlink '投资者关系' cls= off=False pat=IV
+[18] Image '用户头像' cls=head off=False pat=
+[19] Group '' cls=practice-header bg-color-init-white off=False pat=
+[20] Group '' cls=simple-nav-header off=False pat=
+[21] Hyperlink '公考笔试   ·  行测' cls=quit-btn quitable off=False pat=IV
+[22] Group '' cls= off=False pat=
+[23] Group '' cls= off=False pat=
+[24] List '' cls=course-categories off=False pat=
+[25] ListItem '练习历史' cls=categories-item ng-star-inserted off=False pat=I
+[26] Hyperlink '练习历史' cls=font-color-gray-mid off=False pat=IV
+[27] ListItem '用户报告' cls=categories-item ng-star-inserted off=False pat=I
+[28] Hyperlink '用户报告' cls=font-color-gray-mid off=False pat=IV
+[29] ListItem '我的错题' cls=categories-item ng-star-inserted off=False pat=I
+[30] Hyperlink '我的错题' cls=font-color-gray-mid off=False pat=IV
+[31] ListItem '我的笔记' cls=categories-item ng-star-inserted off=False pat=I
+[32] Hyperlink '我的笔记' cls=font-color-gray-mid active off=False pat=IV
+[33] ListItem '我的收藏' cls=categories-item ng-star-inserted off=False pat=I
+[34] Hyperlink '我的收藏' cls=font-color-gray-mid off=False pat=IV
+[35] Group '' cls= off=False pat=
+[36] Text '题目排序方式' cls= off=False pat=
+[37] Group '' cls=dropdown-value off=False pat=
+[38] Text '新添加在前' cls= off=False pat=
+[39] Text '录入时间' cls= off=False pat=
+[40] Button '最近7天' cls=filter-week off=False pat=I
+[41] Button '最近30天' cls=filter-week off=False pat=I
+[42] Group '' cls=date-wrapper-selector off=False pat=I
+[43] Text '开始时间' cls= off=False pat=
+[44] Text '-' cls= off=False pat=
+[45] Text '结束时间' cls= off=False pat=
+[46] List '' cls=ng-star-inserted off=False pat=
+[47] ListItem '言语理解与表达全部2道逻辑填空0道实词填空0道成语填空0道混搭填空0道词的辨析0道语境分析0道片段阅读2道语句表达0道逻辑填空0道片段阅读2道语句表达0道' cls=ng-star-inserted off=False pat=
+[48] Group '' cls=keypoint-tree-title off=False pat=I
+[49] Text '言语理解与表达' cls= off=False pat=
+[50] Group '全部' cls=ng-tns-c31-1202 ng-star-inserted off=False pat=
+[51] List '' cls=pd-category-item ng-tns-c31-1202 ng-star-inserted off=False pat=
+[52] ListItem '全部2道逻辑填空0道实词填空0道成语填空0道混搭填空0道词的辨析0道语境分析0道片段阅读2道语句表达0道' cls=ng-tns-c31-1202 off=False pat=
+[53] Group '' cls=pd-sub-category-item ng-tns-c31-1202 off=False pat=I
+[54] Text '全部' cls= off=False pat=
+[55] Text '2道' cls= off=False pat=
+[56] List '' cls=pd-category-item ng-tns-c31-1206 ng-star-inserted off=False pat=
+[57] ListItem '逻辑填空0道实词填空0道成语填空0道混搭填空0道词的辨析0道语境分析0道' cls=ng-tns-c31-1206 off=False pat=
+[58] Group '' cls=pd-sub-category-item ng-tns-c31-1206 tiny-pd-sub-category-item1 off=False pat=I
+[59] Group '' cls=expend-tool ng-tns-c31-1206 off=False pat=I
+[60] Text '逻辑填空' cls= off=False pat=
+[61] Text '0道' cls= off=False pat=
+[62] List '' cls=pd-category-item ng-tns-c31-1209 ng-star-inserted off=False pat=
+[63] ListItem '实词填空0道' cls=ng-tns-c31-1209 off=False pat=
+[64] Group '' cls=pd-sub-category-item ng-tns-c31-1209 tiny-pd-sub-category-item1 tiny-pd-sub-category-item2 off=False pat=I
+[65] Group '' cls=expend-tool ng-tns-c31-1209 off=False pat=I
+[66] Text '实词填空' cls= off=False pat=
+[67] Text '0道' cls= off=False pat=
+[68] List '' cls=pd-category-item ng-tns-c31-1210 ng-star-inserted off=False pat=
+[69] ListItem '成语填空0道' cls=ng-tns-c31-1210 off=False pat=
+[70] Group '' cls=pd-sub-category-item ng-tns-c31-1210 tiny-pd-sub-category-item1 tiny-pd-sub-category-item2 off=False pat=I
+[71] Group '' cls=expend-tool ng-tns-c31-1210 off=False pat=I
+[72] Text '成语填空' cls= off=False pat=
+[73] Text '0道' cls= off=False pat=
+[74] List '' cls=pd-category-item ng-tns-c31-1211 ng-star-inserted off=False pat=
+[75] ListItem '混搭填空0道' cls=ng-tns-c31-1211 off=False pat=
+[76] Group '' cls=pd-sub-category-item ng-tns-c31-1211 tiny-pd-sub-category-item1 tiny-pd-sub-category-item2 off=False pat=I
+[77] Group '' cls=expend-tool ng-tns-c31-1211 off=False pat=I
+[78] Text '混搭填空' cls= off=False pat=
+[79] Text '0道' cls= off=False pat=
+[80] List '' cls=pd-category-item ng-tns-c31-1212 ng-star-inserted off=False pat=
+[81] ListItem '词的辨析0道' cls=ng-tns-c31-1212 off=False pat=
+[82] Group '' cls=pd-sub-category-item ng-tns-c31-1212 tiny-pd-sub-category-item1 tiny-pd-sub-category-item2 off=False pat=I
+[83] Group '' cls=expend-tool ng-tns-c31-1212 off=False pat=I
+[84] Text '词的辨析' cls= off=False pat=
+[85] Text '0道' cls= off=False pat=
+[86] List '' cls=pd-category-item ng-tns-c31-1213 ng-star-inserted off=False pat=
+[87] ListItem '语境分析0道' cls=ng-tns-c31-1213 off=False pat=
+[88] Group '' cls=pd-sub-category-item ng-tns-c31-1213 tiny-pd-sub-category-item1 tiny-pd-sub-category-item2 off=False pat=I
+[89] Group '' cls=expend-tool ng-tns-c31-1213 off=True pat=I
+[90] Text '语境分析' cls= off=True pat=
+[91] Text '0道' cls= off=True pat=
+[92] List '' cls=pd-category-item ng-tns-c31-1207 ng-star-inserted off=True pat=
+[93] ListItem '片段阅读2道' cls=ng-tns-c31-1207 off=True pat=
+[94] Group '' cls=pd-sub-category-item ng-tns-c31-1207 tiny-pd-sub-category-item1 off=True pat=I
+[95] Group '' cls=expend-tool ng-tns-c31-1207 off=True pat=I
+[96] Text '片段阅读' cls= off=True pat=
+[97] Text '2道' cls= off=True pat=
+[98] List '' cls=pd-category-item ng-tns-c31-1208 ng-star-inserted off=True pat=
+[99] ListItem '语句表达0道' cls=ng-tns-c31-1208 off=True pat=
+[100] Group '' cls=pd-sub-category-item ng-tns-c31-1208 tiny-pd-sub-category-item1 off=True pat=I
+[101] Group '' cls=expend-tool ng-tns-c31-1208 off=True pat=I
+[102] Text '语句表达' cls= off=True pat=
+[103] Text '0道' cls= off=True pat=
+[104] List '' cls=pd-category-item ng-tns-c31-1203 ng-star-inserted off=True pat=
+[105] ListItem '逻辑填空0道' cls=ng-tns-c31-1203 off=True pat=
+[106] Group '' cls=pd-sub-category-item ng-tns-c31-1203 off=True pat=I
+[107] Group '' cls=expend-tool ng-tns-c31-1203 off=True pat=I
+[108] Text '逻辑填空' cls= off=True pat=
+[109] Text '0道' cls= off=True pat=
+[110] List '' cls=pd-category-item ng-tns-c31-1204 ng-star-inserted off=True pat=
+[111] ListItem '片段阅读2道' cls=ng-tns-c31-1204 off=True pat=
+[112] Group '' cls=pd-sub-category-item ng-tns-c31-1204 off=True pat=I
+[113] Group '' cls=expend-tool ng-tns-c31-1204 off=True pat=I
+[114] Text '片段阅读' cls= off=True pat=
+[115] Text '2道' cls= off=True pat=
+[116] List '' cls=pd-category-item ng-tns-c31-1205 ng-star-inserted off=True pat=
+[117] ListItem '语句表达0道' cls=ng-tns-c31-1205 off=True pat=
+[118] Group '' cls=pd-sub-category-item ng-tns-c31-1205 off=True pat=I
+[119] Group '' cls=expend-tool ng-tns-c31-1205 off=True pat=I
+[120] Text '语句表达' cls= off=True pat=
+[121] Text '0道' cls= off=True pat=
+[122] Hyperlink '关于我们' cls=link off=True pat=IV
+[123] Hyperlink '联系我们' cls=link off=True pat=IV
+[124] Hyperlink '加入粉笔' cls=link off=True pat=IV
+[125] Hyperlink '企业报道' cls=link off=True pat=IV
+[126] Hyperlink '法律声明' cls=link off=True pat=IV
+[127] Hyperlink '隐私协议' cls=link off=True pat=IV
+[128] Hyperlink '用户协议' cls=link off=True pat=IV
+[129] Hyperlink '投资者关系' cls=link off=True pat=IV
+[130] Hyperlink '粉笔公考教育' cls=qr-code-title-wrapper off=True pat=IV
+[131] Text '招考资讯 报考资料' cls= off=True pat=
+[132] Text '关注 粉笔公考' cls= off=True pat=
+[133] Text '招考资讯 报考资料' cls= off=True pat=
+[134] Hyperlink '下载 粉笔APP' cls=qr-code-title-wrapper off=True pat=IV
+[135] Text '免费题库 直播讲解' cls= off=True pat=
+[136] Text '客服热线: 400 8536 100 周一至周日 9:00 - 21:00' cls= off=True pat=
+[137] Text '|' cls= off=True pat=
+[138] Text '媒体接洽: fbpr@fenbi.com' cls= off=True pat=
+[139] Text '|' cls= off=True pat=
+[140] Text '在线客服: 粉笔APP - 我 - 在线客服' cls= off=True pat=
+[141] Text '|' cls= off=True pat=
+[142] Text '违法、不良信息和涉未成年人举报电话: 400 8536 100 转7' cls= off=True pat=
+[143] Text '|' cls= off=True pat=
+[144] Text '举报邮箱: gwykf@fenbi.com' cls= off=True pat=
+[145] Text '|' cls= off=True pat=
+[146] Hyperlink '网上有害信息举报' cls= off=True pat=IV
+[147] Text '教APP备1101517号' cls= off=True pat=
+[148] Text '|' cls= off=True pat=
+[149] Hyperlink '京ICP备15039397号-1' cls= off=True pat=IV
+[150] Text '|' cls= off=True pat=
+[151] Hyperlink ' 京公网安备 11010502035430号' cls= off=True pat=IV
+[152] Text '|' cls= off=True pat=
+[153] Text '京B2-20222794' cls= off=True pat=
+[154] Text '|' cls= off=True pat=
+[155] Text '开发者: 北京粉笔蓝天科技有限公司' cls= off=True pat=
+[156] Text '|' cls= off=True pat=
+[157] Text '北京市朝阳区酒仙桥北路甲10号院103号楼-1至7层101内6层601室' cls= off=True pat=
+[158] Text '|' cls= off=True pat=
+[159] Hyperlink '营业执照' cls= off=True pat=IV
+[160] Text '|' cls= off=True pat=
+[161] Hyperlink '出版物证' cls= off=True pat=IV

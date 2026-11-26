@@ -1,0 +1,470 @@
+/**
+ * services/aiService.ts — AI 辅助分析（提示词 7）。
+ *
+ * 核心原则：AI 是可选增强，不是必需依赖。未配置模型时所有规则功能照常可用。
+ * - API Key 经 Electron safeStorage 加密后存入 app_kv，渲染进程永远拿不到明文。
+ * - 所有请求 30s 超时 + 最多重试 1 次；失败优雅降级（返回 ok=false 与原因）。
+ * - Prompt 不含本地路径 / 数据库路径 / 设备信息。
+ * - 返回内容存入 ai_analyses 表（model_used / created_at 可追溯）。
+ * - LLM 响应解析全部走类型守卫，禁止 JSON.parse 后直接当 any 用。
+ */
+import { randomUUID } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import {
+  AI_DEFAULT_BASE_URLS,
+  AI_MAX_RETRIES,
+  AI_TIMEOUT_MS,
+  KV_KEY_AI_CONFIG,
+  KV_KEY_AI_KEY_ENC
+} from '@shared/constants';
+import type {
+  AiConfigView,
+  AiDiagnoseRes,
+  AiExplainRes,
+  AiOptimizeDrillRes,
+  AiProvider,
+  ModuleSummary,
+  PracticeSessionSummary,
+  Question,
+  ErrorDistributionItem,
+  SaveAiConfigReq
+} from '@shared/types';
+import type { DbContext } from '@main/db/client';
+import { aiAnalyses, appKv } from '@main/db/schema';
+
+/* ============================== 配置存取 ============================== */
+
+interface AiConfigStore {
+  provider: AiProvider;
+  baseUrl: string;
+  model: string;
+}
+
+const AI_CONFIG_SCHEMA_GUARD = (value: unknown): AiConfigStore | null => {
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as Record<string, unknown>;
+  const provider = v['provider'];
+  const baseUrl = v['baseUrl'];
+  const model = v['model'];
+  if (
+    typeof provider === 'string' &&
+    ['openai_compatible', 'deepseek', 'ollama'].includes(provider) &&
+    typeof baseUrl === 'string' &&
+    typeof model === 'string'
+  ) {
+    return { provider: provider as AiProvider, baseUrl, model };
+  }
+  return null;
+};
+
+export function getAiConfigView(ctx: DbContext): AiConfigView {
+  const raw = ctx.orm.select().from(appKv).where(eq(appKv.key, KV_KEY_AI_CONFIG)).all();
+  const row = raw[0];
+  const cfg = row !== undefined ? AI_CONFIG_SCHEMA_GUARD(JSON.parse(row.value)) : null;
+  const keyRow = ctx.orm.select().from(appKv).where(eq(appKv.key, KV_KEY_AI_KEY_ENC)).all();
+  return {
+    provider: cfg?.provider ?? 'openai_compatible',
+    baseUrl: cfg?.baseUrl ?? AI_DEFAULT_BASE_URLS['openai_compatible'] ?? '',
+    model: cfg?.model ?? '',
+    hasKey: keyRow.length > 0
+  };
+}
+
+
+export function saveAiConfig(ctx: DbContext, input: SaveAiConfigReq): void {
+  const store: AiConfigStore = {
+    provider: input.provider,
+    baseUrl: input.baseUrl,
+    model: input.model
+  };
+  ctx.orm
+    .insert(appKv)
+    .values({ key: KV_KEY_AI_CONFIG, value: JSON.stringify(store), updatedAt: Date.now() })
+    .onConflictDoUpdate({
+      set: { value: JSON.stringify(store), updatedAt: Date.now() },
+      target: appKv.key
+    })
+    .run();
+
+  if (input.apiKey.length > 0) {
+    const encrypted = encryptApiKey(input.apiKey);
+    ctx.orm
+      .insert(appKv)
+      .values({ key: KV_KEY_AI_KEY_ENC, value: encrypted, updatedAt: Date.now() })
+      .onConflictDoUpdate({
+        set: { value: encrypted, updatedAt: Date.now() },
+        target: appKv.key
+      })
+      .run();
+  }
+}
+
+function encryptApiKey(plain: string): string {
+  // safeStorage 在主进程可用（app ready 后）。不可用时明文前缀存储并标记，便于告知用户风险。
+  try {
+    const { safeStorage } = getElectron();
+    if (safeStorage.isEncryptionAvailable()) {
+      const buffer = safeStorage.encryptString(plain);
+      return `enc:${buffer.toString('base64')}`;
+    }
+  } catch (error) {
+    console.warn('[ai] safeStorage unavailable:', error);
+  }
+  return `plain:${plain}`;
+}
+
+function decryptApiKey(stored: string): string | null {
+  try {
+    if (stored.startsWith('enc:')) {
+      const { safeStorage } = getElectron();
+      const buffer = Buffer.from(stored.slice(4), 'base64');
+      return safeStorage.decryptString(buffer);
+    }
+    if (stored.startsWith('plain:')) {
+      return stored.slice(6);
+    }
+  } catch (error) {
+    console.warn('[ai] decrypt key failed:', error);
+  }
+  return null;
+}
+
+/**
+ * 惰性获取 electron 模块：使本模块在非 Electron 环境（类型检查 / 单测 import 阶段）不崩溃。
+ * 运行时（主进程 CJS 输出）require('electron') 始终可用。
+ */
+function getElectron(): typeof import('electron') {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- 仅主进程运行，惰性加载避免测试环境崩溃
+  return require('electron') as typeof import('electron');
+}
+
+/* ============================== LLM 调用 ============================== */
+
+export class AiUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AiUnavailableError';
+  }
+}
+
+function requireConfig(ctx: DbContext): { config: AiConfigStore; apiKey: string | null } {
+  const raw = ctx.orm.select().from(appKv).where(eq(appKv.key, KV_KEY_AI_CONFIG)).all();
+  const row = raw[0];
+  const cfg = row !== undefined ? AI_CONFIG_SCHEMA_GUARD(JSON.parse(row.value)) : null;
+  if (cfg === null || cfg.model.trim().length === 0) {
+    throw new AiUnavailableError('尚未配置 AI 模型，请到“设置 → AI 配置”完成配置');
+  }
+  const keyRow = ctx.orm.select().from(appKv).where(eq(appKv.key, KV_KEY_AI_KEY_ENC)).all();
+  const keyStored = keyRow[0]?.value;
+  return { config: cfg, apiKey: keyStored !== undefined ? decryptApiKey(keyStored) : null };
+}
+
+/** OpenAI 兼容响应的最小类型守卫 */
+interface ChatCompletionLike {
+  choices?: unknown;
+}
+
+function extractContent(data: unknown): string | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const completion = data as ChatCompletionLike;
+  if (!Array.isArray(completion.choices)) return null;
+  const first = completion.choices[0];
+  if (typeof first !== 'object' || first === null) return null;
+  const message = (first as { message?: unknown }).message;
+  if (typeof message !== 'object' || message === null) return null;
+  const content = (message as { content?: unknown }).content;
+  return typeof content === 'string' && content.length > 0 ? content : null;
+}
+
+interface ChatMessage {
+  role: 'system' | 'user';
+  content: string;
+}
+
+async function callOnce(
+  config: AiConfigStore,
+  apiKey: string | null,
+  messages: readonly ChatMessage[],
+  timeoutMs: number
+): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const base = config.baseUrl.replace(/\/+$/, '');
+    const response = await fetch(`${base}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(apiKey !== null && apiKey.length > 0 ? { Authorization: `Bearer ${apiKey}` } : {})
+      },
+      body: JSON.stringify({
+        model: config.model,
+        messages,
+        temperature: 0.3,
+        stream: false
+      }),
+      signal: controller.signal
+    });
+    if (!response.ok) {
+      throw new AiUnavailableError(`AI 接口返回 ${response.status}（${config.baseUrl}）`);
+    }
+    const data: unknown = await response.json();
+    const content = extractContent(data);
+    if (content === null) {
+      throw new AiUnavailableError('AI 返回格式无法解析（缺少 choices[0].message.content）');
+    }
+    return content;
+  } catch (error) {
+    // 超时中止的原始 AbortError 文案（"This operation was aborted"）对用户不可读，转译
+    if (error instanceof Error && (error.name === 'AbortError' || /abort/i.test(error.message))) {
+      throw new AiUnavailableError(`AI 请求超时（${Math.round(timeoutMs / 1000)} 秒）。若使用本地 Ollama，可在设置中更换更小的模型或稍后重试`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 调用 LLM：超时 + 重试 1 次；全部失败抛 AiUnavailableError */
+export async function callLlm(ctx: DbContext, messages: readonly ChatMessage[]): Promise<{ content: string; model: string }> {
+  const { config, apiKey } = requireConfig(ctx);
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= AI_MAX_RETRIES; attempt += 1) {
+    try {
+      const content = await callOnce(config, apiKey, messages, AI_TIMEOUT_MS);
+      return { content, model: config.model };
+    } catch (error) {
+      lastError = error;
+      if (error instanceof AiUnavailableError && error.message.includes('401')) break; // 鉴权失败重试无意义
+    }
+  }
+  if (lastError instanceof AiUnavailableError) throw lastError;
+  const message = lastError instanceof Error ? lastError.message : String(lastError);
+  throw new AiUnavailableError(`AI 请求失败：${message}`);
+}
+
+async function callLlmAndRecord(
+  ctx: DbContext,
+  scope: 'session' | 'module' | 'global',
+  inputSnapshot: Record<string, unknown>,
+  messages: readonly ChatMessage[]
+): Promise<{ content: string; model: string }> {
+  const result = await callLlm(ctx, messages);
+  ctx.orm
+    .insert(aiAnalyses)
+    .values({
+      id: randomUUID(),
+      scope,
+      inputSnapshot,
+      outputMarkdown: result.content,
+      modelUsed: result.model,
+      createdAt: Date.now()
+    })
+    .run();
+  return result;
+}
+
+/* ============================== Prompt 组装（脱敏：仅统计数据） ============================== */
+
+function summariesToPrompt(summaries: readonly ModuleSummary[]): string {
+  return summaries
+    .filter((s) => s.answered > 0)
+    .map(
+      (s) =>
+        `- ${s.module}（答题 ${s.answered}，正确率 ${(s.accuracy * 100).toFixed(1)}%，平均用时 ${s.avgTime.toFixed(0)} 秒，优先级 ${s.priority}）`
+    )
+    .join('\n');
+}
+
+function errorsToPrompt(errors: readonly ErrorDistributionItem[]): string {
+  if (errors.length === 0) return '（暂无错因标记数据）';
+  return errors.map((e) => `- ${e.tag}：${e.count} 次`).join('\n');
+}
+
+/* ============================== 三个 AI 场景 ============================== */
+
+/** 场景 1：薄弱诊断报告 */
+export async function diagnose(
+  ctx: DbContext,
+  summaries: readonly ModuleSummary[],
+  errors: readonly ErrorDistributionItem[],
+  recentSessions: readonly PracticeSessionSummary[]
+): Promise<AiDiagnoseRes> {
+  const inputSnapshot = { summaries, errors, recentSessions: recentSessions.length };
+  const prompt = `你是一名公考（行测/申论）备考教练。请根据以下学习数据生成一份 Markdown 格式的薄弱诊断报告。
+
+## 模块数据
+${summariesToPrompt(summaries)}
+
+## 错因分布
+${errorsToPrompt(errors)}
+
+## 最近练习
+${recentSessions.slice(0, 10).map((s) => `- ${s.title}：${s.answeredCount}/${s.totalQuestions} 题，正确 ${s.correctCount}，用时 ${s.totalTimeSeconds} 秒`).join('\n') || '（暂无）'}
+
+报告结构要求：
+1. 整体评价（2-3 句）
+2. 高优先级薄弱模块及可能原因（结合正确率与用时）
+3. 错因分析（哪类错因最集中，如何针对性改进）
+4. 未来 7 天可执行的复习建议（具体到每天做什么）
+5. 建议的专题练习方向
+
+只输出 Markdown 正文，不要寒暄。`;
+  try {
+    const result = await callLlmAndRecord(ctx, 'global', inputSnapshot, [
+      { role: 'system', content: '你是严谨的公考备考数据分析教练，输出简体中文 Markdown。' },
+      { role: 'user', content: prompt }
+    ]);
+    return { ok: true, reportMarkdown: result.content, modelUsed: result.model, error: null };
+  } catch (error) {
+    return {
+      ok: false,
+      reportMarkdown: '',
+      modelUsed: '',
+      error: error instanceof AiUnavailableError ? error.message : `AI 调用失败：${String(error)}`
+    };
+  }
+}
+
+/** 场景 2：单题深度讲解 */
+export async function explainQuestion(
+  ctx: DbContext,
+  question: Question,
+  userAnswer: string | readonly string[] | null,
+  isCorrect: boolean | null
+): Promise<AiExplainRes> {
+  const inputSnapshot = { questionId: question.id };
+  const optionsText =
+    question.options !== null
+      ? Object.entries(question.options)
+          .map(([k, v]) => `${k}. ${v}`)
+          .join('\n')
+      : '（无选项）';
+  const prompt = `以下是一道公考题目，我在练习中答错了（或标记了不确定）。请按“为什么容易错 + 正确思路拆解 + 同类题注意点”三部分输出 Markdown 讲解，每部分给出具体步骤，不要泛泛而谈。
+
+【题型】${question.type}
+【模块】${question.module} / ${question.subModule}
+【题干】${question.stem}
+【选项】
+${optionsText}
+【正确答案】${Array.isArray(question.correctAnswer) ? question.correctAnswer.join('、') : question.correctAnswer}
+【我的答案】${userAnswer === null ? '（未作答）' : Array.isArray(userAnswer) ? userAnswer.join('、') : userAnswer}
+【判分】${isCorrect === null ? '未自动判分' : isCorrect ? '正确' : '错误'}
+【原解析】${question.explanation || '（无）'}`;
+  try {
+    const result = await callLlmAndRecord(ctx, 'module', inputSnapshot, [
+      { role: 'system', content: '你是资深公考教研老师，讲解清晰、步骤化，输出简体中文 Markdown。' },
+      { role: 'user', content: prompt }
+    ]);
+    return { ok: true, markdown: result.content, modelUsed: result.model, error: null };
+  } catch (error) {
+    return {
+      ok: false,
+      markdown: '',
+      modelUsed: '',
+      error: error instanceof AiUnavailableError ? error.message : `AI 调用失败：${String(error)}`
+    };
+  }
+}
+
+/** 场景 3：申论作答分维度评估 */
+export async function evaluateEssay(
+  ctx: DbContext,
+  question: Question,
+  draftContent: string
+): Promise<AiExplainRes> {
+  const inputSnapshot = { questionId: question.id, length: draftContent.length };
+  const prompt = `请以公考申论阅卷人的视角，从【立意】【结构】【论证】【语言】四个维度评估下面的申论作答，每个维度给出 0-10 分、一句点评和一条改进建议，最后给出整体提升优先级。
+
+【题目要求】
+${question.stem}
+
+【考生作答】
+${draftContent}`;
+  try {
+    const result = await callLlmAndRecord(ctx, 'session', inputSnapshot, [
+      { role: 'system', content: '你是公考申论阅卷专家，评分客观、点评具体，输出简体中文 Markdown。' },
+      { role: 'user', content: prompt }
+    ]);
+    return { ok: true, markdown: result.content, modelUsed: result.model, error: null };
+  } catch (error) {
+    return {
+      ok: false,
+      markdown: '',
+      modelUsed: '',
+      error: error instanceof AiUnavailableError ? error.message : `AI 调用失败：${String(error)}`
+    };
+  }
+}
+
+/**
+ * 场景 4：AI 优化专题选题——只允许 AI 从候选题池中“选择”，不允许凭空生成新题。
+ * 返回合法的 id 子集（非法 id 被过滤）；解析失败时返回 ok=false。
+ */
+export async function optimizeDrillSelection(
+  ctx: DbContext,
+  targetModule: string,
+  weakSubModules: readonly string[],
+  candidates: ReadonlyArray<{ id: string; subModule: string; difficulty: number; stemPreview: string }>
+): Promise<AiOptimizeDrillRes> {
+  const inputSnapshot = { targetModule, weakSubModules, candidateCount: candidates.length };
+  const listText = candidates
+    .map(
+      (c, i) =>
+        `${i}. id=${c.id} | 知识点=${c.subModule} | 难度=${c.difficulty} | 题干摘要=${c.stemPreview}`
+    )
+    .join('\n');
+  const prompt = `我在为公考模块“${targetModule}”生成专题练习。薄弱知识点：${weakSubModules.join('、') || '（未指定）'}。
+
+下面是候选题池（共 ${candidates.length} 题）。请从中选择最适合针对性训练的 10-20 题，优先覆盖薄弱知识点、兼顾难度梯度。
+
+${listText}
+
+只输出一个 JSON 数组（不要其他文字），元素是题目 id 字符串，例如：["id1","id2",...]`;
+  try {
+    const result = await callLlmAndRecord(ctx, 'module', inputSnapshot, [
+      { role: 'system', content: '你只输出 JSON 数组，不要输出任何解释。' },
+      { role: 'user', content: prompt }
+    ]);
+    const selected = parseSelectedIds(result.content, candidates);
+    if (selected.length === 0) {
+      return {
+        ok: false,
+        selectedIds: [],
+        rationale: '',
+        error: 'AI 返回的 id 均不合法，已放弃本次优化（可改用规则模式）'
+      };
+    }
+    return {
+      ok: true,
+      selectedIds: selected,
+      rationale: `AI 从 ${candidates.length} 道候选题中选出 ${selected.length} 道`,
+      error: null
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      selectedIds: [],
+      rationale: '',
+      error: error instanceof AiUnavailableError ? error.message : `AI 调用失败：${String(error)}`
+    };
+  }
+}
+
+/** 从 LLM 文本中解析 id 数组：类型守卫 + 与候选池求交集，绝不直接信任 */
+function parseSelectedIds(
+  text: string,
+  candidates: ReadonlyArray<{ id: string }>
+): string[] {
+  const valid = new Set(candidates.map((c) => c.id));
+  const start = text.indexOf('[');
+  const end = text.lastIndexOf(']');
+  if (start === -1 || end === -1 || end <= start) return [];
+  try {
+    const parsed: unknown = JSON.parse(text.slice(start, end + 1));
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((v): v is string => typeof v === 'string' && valid.has(v));
+  } catch {
+    return [];
+  }
+}

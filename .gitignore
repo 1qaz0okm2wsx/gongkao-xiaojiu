@@ -1,0 +1,55 @@
+# ===== 依赖与缓存（可由 npm install 重新生成，不入库）=====
+node_modules/
+.cache/
+.npm-install.log
+.npm-install.log.*
+
+# ===== 构建产物（可由 npm run build / npm run package 重新生成）=====
+out/
+dist/
+release/
+release-*/
+build/win-unpacked/
+*.asar
+builder-debug.yml
+*.blockmap
+
+# ===== 安装包 / 可执行二进制 =====
+*.exe
+*.msi
+*.7z
+*.zip
+*.dll
+*.sfx
+
+# ===== 第三方程序副本（版权归原厂商，不入库）=====
+tools/fenbi-ref/
+tools/7zip/
+
+# ===== 本地数据库与运行态 =====
+*.db
+*.db-wal
+*.db-shm
+dev.db
+.agent-lock
+
+# ===== 日志与临时文件 =====
+*.log
+.zwork/background/
+tmp/
+temp/
+
+# ===== 编辑器 / 系统 =====
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/settings.json
+.idea/
+*.swp
+
+# ===== 本地环境与密钥（防止误传）=====
+.env
+.env.*
+*.pem
+*.key
+secrets.json

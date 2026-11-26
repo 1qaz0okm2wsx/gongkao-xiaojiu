@@ -1,0 +1,222 @@
+WINDOW pid=15096 name=粉笔题库-公考笔试 和另外 4 个页面 - 个人 - Microsoft​ Edge
+  DOCUMENT name=粉笔题库-公考笔试
+    [1] Group '' cls= rect=8,-240,2514,120 off=True pat=L
+    [2] Hyperlink '粉笔' cls=fenbi-icon-url rect=85,-220,160,80 off=True pat=IVL
+    [3] Image '粉笔' cls=header-content-image rect=85,-200,160,40 off=True pat=L
+    [4] Group '' cls=fb-web-nav rect=245,-240,2128,120 off=True pat=L
+    [5] List '' cls= rect=465,-240,1908,120 off=True pat=L
+    [6] ListItem '首页' cls=ng-star-inserted rect=465,-240,72,120 off=True pat=L
+    [7] Hyperlink '首页' cls= rect=465,-240,72,120 off=True pat=IVL
+    [8] ListItem '课程' cls=ng-star-inserted rect=617,-240,72,120 off=True pat=L
+    [9] Hyperlink '课程' cls= rect=617,-240,72,120 off=True pat=IVL
+    [10] ListItem '题库' cls=ng-star-inserted rect=769,-240,72,120 off=True pat=L
+    [11] Hyperlink '题库' cls=active rect=769,-240,72,120 off=True pat=IVL
+    [12] ListItem '关于粉笔' cls=ng-star-inserted rect=921,-240,144,120 off=True pat=L
+    [13] Hyperlink '关于粉笔' cls= rect=921,-240,144,120 off=True pat=IVL
+    [14] ListItem '下载客户端' cls=ng-star-inserted rect=1145,-240,180,120 off=True pat=L
+    [15] Hyperlink '下载客户端' cls= rect=1145,-240,180,120 off=True pat=IVL
+    [16] ListItem '投资者关系' cls=ng-star-inserted rect=1405,-240,180,120 off=True pat=L
+    [17] Hyperlink '投资者关系' cls= rect=1405,-240,180,120 off=True pat=IVL
+    [18] Image '用户头像' cls=head rect=2373,-216,72,72 off=True pat=L
+    [19] Group '' cls=ng-tns-c38-0 ng-star-inserted rect=85,-72,2360,176 off=True pat=L
+    [20] List '' cls=course-bar ng-tns-c38-0 rect=85,-72,2360,176 off=True pat=L
+    [21] ListItem '公考笔试国考·行政执法类行测会员卡尚未开通打开粉笔App购买行测会员，发现更多权益粉笔魔方试题' cls=course-bar-item exam-header-row ng-tns-c38-0 rect=85,-60,2360,72 off=True pat=L
+    [22] Group '' cls=current-exam ng-tns-c38-0 rect=85,-60,445,72 off=True pat=IL
+    [23] Text '公考笔试' cls= rect=85,-51,160,53 off=True pat=L
+    [24] Text '国考·行政执法类' cls= rect=265,-44,217,40 off=True pat=L
+    [25] Image '' cls=current-exam-arrow ng-tns-c38-0 rect=489,-44,41,40 off=True pat=L
+    [26] Group '' cls=member-icon ng-tns-c38-0 rect=541,-52,167,56 off=True pat=IL
+    [27] Group '' cls=buy-member-app buy-member-app-popup ng-tns-c38-0 rect=541,24,57,54 off=True pat=L
+    [28] Group '' cls=member-info rect=541,24,57,13 off=True pat=L
+    [29] Text '行测会员卡' cls= rect=562,28,36,5 off=True pat=L
+    [30] Text '尚未开通' cls= rect=562,33,11,4 off=True pat=L
+    [31] Image '要获取缺失的图片说明，请打开上下文菜单。' cls= rect=560,44,19,18 off=True pat=L
+    [32] Text '打开粉笔App' cls= rect=562,64,15,4 off=True pat=L
+    [33] Text '购买行测会员，发现更多权益' cls= rect=553,69,33,4 off=True pat=L
+    [34] Hyperlink '粉笔魔方' cls=cube-module-button ng-tns-c38-0 rect=731,-48,49,48 off=True pat=IVL
+    [35] Text '试题' cls= rect=1978,-43,56,38 off=True pat=L
+    [36] Edit '输入试题关键字' cls=h-5 ng-tns-c38-0 ng-untouched ng-pristine ng-valid rect=1941,-58,500,68 off=True pat=VL
+    [37] Image '' cls=ng-tns-c38-0 rect=2381,-40,32,32 off=True pat=IL
+    [38] ListItem '行测申论' cls=course-bar-item exam-course-row ng-tns-c38-0 ng-star-inserted rect=85,40,2360,64 off=True pat=L
+    [39] List '' cls=exam-course-tabs ng-tns-c38-0 rect=85,40,304,64 off=True pat=L
+    [40] ListItem '行测' cls=exam-course-tab ng-tns-c38-0 active ng-star-inserted rect=85,40,128,64 off=True pat=IL
+    [41] ListItem '申论' cls=exam-course-tab ng-tns-c38-0 ng-star-inserted rect=261,40,128,64 off=True pat=IL
+    [42] Group '' cls=main ng-tns-c38-0 ng-star-inserted rect=85,140,2360,1804 off=False pat=L
+    [43] List '' cls=info-block ng-star-inserted rect=117,172,1486,232 off=False pat=L
+    [44] ListItem '' cls=info-item ng-star-inserted rect=117,172,474,232 off=False pat=L
+    [45] Group '' cls=icon-exercice-blue rect=117,172,474,232 off=False pat=IL
+    [46] ListItem '' cls=info-item ng-star-inserted rect=623,172,474,232 off=False pat=L
+    [47] Group '' cls=icon-exercice-green rect=623,172,474,232 off=False pat=IL
+    [48] ListItem '' cls=info-item ng-star-inserted rect=1129,172,474,232 off=False pat=L
+    [49] Group '' cls=icon-exercice-yellow rect=1129,172,474,232 off=False pat=IL
+    [50] Group '' cls=award-exam-banner rect=117,436,1486,360 off=False pat=IL
+    [51] Text '19:30开考，和全站考生同场竞技' cls=banner-title rect=267,513,700,66 off=False pat=L
+    [52] Text '周二至周五' cls= rect=177,600,120,32 off=False pat=L
+    [53] Text '19:30统一限时模考，统一收卷揭晓排名，冲榜赢惊喜奖励，粉笔奖学金随机抽！还有机会抽无门槛优惠券！（APP、电脑端均可参与）' cls= rect=177,600,777,72 off=False pat=L
+    [54] Text '火热体验中' cls= rect=197,702,120,32 off=False pat=L
+    [55] Text '今日场3元' cls= rect=373,702,110,32 off=False pat=L
+    [56] Text '第59期' cls= rect=1168,483,69,30 off=False pat=L
+    [57] Text '2026年11月26日 19:30-20:10' cls= rect=1195,532,306,32 off=False pat=L
+    [58] Text '已报名 ' cls= rect=1195,582,79,32 off=False pat=L
+    [59] Text '1,714' cls= rect=1273,582,58,32 off=False pat=L
+    [60] Text ' 人' cls= rect=1330,582,32,32 off=False pat=L
+    [61] Button '进入考场' cls=btn-enter rect=1156,644,366,72 off=False pat=IL
+    [62] Text '排名规则' cls= rect=1313,733,88,30 off=False pat=L
+    [63] Group '' cls=mokao-item ng-star-inserted rect=117,828,726,276 off=False pat=IL
+    [64] Text '模考大赛' cls= rect=149,880,144,48 off=False pat=L
+    [65] Text '把握考前实战机会，提前了解岗位竞争' cls= rect=149,944,408,32 off=False pat=L
+    [66] Text '开始考试' cls= rect=177,1005,112,37 off=False pat=L
+    [67] Hyperlink '自定义刷题' cls=content-centered ng-tns-c32-1 ng-star-inserted rect=1413,1216,178,36 off=False pat=IVL
+    [68] Image '' cls=setting-icon ng-tns-c32-1 rect=1413,1219,30,30 off=False pat=L
+    [69] List '' cls=key-points ng-tns-c32-1 rect=125,1284,1470,660 off=False pat=L
+    [70] ListItem '政治理论' cls=ng-tns-c32-1 ng-star-inserted rect=125,1284,1470,110 off=False pat=L
+    [71] Group '' cls=keypoint-tree-title ng-tns-c32-1 rect=125,1284,1470,110 off=False pat=IL
+    [72] Text '政治理论' cls= rect=213,1316,128,44 off=False pat=L
+    [73] ListItem '常识判断' cls=ng-tns-c32-1 ng-star-inserted rect=125,1394,1470,110 off=False pat=L
+    [74] Group '' cls=keypoint-tree-title ng-tns-c32-1 rect=125,1394,1470,110 off=False pat=IL
+    [75] Text '常识判断' cls= rect=213,1426,128,44 off=False pat=L
+    [76] ListItem '言语理解与表达' cls=ng-tns-c32-1 ng-star-inserted rect=125,1504,1470,110 off=True pat=L
+    [77] Group '' cls=keypoint-tree-title ng-tns-c32-1 rect=125,1504,1470,110 off=True pat=IL
+    [78] Text '言语理解与表达' cls= rect=213,1536,224,44 off=True pat=L
+    [79] ListItem '数量关系' cls=ng-tns-c32-1 ng-star-inserted rect=125,1614,1470,110 off=True pat=L
+    [80] Group '' cls=keypoint-tree-title ng-tns-c32-1 rect=125,1614,1470,110 off=True pat=IL
+    [81] Text '数量关系' cls= rect=213,1646,128,44 off=True pat=L
+    [82] ListItem '判断推理' cls=ng-tns-c32-1 ng-star-inserted rect=125,1724,1470,110 off=True pat=L
+    [83] Group '' cls=keypoint-tree-title ng-tns-c32-1 rect=125,1724,1470,110 off=True pat=IL
+    [84] Text '判断推理' cls= rect=213,1756,128,44 off=True pat=L
+    [85] ListItem '资料分析' cls=ng-tns-c32-1 ng-star-inserted rect=125,1834,1470,110 off=True pat=L
+    [86] Group '' cls=keypoint-tree-title ng-tns-c32-1 rect=125,1834,1470,110 off=True pat=IL
+    [87] Text '资料分析' cls= rect=213,1866,128,44 off=True pat=L
+    [88] Text '练习历史' cls= rect=1699,174,144,48 off=False pat=L
+    [89] Hyperlink '全部' cls=h-5 content-centered link-button rect=2327,179,88,38 off=False pat=IVL
+    [90] Image '' cls= rect=2383,182,32,32 off=False pat=L
+    [91] Group '' cls=shenlun-history-list p-b-8 rect=1667,258,780,694 off=False pat=L
+    [92] Group '' cls=list-detail-item ng-star-inserted rect=1667,258,780,168 off=False pat=IL
+    [93] Text '2026年国家公务员录用考试《行测》题（行政执法卷网友回忆版）' cls= rect=1699,294,381,43 off=False pat=L
+    [94] Text '试卷' cls= rect=1709,360,48,32 off=False pat=L
+    [95] Text '难度4.5' cls= rect=1807,360,80,32 off=False pat=L
+    [96] Text '2026.11.26' cls= rect=1900,360,114,32 off=False pat=L
+    [97] Text '继续做题' cls= rect=2279,323,112,37 off=False pat=L
+    [98] Group '' cls=list-detail-item ng-star-inserted rect=1667,428,780,168 off=False pat=IL
+    [99] Text '专项智能练习（言语理解与表达）' cls= rect=1699,464,376,43 off=False pat=L
+    [100] Text '练习' cls= rect=1709,530,48,32 off=False pat=L
+    [101] Text '难度4.3' cls= rect=1807,530,80,32 off=False pat=L
+    [102] Text '2026.11.16' cls= rect=1900,530,114,32 off=False pat=L
+    [103] Text '已完成' cls= rect=2293,493,84,37 off=False pat=L
+    [104] Group '' cls=list-detail-item ng-star-inserted rect=1667,598,780,168 off=False pat=IL
+    [105] Text '专项智能练习（逻辑填空）' cls= rect=1699,634,384,43 off=False pat=L
+    [106] Text '练习' cls= rect=1709,700,48,32 off=False pat=L
+    [107] Text '难度4.1' cls= rect=1807,700,80,32 off=False pat=L
+    [108] Text '2026.10.28' cls= rect=1900,700,114,32 off=False pat=L
+    [109] Text '继续做题' cls= rect=2279,663,112,37 off=False pat=L
+    [110] Group '' cls=list-detail-item ng-star-inserted rect=1667,768,780,168 off=False pat=IL
+    [111] Text '专项智能练习（文字资料）' cls= rect=1699,804,384,43 off=False pat=L
+    [112] Text '练习' cls= rect=1709,870,48,32 off=False pat=L
+    [113] Text '难度4.3' cls= rect=1807,870,80,32 off=False pat=L
+    [114] Text '2026.10.28' cls= rect=1900,870,114,32 off=False pat=L
+    [115] Text '继续做题' cls= rect=2279,833,112,37 off=False pat=L
+    [116] List '' cls=report-list rect=1667,1002,780,326 off=False pat=L
+    [117] ListItem '预测分48.9/100' cls=report-list-item forecast-item ng-star-inserted rect=1667,1002,780,82 off=False pat=L
+    [118] Hyperlink '预测分 48.9/100' cls=report-list-item-content rect=1667,1002,780,80 off=False pat=IVL
+    [119] Text '预测分' cls=content-centered rect=1683,1002,168,80 off=False pat=L
+    [120] ListItem '错题160' cls=report-list-item report-list-item1 ng-star-inserted rect=1667,1084,780,82 off=False pat=L
+    [121] Hyperlink '错题 160' cls=report-list-item-content rect=1667,1084,780,80 off=False pat=IVL
+    [122] Text '错题' cls=content-centered rect=1683,1084,140,80 off=False pat=L
+    [123] ListItem '笔记2' cls=report-list-item report-list-item3 ng-star-inserted rect=1667,1166,780,82 off=False pat=L
+    [124] Hyperlink '笔记 2' cls=report-list-item-content rect=1667,1166,780,80 off=False pat=IVL
+    [125] Text '笔记' cls=content-centered rect=1683,1166,140,80 off=False pat=L
+    [126] ListItem '收藏23' cls=report-list-item report-list-item2 ng-star-inserted rect=1667,1248,780,80 off=False pat=L
+    [127] Hyperlink '收藏 23' cls=report-list-item-content rect=1667,1248,780,80 off=False pat=IVL
+    [128] Text '收藏' cls=content-centered rect=1683,1248,140,80 off=False pat=L
+    [129] Hyperlink '关于我们' cls=link rect=108,2164,140,44 off=True pat=IVL
+    [130] Hyperlink '联系我们' cls=link rect=308,2164,140,44 off=True pat=IVL
+    [131] Hyperlink '加入粉笔' cls=link rect=508,2164,140,44 off=True pat=IVL
+    [132] Hyperlink '企业报道' cls=link rect=708,2164,140,44 off=True pat=IVL
+    [133] Hyperlink '法律声明' cls=link rect=108,2252,140,44 off=True pat=IVL
+    [134] Hyperlink '隐私协议' cls=link rect=308,2252,140,44 off=True pat=IVL
+    [135] Hyperlink '用户协议' cls=link rect=508,2252,140,44 off=True pat=IVL
+    [136] Hyperlink '投资者关系' cls=link rect=708,2252,140,44 off=True pat=IVL
+    [137] Hyperlink '粉笔公考教育' cls=qr-code-title-wrapper rect=931,2180,245,44 off=True pat=IVL
+    [138] Text '招考资讯 报考资料' cls= rect=931,2246,216,35 off=True pat=L
+    [139] Text '关注 粉笔公考' cls= rect=1525,2183,176,37 off=True pat=L
+    [140] Text '招考资讯 报考资料' cls= rect=1481,2246,216,35 off=True pat=L
+    [141] Hyperlink '下载 粉笔APP' cls=qr-code-title-wrapper rect=2006,2180,216,44 off=True pat=IVL
+    [142] Text '免费题库 直播讲解' cls= rect=2006,2246,216,35 off=True pat=L
+    [143] Text '客服热线: 400 8536 100 周一至周日 9:00 - 21:00' cls= rect=131,2510,476,32 off=True pat=L
+    [144] Text '|' cls= rect=621,2510,6,32 off=True pat=L
+    [145] Text '媒体接洽: fbpr@fenbi.com' cls= rect=641,2510,263,32 off=True pat=L
+    [146] Text '|' cls= rect=918,2510,6,32 off=True pat=L
+    [147] Text '在线客服: 粉笔APP - 我 - 在线客服' cls= rect=938,2510,354,32 off=True pat=L
+    [148] Text '|' cls= rect=1306,2510,6,32 off=True pat=L
+    [149] Text '违法、不良信息和涉未成年人举报电话: 400 8536 100 转7' cls= rect=1326,2510,582,32 off=True pat=L
+    [150] Text '|' cls= rect=1922,2510,6,32 off=True pat=L
+    [151] Text '举报邮箱: gwykf@fenbi.com' cls= rect=1942,2510,279,32 off=True pat=L
+    [152] Text '|' cls= rect=2235,2510,6,32 off=True pat=L
+    [153] Hyperlink '网上有害信息举报' cls= rect=2255,2512,190,28 off=True pat=IVL
+    [154] Text '教APP备1101517号' cls= rect=125,2562,179,32 off=True pat=L
+    [155] Text '|' cls= rect=318,2562,6,32 off=True pat=L
+    [156] Hyperlink '京ICP备15039397号-1' cls= rect=338,2564,213,28 off=True pat=IVL
+    [157] Text '|' cls= rect=565,2562,6,32 off=True pat=L
+    [158] Hyperlink ' 京公网安备 11010502035430号' cls= rect=585,2564,338,28 off=True pat=IVL
+    [159] Text '|' cls= rect=937,2562,6,32 off=True pat=L
+    [160] Text '京B2-20222794' cls= rect=957,2562,154,32 off=True pat=L
+    [161] Text '|' cls= rect=1125,2562,6,32 off=True pat=L
+    [162] Text '开发者: 北京粉笔蓝天科技有限公司' cls= rect=1145,2562,365,32 off=True pat=L
+    [163] Text '|' cls= rect=1524,2562,6,32 off=True pat=L
+    [164] Text '北京市朝阳区酒仙桥北路甲10号院103号楼-1至7层101内6层601室' cls= rect=1544,2562,649,32 off=True pat=L
+    [165] Text '|' cls= rect=2207,2562,6,32 off=True pat=L
+    [166] Hyperlink '营业执照' cls= rect=2227,2564,95,28 off=True pat=IVL
+    [167] Text '|' cls= rect=2336,2562,6,32 off=True pat=L
+    [168] Hyperlink '出版物证' cls= rect=2356,2564,95,28 off=True pat=IVL
+
+=== INVOKABLE SUMMARY ===
+  1. Hyperlink '粉笔' at 165,-180 size 160x80
+  2. Hyperlink '首页' at 501,-180 size 72x120
+  3. Hyperlink '课程' at 653,-180 size 72x120
+  4. Hyperlink '题库' at 805,-180 size 72x120
+  5. Hyperlink '关于粉笔' at 993,-180 size 144x120
+  6. Hyperlink '下载客户端' at 1235,-180 size 180x120
+  7. Hyperlink '投资者关系' at 1495,-180 size 180x120
+  8. Group '' at 308,-24 size 445x72
+  9. Group '' at 624,-24 size 167x56
+  10. Hyperlink '粉笔魔方' at 756,-24 size 49x48
+  11. Image '' at 2397,-24 size 32x32
+  12. ListItem '行测' at 149,72 size 128x64
+  13. ListItem '申论' at 325,72 size 128x64
+  14. Group '' at 354,288 size 474x232
+  15. Group '' at 860,288 size 474x232
+  16. Group '' at 1366,288 size 474x232
+  17. Group '' at 860,616 size 1486x360
+  18. Button '进入考场' at 1339,680 size 366x72
+  19. Group '' at 480,966 size 726x276
+  20. Hyperlink '自定义刷题' at 1502,1234 size 178x36
+  21. Group '' at 860,1339 size 1470x110
+  22. Group '' at 860,1449 size 1470x110
+  23. Group '' at 860,1559 size 1470x110
+  24. Group '' at 860,1669 size 1470x110
+  25. Group '' at 860,1779 size 1470x110
+  26. Group '' at 860,1889 size 1470x110
+  27. Hyperlink '全部' at 2371,198 size 88x38
+  28. Group '' at 2057,342 size 780x168
+  29. Group '' at 2057,512 size 780x168
+  30. Group '' at 2057,682 size 780x168
+  31. Group '' at 2057,852 size 780x168
+  32. Hyperlink '预测分 48.9/100' at 2057,1042 size 780x80
+  33. Hyperlink '错题 160' at 2057,1124 size 780x80
+  34. Hyperlink '笔记 2' at 2057,1206 size 780x80
+  35. Hyperlink '收藏 23' at 2057,1288 size 780x80
+  36. Hyperlink '关于我们' at 178,2186 size 140x44
+  37. Hyperlink '联系我们' at 378,2186 size 140x44
+  38. Hyperlink '加入粉笔' at 578,2186 size 140x44
+  39. Hyperlink '企业报道' at 778,2186 size 140x44
+  40. Hyperlink '法律声明' at 178,2274 size 140x44
+  41. Hyperlink '隐私协议' at 378,2274 size 140x44
+  42. Hyperlink '用户协议' at 578,2274 size 140x44
+  43. Hyperlink '投资者关系' at 778,2274 size 140x44
+  44. Hyperlink '粉笔公考教育' at 1054,2202 size 245x44
+  45. Hyperlink '下载 粉笔APP' at 2114,2202 size 216x44
+  46. Hyperlink '网上有害信息举报' at 2350,2526 size 190x28
+  47. Hyperlink '京ICP备15039397号-1' at 444,2578 size 213x28
+  48. Hyperlink ' 京公网安备 11010502035430号' at 754,2578 size 338x28
+  49. Hyperlink '营业执照' at 2274,2578 size 95x28
+  50. Hyperlink '出版物证' at 2404,2578 size 95x28

@@ -1,0 +1,417 @@
+/**
+ * routes/QuestionEditor.tsx — 题目新建/编辑表单（提示词 3）。
+ * Markdown + LaTeX 预览；选项动态增删；保存前完整性校验由后端与前端双重把关。
+ */
+import { useMemo, useState } from 'react';
+import { invoke } from '@renderer/lib/ipc';
+import {
+  DIFFICULTY_LABELS,
+  EXAM_MODULE_LABELS,
+  EXAM_MODULES,
+  OPTION_LETTERS,
+  QUESTION_TYPE_LABELS,
+  QUESTION_TYPES,
+  COGNITIVE_LEVELS,
+  COGNITIVE_LEVEL_LABELS
+} from '@shared/constants';
+import type { Question } from '@shared/types';
+import { MarkdownView } from '@renderer/components/common/MarkdownView';
+import { Plus, X } from 'lucide-react';
+
+interface FormState {
+  type: string;
+  stem: string;
+  options: Array<{ letter: string; text: string }>;
+  correctAnswer: string; // 逗号分隔字母，或纯文本（非选择题）
+  explanation: string;
+  module: string;
+  subModule: string;
+  difficulty: number;
+  source: string;
+  year: string;
+  cognitiveLevel: string;
+  material: string;
+  groupId: string;
+  tags: string;
+}
+
+function toForm(question: Question | null): FormState {
+  if (question === null) {
+    return {
+      type: 'single_choice',
+      stem: '',
+      options: [
+        { letter: 'A', text: '' },
+        { letter: 'B', text: '' },
+        { letter: 'C', text: '' },
+        { letter: 'D', text: '' }
+      ],
+      correctAnswer: 'A',
+      explanation: '',
+      module: 'verbal',
+      subModule: '',
+      difficulty: 3,
+      source: '',
+      year: '',
+      cognitiveLevel: '',
+      material: '',
+      groupId: '',
+      tags: ''
+    };
+  }
+  const options =
+    question.options !== null
+      ? Object.entries(question.options).map(([letter, text]) => ({ letter, text }))
+      : [];
+  return {
+    type: question.type,
+    stem: question.stem,
+    options: options.length > 0 ? options : [{ letter: 'A', text: '' }],
+    correctAnswer:
+      typeof question.correctAnswer === 'string'
+        ? question.correctAnswer
+        : question.correctAnswer.join(','),
+    explanation: question.explanation,
+    module: question.module,
+    subModule: question.subModule,
+    difficulty: question.difficulty,
+    source: question.source,
+    year: question.year === null ? '' : String(question.year),
+    cognitiveLevel: question.cognitiveLevel ?? '',
+    material: question.material ?? '',
+    groupId: question.groupId ?? '',
+    tags: question.tags.join('、'),
+    ...{}
+  };
+}
+
+export function QuestionEditor({
+  initial,
+  onClose,
+  onSaved
+}: {
+  initial: Question | null;
+  onClose: () => void;
+  onSaved: () => void | Promise<void>;
+}): JSX.Element {
+  const [form, setForm] = useState<FormState>(() => toForm(initial));
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [showPreview, setShowPreview] = useState(true);
+
+  const isChoice = form.type === 'single_choice' || form.type === 'multiple_choice';
+
+  const preview = useMemo(() => form.stem, [form.stem]);
+
+  const patch = (p: Partial<FormState>): void => setForm((f) => ({ ...f, ...p }));
+
+  const addOption = (): void => {
+    const used = new Set(form.options.map((o) => o.letter));
+    const next = OPTION_LETTERS.find((l) => !used.has(l));
+    if (next === undefined) return;
+    patch({ options: [...form.options, { letter: next, text: '' }] });
+  };
+
+  const removeOption = (letter: string): void => {
+    patch({
+      options: form.options.filter((o) => o.letter !== letter),
+      correctAnswer: isChoice
+        ? form.correctAnswer
+            .split(',')
+            .filter((l) => l.trim().toUpperCase() !== letter)
+            .join(',')
+        : form.correctAnswer
+    });
+  };
+
+  const save = async (): Promise<void> => {
+    setError(null);
+    // 前端完整性校验（提示词 3）：题干非空、选项数、正确答案规则
+    if (form.stem.trim().length === 0) {
+      setError('题干不能为空');
+      return;
+    }
+    if (isChoice) {
+      const filled = form.options.filter((o) => o.text.trim().length > 0);
+      if (filled.length < 2) {
+        setError('选择题至少需要 2 个有内容的选项');
+        return;
+      }
+      const letters = form.correctAnswer
+        .split(/[,\s、]+/)
+        .map((s) => s.trim().toUpperCase())
+        .filter((s) => s.length > 0);
+      if (letters.length === 0) {
+        setError('请选择正确答案');
+        return;
+      }
+      if (form.type === 'single_choice' && letters.length !== 1) {
+        setError('单选题有且仅有一个正确答案');
+        return;
+      }
+    } else if (form.correctAnswer.trim().length === 0) {
+      setError('正确答案不能为空');
+      return;
+    }
+
+    const optionsRecord: Record<string, string> | null = isChoice
+      ? Object.fromEntries(
+          form.options.filter((o) => o.text.trim().length > 0).map((o) => [o.letter, o.text])
+        )
+      : null;
+
+    setSaving(true);
+    try {
+      await invoke('question:save', {
+        id: initial?.id,
+        type: form.type as Question['type'],
+        stem: form.stem,
+        options: optionsRecord,
+        correctAnswer: isChoice
+          ? form.correctAnswer
+              .split(/[,\s、]+/)
+              .map((s) => s.trim().toUpperCase())
+              .filter((s) => s.length > 0)
+          : form.correctAnswer,
+        explanation: form.explanation,
+        module: form.module as Question['module'],
+        subModule: form.subModule,
+        difficulty: form.difficulty,
+        source: form.source,
+        year: form.year === '' ? null : Number.parseInt(form.year, 10),
+        cognitiveLevel:
+          form.cognitiveLevel === ''
+            ? null
+            : (form.cognitiveLevel as Question['cognitiveLevel']),
+        material: form.material === '' ? null : form.material,
+        groupId: form.groupId === '' ? null : form.groupId,
+        tags: form.tags
+          .split(/[、,;；]/)
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0)
+      });
+      await onSaved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div
+        className="card flex max-h-[92vh] w-[860px] max-w-full flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
+          <h3 className="font-semibold">{initial === null ? '新建题目' : '编辑题目'}</h3>
+          <button type="button" className="btn-ghost" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="grid flex-1 grid-cols-1 gap-4 overflow-auto p-4 md:grid-cols-2">
+          {/* 表单列 */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap gap-2">
+              <select className="input w-28" value={form.type} onChange={(e) => patch({ type: e.target.value })}>
+                {QUESTION_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {QUESTION_TYPE_LABELS[t]}
+                  </option>
+                ))}
+              </select>
+              <select className="input w-32" value={form.module} onChange={(e) => patch({ module: e.target.value })}>
+                {EXAM_MODULES.map((m) => (
+                  <option key={m} value={m}>
+                    {EXAM_MODULE_LABELS[m]}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="input w-24"
+                value={form.difficulty}
+                onChange={(e) => patch({ difficulty: Number.parseInt(e.target.value, 10) })}
+              >
+                {[1, 2, 3, 4, 5].map((d) => (
+                  <option key={d} value={d}>
+                    {DIFFICULTY_LABELS[d]}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="input w-24"
+                value={form.cognitiveLevel}
+                onChange={(e) => patch({ cognitiveLevel: e.target.value })}
+              >
+                <option value="">认知层级</option>
+                {COGNITIVE_LEVELS.map((c) => (
+                  <option key={c} value={c}>
+                    {COGNITIVE_LEVEL_LABELS[c]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                className="input flex-1"
+                placeholder="二级考点 / 知识点"
+                value={form.subModule}
+                onChange={(e) => patch({ subModule: e.target.value })}
+              />
+              <input
+                className="input flex-1"
+                placeholder="来源（年份+地区+试卷名）"
+                value={form.source}
+                onChange={(e) => patch({ source: e.target.value })}
+              />
+              <input
+                className="input w-20"
+                placeholder="年份"
+                value={form.year}
+                onChange={(e) => patch({ year: e.target.value.replace(/\D/g, '') })}
+              />
+            </div>
+
+            <textarea
+              className="input min-h-[120px] w-full font-mono"
+              placeholder="题干（支持 Markdown 与 LaTeX：$E=mc^2$）"
+              value={form.stem}
+              onChange={(e) => patch({ stem: e.target.value })}
+            />
+
+            <div className="flex gap-1 text-xs">
+              <button
+                type="button"
+                className={`chip ${showPreview ? 'border-blue-500 text-blue-600' : 'border-slate-300'}`}
+                onClick={() => setShowPreview((v) => !v)}
+              >
+                预览开/关
+              </button>
+              <span className="text-slate-400">材料/题组：</span>
+            </div>
+            <textarea
+              className="input min-h-[60px] w-full"
+              placeholder="题组材料（资料分析/申论共享材料，可留空）"
+              value={form.material}
+              onChange={(e) => patch({ material: e.target.value })}
+            />
+            <input
+              className="input w-full"
+              placeholder="题组 ID（同一材料的题目填相同 ID）"
+              value={form.groupId}
+              onChange={(e) => patch({ groupId: e.target.value })}
+            />
+
+            {isChoice && (
+              <div className="space-y-1.5">
+                {form.options.map((o) => (
+                  <div key={o.letter} className="flex items-center gap-2">
+                    <label className="flex cursor-pointer items-center gap-1">
+                      <input
+                        type={form.type === 'single_choice' ? 'radio' : 'checkbox'}
+                        name="correct-answer"
+                        checked={form.correctAnswer
+                          .split(/[,\s、]+/)
+                          .map((s) => s.trim().toUpperCase())
+                          .includes(o.letter)}
+                        onChange={(e) => {
+                          if (form.type === 'single_choice') {
+                            patch({ correctAnswer: o.letter });
+                          } else {
+                            const set = new Set(
+                              form.correctAnswer
+                                .split(/[,\s、]+/)
+                                .map((s) => s.trim().toUpperCase())
+                                .filter((s) => s.length > 0)
+                            );
+                            if (e.target.checked) set.add(o.letter);
+                            else set.delete(o.letter);
+                            patch({ correctAnswer: [...set].sort().join(',') });
+                          }
+                        }}
+                      />
+                      <span className="font-medium">{o.letter}.</span>
+                    </label>
+                    <input
+                      className="input flex-1"
+                      value={o.text}
+                      onChange={(e) =>
+                        patch({
+                          options: form.options.map((item) =>
+                            item.letter === o.letter ? { ...item, text: e.target.value } : item
+                          )
+                        })
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="btn-ghost px-1"
+                      onClick={() => removeOption(o.letter)}
+                      title="删除选项"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                ))}
+                <button type="button" className="btn-outline text-xs" onClick={addOption}>
+                  <Plus size={12} /> 添加选项
+                </button>
+                <p className="text-xs text-slate-400">勾选 = 标记正确答案（单选单选，多选多选）</p>
+              </div>
+            )}
+            {!isChoice && (
+              <textarea
+                className="input min-h-[60px] w-full"
+                placeholder="正确答案 / 参考答案"
+                value={form.correctAnswer}
+                onChange={(e) => patch({ correctAnswer: e.target.value })}
+              />
+            )}
+
+            <textarea
+              className="input min-h-[80px] w-full"
+              placeholder="解析（Markdown）"
+              value={form.explanation}
+              onChange={(e) => patch({ explanation: e.target.value })}
+            />
+            <input
+              className="input w-full"
+              placeholder="标签（顿号/逗号分隔）"
+              value={form.tags}
+              onChange={(e) => patch({ tags: e.target.value })}
+            />
+          </div>
+
+          {/* 预览列 */}
+          {showPreview && (
+            <div className="overflow-auto rounded-md border border-slate-200 p-3 dark:border-slate-600">
+              <div className="mb-2 text-xs font-semibold text-slate-400">实时预览</div>
+              <MarkdownView content={preview} />
+              {form.explanation !== '' && (
+                <>
+                  <div className="mt-4 mb-1 text-xs font-semibold text-slate-400">解析预览</div>
+                  <MarkdownView content={form.explanation} />
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 dark:border-slate-700">
+          <span className="text-sm text-red-600">{error}</span>
+          <div className="flex gap-2">
+            <button type="button" className="btn-ghost" onClick={onClose}>
+              取消
+            </button>
+            <button type="button" className="btn-primary" disabled={saving} onClick={() => void save()}>
+              {saving ? '保存中…' : '保存'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,37 @@
+# 默认按内容自动判断文本/二进制，避免 CRLF 抖动导致的全量 diff
+* text=auto
+
+# 源码与文档：统一 LF，Windows 脚本保留 CRLF
+*.ts    text eol=lf
+*.tsx   text eol=lf
+*.js    text eol=lf
+*.mjs   text eol=lf
+*.cjs   text eol=lf
+*.json  text eol=lf
+*.css   text eol=lf
+*.md    text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.ps1   text eol=crlf
+*.psm1  text eol=crlf
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+
+# 二进制资源
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.bmp   binary
+*.woff  binary
+*.woff2 binary
+*.ttf   binary
+*.exe   binary
+*.dll   binary
+*.7z    binary
+*.zip   binary
+*.asar  binary
+
+# 中文文档在 GitHub 上按文本正常显示与统计
+*.txt   text

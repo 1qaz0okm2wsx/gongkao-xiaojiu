@@ -1,0 +1,537 @@
+{
+  "title": "粉笔题库",
+  "url": "https://www.fenbi.com/spa/tiku/guide/home/xingce/xingce",
+  "bodyBg": "rgba(0, 0, 0, 0)",
+  "headings": [],
+  "buttons": [
+    {
+      "tag": "button",
+      "cls": "header-content-logon-btn",
+      "text": "登录",
+      "box": {
+        "w": 80,
+        "h": 36
+      },
+      "style": {
+        "color": "rgb(255, 255, 255)",
+        "background": "rgb(0, 0, 0)",
+        "border": "rgb(255, 255, 255)",
+        "radius": "6px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    }
+  ],
+  "cards": [
+    {
+      "tag": "div",
+      "cls": "dropdown-item dropdown-item-1 selected",
+      "text": "公务员行测",
+      "box": {
+        "w": 290,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(60, 124, 252)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(60, 124, 252)",
+        "radius": "4px",
+        "font": "14px/normal 400",
+        "padding": "0px 0px 0px 14px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "item-title",
+      "text": "公务员行测",
+      "box": {
+        "w": 70,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(60, 124, 252)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(60, 124, 252)",
+        "radius": "0px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "dropdown-item dropdown-item-2",
+      "text": "公务员申论",
+      "box": {
+        "w": 290,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "4px",
+        "font": "14px/normal 400",
+        "padding": "0px 0px 0px 14px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "item-title",
+      "text": "公务员申论",
+      "box": {
+        "w": 70,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "0px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "dropdown-item dropdown-item-190",
+      "text": "公务员面试",
+      "box": {
+        "w": 290,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "4px",
+        "font": "14px/normal 400",
+        "padding": "0px 0px 0px 14px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "item-title",
+      "text": "公务员面试",
+      "box": {
+        "w": 70,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "0px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "dropdown-item dropdown-item-1 selected",
+      "text": "国考",
+      "box": {
+        "w": 290,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(60, 124, 252)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(60, 124, 252)",
+        "radius": "4px",
+        "font": "14px/normal 400",
+        "padding": "0px 0px 0px 14px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "item-title",
+      "text": "国考",
+      "box": {
+        "w": 28,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(60, 124, 252)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(60, 124, 252)",
+        "radius": "0px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "dropdown-item dropdown-item-2972",
+      "text": "国考模拟题",
+      "box": {
+        "w": 290,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "4px",
+        "font": "14px/normal 400",
+        "padding": "0px 0px 0px 14px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "item-title",
+      "text": "国考模拟题",
+      "box": {
+        "w": 70,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "0px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "dropdown-item dropdown-item-2906",
+      "text": "省考模拟题",
+      "box": {
+        "w": 290,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "4px",
+        "font": "14px/normal 400",
+        "padding": "0px 0px 0px 14px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "item-title",
+      "text": "省考模拟题",
+      "box": {
+        "w": 70,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "0px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    },
+    {
+      "tag": "svg",
+      "cls": "[object SVGAnimatedString]",
+      "text": "",
+      "box": {
+        "w": 18,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "0px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "dropdown-item dropdown-item-2",
+      "text": "安徽",
+      "box": {
+        "w": 290,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "4px",
+        "font": "14px/normal 400",
+        "padding": "0px 0px 0px 14px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "item-title",
+      "text": "安徽",
+      "box": {
+        "w": 28,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "0px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "dropdown-item dropdown-item-3",
+      "text": "北京",
+      "box": {
+        "w": 290,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "4px",
+        "font": "14px/normal 400",
+        "padding": "0px 0px 0px 14px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "item-title",
+      "text": "北京",
+      "box": {
+        "w": 28,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "0px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "dropdown-item dropdown-item-4",
+      "text": "福建",
+      "box": {
+        "w": 290,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "4px",
+        "font": "14px/normal 400",
+        "padding": "0px 0px 0px 14px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "item-title",
+      "text": "福建",
+      "box": {
+        "w": 28,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "0px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "dropdown-item dropdown-item-5",
+      "text": "甘肃",
+      "box": {
+        "w": 290,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "4px",
+        "font": "14px/normal 400",
+        "padding": "0px 0px 0px 14px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "item-title",
+      "text": "甘肃",
+      "box": {
+        "w": 28,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "0px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "dropdown-item dropdown-item-6",
+      "text": "广东",
+      "box": {
+        "w": 290,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "4px",
+        "font": "14px/normal 400",
+        "padding": "0px 0px 0px 14px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "item-title",
+      "text": "广东",
+      "box": {
+        "w": 28,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "0px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "dropdown-item dropdown-item-7",
+      "text": "广西",
+      "box": {
+        "w": 290,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "4px",
+        "font": "14px/normal 400",
+        "padding": "0px 0px 0px 14px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "item-title",
+      "text": "广西",
+      "box": {
+        "w": 28,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "0px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "dropdown-item dropdown-item-8",
+      "text": "贵州",
+      "box": {
+        "w": 290,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "4px",
+        "font": "14px/normal 400",
+        "padding": "0px 0px 0px 14px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "item-title",
+      "text": "贵州",
+      "box": {
+        "w": 28,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "0px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "dropdown-item dropdown-item-9",
+      "text": "海南",
+      "box": {
+        "w": 290,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "4px",
+        "font": "14px/normal 400",
+        "padding": "0px 0px 0px 14px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "item-title",
+      "text": "海南",
+      "box": {
+        "w": 28,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "0px",
+        "font": "14px/normal 400",
+        "padding": "0px"
+      }
+    },
+    {
+      "tag": "div",
+      "cls": "dropdown-item dropdown-item-10",
+      "text": "河北",
+      "box": {
+        "w": 290,
+        "h": 0
+      },
+      "style": {
+        "color": "rgb(34, 34, 34)",
+        "background": "rgba(0, 0, 0, 0)",
+        "border": "rgb(34, 34, 34)",
+        "radius": "4px",
+        "font": "14px/normal 400",
+        "padding": "0px 0px 0px 14px"
+      }
+    }
+  ]
+}
