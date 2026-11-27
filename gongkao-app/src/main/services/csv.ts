@@ -428,7 +428,18 @@ export function jsonValueToDto(value: unknown, index: number): QuestionImportDto
         : undefined,
     material: typeof record['material'] === 'string' ? record['material'] : undefined,
     groupId: typeof record['groupId'] === 'string' ? record['groupId'] : undefined,
-    tags
+    tags,
+    externalId:
+      typeof record['externalId'] === 'string'
+        ? record['externalId']
+        : typeof record['externalId'] === 'number'
+          ? String(record['externalId'])
+          : undefined,
+    paperKey: typeof record['paperKey'] === 'string' ? record['paperKey'] : undefined,
+    fingerprintKey:
+      typeof record['fingerprintKey'] === 'string' ? record['fingerprintKey'] : undefined,
+    hasImages: typeof record['hasImages'] === 'boolean' ? record['hasImages'] : undefined,
+    imageCount: typeof record['imageCount'] === 'number' ? record['imageCount'] : undefined
   };
   return dto;
 }

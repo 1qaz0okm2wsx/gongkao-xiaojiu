@@ -214,6 +214,10 @@ export interface Question {
   difficulty: number; // 1–5
   source: string;
   year: number | null;
+  /** 题干/选项/材料/解析任一含图片（图片题与题型是两个正交维度） */
+  hasImages: boolean;
+  /** 该题所有字段中的图片引用数量 */
+  imageCount: number;
   cognitiveLevel: CognitiveLevel | null;
   material: string | null; // 资料分析/申论题组的共享材料
   groupId: string | null; // 题组 id（同一材料多题）
@@ -233,6 +237,8 @@ export interface QuestionSummary {
   difficulty: number;
   source: string;
   year: number | null;
+  hasImages: boolean;
+  imageCount: number;
   hasNote: boolean;
   favorite: boolean;
   wrong: boolean; // 最近一次作答是否错误（无记录时为 false）
@@ -287,6 +293,15 @@ export interface QuestionImportDto {
   material?: string | undefined;
   groupId?: string | undefined;
   tags?: string[] | undefined;
+  /** 粉笔题目 id（内容包内部用于建立试卷—题目关联，不进入 UI） */
+  externalId?: string | undefined;
+  /** 题目主要归属的清洗后试卷名（内容包内部审计用） */
+  paperKey?: string | undefined;
+  /** 内容包内部：题干相同时用于区分不同题目（Fenbi id），不进入 UI */
+  fingerprintKey?: string | undefined;
+  /** 由导入器按实际内容重新计算；内容包里可携带，但不会直接信任 */
+  hasImages?: boolean | undefined;
+  imageCount?: number | undefined;
 }
 
 export interface ImportRowError {
@@ -663,12 +678,36 @@ export interface OverviewStats {
   noteCount: number;
 }
 
-/** 真题卷（同一 source 的题目集合）摘要 —— 对标粉笔「历年试卷」列表行 */
+/** 真题卷卷面章节（来自粉笔 sheet 接口，顺序即卷面顺序） */
+export interface PaperChapter {
+  name: string;
+  questionCount: number;
+  timeSeconds?: number | undefined;
+  presetScore?: number | undefined;
+  desc?: string | undefined;
+}
+
+/** 真题卷摘要 —— 对标粉笔「历年试卷」列表行 */
 export interface PaperSourceSummary {
+  /** 稳定试卷 id；旧库回退聚合时为空字符串 */
+  id: string;
+  /** 清洗后的展示名：年份 + 地区 + 卷别，例如「2026 国考 行政执法卷」 */
   source: string;
   year: number | null;
+  region: string;
+  examType: string;
+  variant: string;
+  /** 试卷难度（粉笔卷面难度，1–5，保留一位小数） */
+  difficulty: number;
   questionCount: number;
-  avgDifficulty: number; // 1–5，保留一位小数
+  /** 有图片的题目数 */
+  imageQuestionCount: number;
+  /** 卷面章节结构 */
+  chapters: PaperChapter[];
+  /** 项目内原卷 PDF 相对路径（内容包内），没有时为 null */
+  pdfFile: string | null;
+  /** 题库内平均难度（由题目 difficulty 计算，用于旧库兼容） */
+  avgDifficulty: number;
   moduleCounts: Partial<Record<ExamModule, number>>;
   /** 做过几次（含未交卷） */
   attempts: number;
@@ -895,6 +934,21 @@ export interface ContentPackShard {
   sha256: string;
 }
 
+/** 内容包内的一套试卷：题目通过 questionIds 与分片中的 externalId 关联（允许跨卷复用同一题） */
+export interface ContentPackPaper {
+  id: string;
+  source: string;
+  year: number;
+  region: string;
+  examType: string;
+  variant: string;
+  difficulty: number;
+  questionCount: number;
+  chapters: PaperChapter[];
+  pdfFile?: string | null | undefined;
+  questionIds: string[];
+}
+
 export interface ContentPackManifest {
   format: 'gongkao-content-pack';
   formatVersion: 1;
@@ -904,6 +958,8 @@ export interface ContentPackManifest {
   createdAt: string;
   questionCount: number;
   shards: ContentPackShard[];
+  /** 试卷目录（可选；新内容包会携带，旧包没有时回退按 source 聚合） */
+  papers?: ContentPackPaper[] | undefined;
   /**
    * 种子包：只在题库为空时自动导入（避免把示例题/测试题灌进已有真实题库）。
    * 用户自己生成的正式内容包不要设置此项。

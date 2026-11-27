@@ -47,7 +47,7 @@ import {
 import { probeDatabaseHealth } from '@main/services/recoveryService';
 import { computeFingerprint } from '@main/services/fingerprint';
 
-const STARTER_DIR = path.join(process.cwd(), 'content-packs', 'starter');
+const STARTER_DIR = path.join(process.cwd(), '题库', '.build', '发布包', 'starter');
 
 let tmpDir: string;
 
@@ -385,7 +385,7 @@ describe('数据库损坏恢复', () => {
 
     // 启动路径：ensureBundledContentPacks 读取内置 starter（在隔离的 mock app 根目录下）
     const mockRoot = path.join(tmpDir, 'mock-app');
-    copyDirSync(STARTER_DIR, path.join(mockRoot, 'content-packs', 'starter'));
+    copyDirSync(STARTER_DIR, path.join(mockRoot, '题库', '.build', '发布包', 'starter'));
     appPathRef.value = mockRoot;
 
     const ensured = await ensureBundledContentPacks(ctx);

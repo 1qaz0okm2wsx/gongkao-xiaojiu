@@ -74,7 +74,7 @@ const packagedResourcesRoot =
 const packagedContentPackRoot = join(packagedResourcesRoot, 'content-packs');
 const packagedRealManifest = join(
   packagedContentPackRoot,
-  'fenbi-real-2026-national',
+  'fenbi-real-papers',
   'manifest.json'
 );
 const packagedStarterManifest = join(packagedContentPackRoot, 'starter', 'manifest.json');
@@ -147,6 +147,8 @@ class FakeBrowserWindow {
   on() { return this; }
   show() {}
   isVisible() { return true; }
+  isDestroyed() { return false; }
+  destroy() {}
   isMinimized() { return false; }
   restore() {}
   focus() {}
@@ -219,7 +221,7 @@ Module._load = function (request, parent, isMain) {
     const repoAfter = await call('content:repoConfigSet', {
       repo: 'test-owner/test-repo',
       branch: 'main',
-      path: 'content-packs/fenbi-real-2026-national',
+      path: '题库/.build/发布包/fenbi-real-papers',
       token: testToken
     });
     out.repoConfigured = repoAfter.config.repo === 'test-owner/test-repo' && repoAfter.config.hasToken === true;
@@ -333,7 +335,7 @@ try {
   stdout = execFileSync(electronExe, [runnerPath], {
     env,
     encoding: 'utf-8',
-    timeout: 120000,
+    timeout: 300000,
     stdio: ['ignore', 'pipe', 'pipe']
   });
 } catch (e) {
@@ -383,28 +385,28 @@ if (e2e !== '') {
     payload.exportCanceled === true && payload.exportCount >= 1,
     `count=${payload.exportCount} canceled=${payload.exportCanceled}`);
   check(
-    '16. 安装包内真实内容包可见（130 题，含图表）',
+    '16. 安装包内真实内容包可见（36 套卷 / 3280 题，含图）',
     packagedPackPresent &&
       payload.dbHealthy === true &&
-      payload.bundledPackId === 'fenbi-real-2026-national' &&
-      payload.bundledQuestionCount === 130,
+      payload.bundledPackId === 'fenbi-real-papers' &&
+      payload.bundledQuestionCount === 3280,
     `present=${packagedPackPresent} pack=${payload.bundledPackId} count=${payload.bundledQuestionCount}`
   );
   check(
-    '17. 首次导入 130 题；重复 ensureBundled 幂等',
-    payload.ensureImported === 130 &&
-      payload.ensureTotal === 130 &&
-      payload.afterEnsureTotal === 130 &&
+    '17. 首次导入 3280 题；重复 ensureBundled 幂等',
+    payload.ensureImported === 3280 &&
+      payload.ensureTotal === 3280 &&
+      payload.afterEnsureTotal === 3280 &&
       payload.ensureAgainImported === 0 &&
-      payload.ensureAgainSkipped === 130,
+      payload.ensureAgainSkipped === 3280,
     `ensure=${payload.ensureImported}/${payload.ensureTotal} list=${payload.afterEnsureTotal} again=${payload.ensureAgainImported}/${payload.ensureAgainSkipped}`
   );
   check(
     '18. 内容包恢复 skip，不覆盖用户新增题目',
     payload.restoreImported === 0 &&
-      payload.restoreSkipped === 130 &&
-      payload.restoreTotal === 130 &&
-      payload.afterRestoreTotal === 131,
+      payload.restoreSkipped === 3280 &&
+      payload.restoreTotal === 3280 &&
+      payload.afterRestoreTotal === 3281,
     `imported=${payload.restoreImported} skipped=${payload.restoreSkipped} total=${payload.restoreTotal} db=${payload.afterRestoreTotal}`
   );
   check(

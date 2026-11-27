@@ -91,6 +91,8 @@ describe('暂停计时口径（sessionStore 单测）', () => {
       difficulty: 2,
       source: '',
       year: 2025,
+      hasImages: false,
+      imageCount: 0,
       cognitiveLevel: null,
       material: null,
       groupId: null,

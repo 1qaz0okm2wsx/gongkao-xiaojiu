@@ -17,3 +17,17 @@ export function computeFingerprint(stem: string): string {
   const normalized = normalizeStem(stem);
   return createHash('sha256').update(normalized, 'utf8').digest('hex');
 }
+
+/**
+ * 内容包题目的指纹：默认与 computeFingerprint 一致；
+ * 当题干在不同题目间完全相同时（例如资料分析的「能够从上述资料中推出的是：」），
+ * 内容包生成器会为每题写入 fingerprintKey（Fenbi 题目 id），避免把不同题静默合并。
+ */
+export function computeDtoFingerprint(dto: {
+  stem: string;
+  fingerprintKey?: string | undefined;
+}): string {
+  const key = dto.fingerprintKey?.trim() ?? '';
+  return computeFingerprint(key === '' ? dto.stem : `${dto.stem}
+#fingerprint:${key}`);
+}

@@ -56,7 +56,7 @@ import {
 } from '@main/services/contentRepoService';
 import { contentRepoHandlers } from '@main/ipc/handlers/contentRepoHandlers';
 
-const starterDir = path.resolve(process.cwd(), 'content-packs', 'starter');
+const starterDir = path.resolve(process.cwd(), '题库', '.build', '发布包', 'starter');
 const starterManifestText = readFileSync(path.join(starterDir, 'manifest.json'), 'utf-8');
 const starterShardText = readFileSync(path.join(starterDir, 'shard-0001.json'), 'utf-8');
 const starterManifest = JSON.parse(starterManifestText) as ContentPackManifest;

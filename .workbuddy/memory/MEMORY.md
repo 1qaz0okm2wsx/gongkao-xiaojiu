@@ -5,6 +5,7 @@
 - 应用目录：C://Users//lmh12//Desktop//公考小究//gongkao-app（Electron + React + TS 严格模式 + better-sqlite3 + Drizzle）。
 - 需求书：C://Users//lmh12//Desktop//公考小究//公考应用.txt（提示词 0–9 均已实现）。
 - 进度 / 改进队列：gongkao-app/PROGRESS.md、IMPROVEMENTS.md（每轮必须更新）。
+- GitHub 备份仓库：`https://github.com/1qaz0okm2wsx/gongkao-xiaojiu`；v0.3.0-test.1 预发布标签与 Release 已推送（2026-11-27）。
 
 ## 硬规则（用户反复强调）
 - 所有依赖与环境都放项目文件夹内，不影响系统；npm/Electron/构建缓存在 gongkao-app/.cache。
@@ -15,6 +16,7 @@
 ## 构建与打包（本机实测）
 - TEMP/TMP 必须指向项目内（系统 Temp 被拒写，esbuild 报 Access is denied）。
 - 构建前先清 out/（否则触发 safe-delete 批量删除保护）。
+- 测试里不要用 `cpSync(recursive)`：本机 Vitest worker 会直接退出（8 用例未执行）；用逐文件 `copyFileSync` 目录复制。`.vite/` 已加入 `.gitignore`。
 - 打包：npx electron-builder --win --config electron-builder.yml -c.directories.output=<全新目录名>（带 ELECTRON_CACHE=.cache/electron），再把安装包复制到 release/；任何已生成的 win-unpacked\resources\app.asar 很快会被外部进程占用，旧输出目录不可复用。
 - 无交互桌面时 Electron 起不来；界面核验用 tools/preview-ui.mjs（静态服务 + 无头 Edge + 注入 window.api）。
 

@@ -25,3 +25,13 @@ describe('fingerprint 查重指纹', () => {
     expect(computeFingerprint('测试')).toMatch(/^[0-9a-f]{64}$/);
   });
 });
+
+describe('内容包 fingerprintKey', () => {
+  it('同题干不同 Fenbi 题目 id 不会合并', async () => {
+    const { computeDtoFingerprint } = await import('@main/services/fingerprint');
+    const a = computeDtoFingerprint({ stem: '能够从上述资料中推出的是：', fingerprintKey: '111' });
+    const b = computeDtoFingerprint({ stem: '能够从上述资料中推出的是：', fingerprintKey: '222' });
+    const c = computeDtoFingerprint({ stem: '能够从上述资料中推出的是：' });
+    expect(new Set([a, b, c]).size).toBe(3);
+  });
+});

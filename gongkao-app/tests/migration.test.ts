@@ -85,9 +85,9 @@ describe('迁移框架：v3 老库升级到最新版本（真实 SQLite）', () 
     process.env['GONGKAO_DB_PATH'] = dbPath;
     const ctx = getDb();
 
-    // 版本推进到最新（当前 SCHEMA_VERSION = 5）
+    // 版本推进到最新（当前 SCHEMA_VERSION = 6）
     const version = ctx.raw.pragma('user_version', { simple: true }) as number;
-    expect(version).toBe(5);
+    expect(version).toBe(6);
 
     // 老库补列：背题模式标记默认 0（做题模式）
     const sessionCols = ctx.raw.pragma('table_info(practice_sessions)') as Array<{ name: string }>;
@@ -96,6 +96,15 @@ describe('迁移框架：v3 老库升级到最新版本（真实 SQLite）', () 
       .prepare('SELECT study_mode FROM practice_sessions WHERE id = ?')
       .get('s1') as { study_mode: number };
     expect(legacySession.study_mode).toBe(0);
+
+    // v6：题目图片属性补列 + papers 表
+    const questionCols = ctx.raw.pragma('table_info(questions)') as Array<{ name: string }>;
+    expect(questionCols.some((c) => c.name === 'has_images')).toBe(true);
+    expect(questionCols.some((c) => c.name === 'image_count')).toBe(true);
+    const paperTable = ctx.raw
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'papers'")
+      .get() as { name: string } | undefined;
+    expect(paperTable?.name).toBe('papers');
 
     // 物化表已建 + 回填
     const rows = ctx.raw
@@ -132,7 +141,7 @@ describe('迁移框架：v3 老库升级到最新版本（真实 SQLite）', () 
     process.env['GONGKAO_DB_PATH'] = path.join(tmpDir, 'fresh.db');
 
     const ctx = getDb();
-    expect(ctx.raw.pragma('user_version', { simple: true })).toBe(5);
+    expect(ctx.raw.pragma('user_version', { simple: true })).toBe(6);
     const sessionCols = ctx.raw.pragma('table_info(practice_sessions)') as Array<{ name: string }>;
     expect(sessionCols.some((c) => c.name === 'study_mode')).toBe(true);
     const row = ctx.raw.prepare('SELECT COUNT(*) AS c FROM question_latest_outcome').get() as { c: number };

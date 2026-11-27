@@ -2,10 +2,10 @@
 /**
  * tools/verify-content-pack.mjs — 离线校验题库内容包（不写数据库）。
  *
- * 用途：打包前确认 content-packs/ 下的 manifest 与分片完整、sha256/count 一致、
+ * 用途：打包前确认 题库/.build/发布包/ 下的 manifest 与分片完整、sha256/count 一致、
  * 每道题至少有 stem/type/module/correctAnswer。应用导入前还会用 jsonValueToDto 做更严格校验。
  *
- * 用法：node tools/verify-content-pack.mjs [content-packs 目录]
+ * 用法：node tools/verify-content-pack.mjs [发布包目录]
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const APP = join(REPO, 'gongkao-app');
-const root = resolve(process.argv[2] ?? join(APP, 'content-packs'));
+const root = resolve(process.argv[2] ?? join(APP, '题库', '.build', '发布包'));
 const TYPES = new Set(['single_choice', 'multiple_choice', 'true_false', 'fill_blank', 'subjective', 'essay']);
 const MODULES = new Set([
   'verbal', 'quantitative', 'judgment', 'data_analysis', 'common_knowledge', 'political_theory',
@@ -120,7 +120,11 @@ for (const dir of packDirs) {
         errors += 1;
       } else {
         // 应用按题干指纹去重；内容包若含重复题干，manifest 题量会大于实际入库量。
-        const key = row.stem.replace(/\s+/g, ' ').trim();
+        // 内容包可为同题干不同题写入 fingerprintKey（Fenbi id），此类题不会被合并。
+        const key =
+          typeof row.fingerprintKey === 'string' && row.fingerprintKey !== ''
+            ? `${row.stem.replace(/\s+/g, ' ').trim()}#${row.fingerprintKey}`
+            : row.stem.replace(/\s+/g, ' ').trim();
         fingerprints.set(key, (fingerprints.get(key) ?? 0) + 1);
       }
     }

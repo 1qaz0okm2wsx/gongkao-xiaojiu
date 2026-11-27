@@ -30,7 +30,7 @@ import {
   scopeQuestionIds
 } from '@main/services/analytics';
 import { getDb } from '@main/db/client';
-import { questions } from '@main/db/schema';
+import { paperQuestions, papers, questions } from '@main/db/schema';
 
 type Handler<K extends keyof IpcContract> = (
   payload: IpcContract[K]['req'],
@@ -206,26 +206,48 @@ export const sessionHandlers: Partial<{
   // 不抽样、不洗牌；同一 source 可反复开练（历史练习在试卷列表里显示次数与最高分）。
   'paper:startSource': (payload) => {
     const ctx = getDb();
-    const rows = ctx.orm
-      .select({ id: questions.id, module: questions.module, createdAt: questions.createdAt })
-      .from(questions)
-      .where(eq(questions.source, payload.source))
-      .all();
-    if (rows.length === 0) {
-      throw new Error(`未找到来源为「${payload.source}」的题目`);
+    let source = payload.source ?? '';
+    let ids: string[];
+
+    if (payload.paperId !== undefined) {
+      const paper = ctx.orm.select().from(papers).where(eq(papers.id, payload.paperId)).all()[0];
+      if (paper === undefined) throw new Error(`试卷不存在：${payload.paperId}`);
+      source = paper.source;
+      const linked = ctx.orm
+        .select({
+          id: questions.id,
+          sectionIndex: paperQuestions.sectionIndex,
+          questionNumber: paperQuestions.questionNumber
+        })
+        .from(paperQuestions)
+        .innerJoin(questions, eq(paperQuestions.questionId, questions.id))
+        .where(eq(paperQuestions.paperId, paper.id))
+        .orderBy(paperQuestions.sectionIndex, paperQuestions.questionNumber)
+        .all();
+      ids = linked.map((row) => row.id);
+    } else {
+      const rows = ctx.orm
+        .select({ id: questions.id, module: questions.module, createdAt: questions.createdAt })
+        .from(questions)
+        .where(eq(questions.source, source))
+        .all();
+      if (rows.length === 0) throw new Error(`未找到来源为「${source}」的题目`);
+      const order = new Map<string, number>(PAPER_MODULE_ORDER.map((m, i) => [m, i]));
+      rows.sort(
+        (a, b) =>
+          (order.get(a.module) ?? 99) - (order.get(b.module) ?? 99) ||
+          a.createdAt - b.createdAt
+      );
+      ids = rows.map((row) => row.id);
     }
-    const order = new Map<string, number>(PAPER_MODULE_ORDER.map((m, i) => [m, i]));
-    rows.sort(
-      (a, b) =>
-        (order.get(a.module) ?? 99) - (order.get(b.module) ?? 99) ||
-        a.createdAt - b.createdAt
-    );
+
+    if (ids.length === 0) throw new Error(`试卷「${source}」没有关联题目`);
     const started = startSessionFromIds(
       ctx,
       'paper',
-      `真题卷 · ${payload.source}`,
-      rows.map((r) => r.id),
-      { mode: 'real_paper', source: payload.source, excludeRecentDays: 0 },
+      `真题卷 · ${source}`,
+      ids,
+      { mode: 'real_paper', source, excludeRecentDays: 0 },
       undefined,
       payload.studyMode === true
     );

@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS questions (
   difficulty INTEGER NOT NULL DEFAULT 3,
   source TEXT NOT NULL DEFAULT '',
   year INTEGER,
+  has_images INTEGER NOT NULL DEFAULT 0,
+  image_count INTEGER NOT NULL DEFAULT 0,
   cognitive_level TEXT,
   material TEXT,
   group_id TEXT,
@@ -59,6 +61,36 @@ CREATE INDEX IF NOT EXISTS questions_source_idx ON questions (source);
 CREATE INDEX IF NOT EXISTS questions_year_idx ON questions (year);
 CREATE INDEX IF NOT EXISTS questions_group_idx ON questions (group_id);
 CREATE INDEX IF NOT EXISTS questions_created_idx ON questions (created_at);
+
+CREATE TABLE IF NOT EXISTS papers (
+  id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  year INTEGER,
+  region TEXT NOT NULL DEFAULT '',
+  exam_type TEXT NOT NULL DEFAULT '',
+  variant TEXT NOT NULL DEFAULT '',
+  difficulty REAL NOT NULL DEFAULT 0,
+  question_count INTEGER NOT NULL DEFAULT 0,
+  image_question_count INTEGER NOT NULL DEFAULT 0,
+  chapters TEXT,
+  pdf_file TEXT,
+  source_url TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS papers_source_uq ON papers (source);
+CREATE INDEX IF NOT EXISTS papers_year_idx ON papers (year);
+CREATE INDEX IF NOT EXISTS papers_region_idx ON papers (region);
+
+CREATE TABLE IF NOT EXISTS paper_questions (
+  paper_id TEXT NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+  question_id TEXT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+  section_index INTEGER NOT NULL DEFAULT 0,
+  question_number INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (paper_id, question_id)
+);
+CREATE INDEX IF NOT EXISTS paper_questions_question_idx ON paper_questions (question_id);
+CREATE INDEX IF NOT EXISTS paper_questions_order_idx ON paper_questions (paper_id, section_index, question_number);
 
 CREATE TABLE IF NOT EXISTS tags (
   id TEXT PRIMARY KEY,
@@ -312,13 +344,16 @@ function initFts(raw: Database.Database): boolean {
  * - 结构性变更（建表 + 回填数据 + 重建索引）登记在 MIGRATIONS，按 version 递增执行；
  * - 执行前记录 user_version，成功后才推进，失败会抛出并保持原版本（下次启动重试）。
  */
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
   // 登记格式（发布后加列时追加，勿删历史条目）：
   // v2 -> v3：导入批次关联（老库补列，新导入的题目可追溯到批次）
   { table: 'questions', column: 'import_batch_id', ddl: 'ALTER TABLE questions ADD COLUMN import_batch_id TEXT' },
   // v4 -> v5：背题模式标记（老库补列，默认 0 = 做题模式）
-  { table: 'practice_sessions', column: 'study_mode', ddl: 'ALTER TABLE practice_sessions ADD COLUMN study_mode INTEGER NOT NULL DEFAULT 0' }
+  { table: 'practice_sessions', column: 'study_mode', ddl: 'ALTER TABLE practice_sessions ADD COLUMN study_mode INTEGER NOT NULL DEFAULT 0' },
+  // v5 -> v6：题目图片属性（图片与题型正交，任何题型都可能有图）
+  { table: 'questions', column: 'has_images', ddl: 'ALTER TABLE questions ADD COLUMN has_images INTEGER NOT NULL DEFAULT 0' },
+  { table: 'questions', column: 'image_count', ddl: 'ALTER TABLE questions ADD COLUMN image_count INTEGER NOT NULL DEFAULT 0' }
 ];
 
 interface Migration {
@@ -370,6 +405,90 @@ const MIGRATIONS: readonly Migration[] = [
           answered_at = excluded.answered_at,
           answered_count = excluded.answered_count
       `);
+    }
+  },
+  {
+    version: 6,
+    description: '新增 papers/paper_questions 与题目图片属性（has_images/image_count）',
+    up: (raw) => {
+      raw.exec(`
+        CREATE TABLE IF NOT EXISTS papers (
+          id TEXT PRIMARY KEY,
+          source TEXT NOT NULL,
+          year INTEGER,
+          region TEXT NOT NULL DEFAULT '',
+          exam_type TEXT NOT NULL DEFAULT '',
+          variant TEXT NOT NULL DEFAULT '',
+          difficulty REAL NOT NULL DEFAULT 0,
+          question_count INTEGER NOT NULL DEFAULT 0,
+          image_question_count INTEGER NOT NULL DEFAULT 0,
+          chapters TEXT,
+          pdf_file TEXT,
+          source_url TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS papers_source_uq ON papers (source);
+        CREATE INDEX IF NOT EXISTS papers_year_idx ON papers (year);
+        CREATE INDEX IF NOT EXISTS papers_region_idx ON papers (region);
+
+        CREATE TABLE IF NOT EXISTS paper_questions (
+          paper_id TEXT NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+          question_id TEXT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+          section_index INTEGER NOT NULL DEFAULT 0,
+          question_number INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (paper_id, question_id)
+        );
+        CREATE INDEX IF NOT EXISTS paper_questions_question_idx ON paper_questions (question_id);
+        CREATE INDEX IF NOT EXISTS paper_questions_order_idx ON paper_questions (paper_id, section_index, question_number);
+        CREATE INDEX IF NOT EXISTS questions_has_images_idx ON questions (has_images, module);
+      `);
+
+      // 旧库回填：按题干/选项/材料/解析中已内嵌的 data:image 引用数量计算。
+      // 只统计 data URI（导入器与编辑器都保证图片已内嵌），避免把普通文本里的 "img" 误算成图片。
+      const rows = raw
+        .prepare('SELECT id, stem, options, material, explanation FROM questions')
+        .all() as Array<{
+        id: string;
+        stem: string | null;
+        options: string | null;
+        material: string | null;
+        explanation: string | null;
+      }>;
+      const update = raw.prepare('UPDATE questions SET has_images = ?, image_count = ? WHERE id = ?');
+      for (const row of rows) {
+        const text = [row.stem, row.options, row.material, row.explanation]
+          .filter((part): part is string => typeof part === 'string' && part.length > 0)
+          .join('\n');
+        const imageCount = (text.match(/data:image\//g) ?? []).length;
+        update.run(imageCount > 0 ? 1 : 0, imageCount, row.id);
+      }
+
+      // 旧内容包的 source 是粉笔原始标题（含「网友回忆版」）。只清洗展示名，不删题、不动作答/笔记。
+      const legacySources = raw
+        .prepare(
+          `SELECT id, source FROM questions
+           WHERE source LIKE '%国家公务员录用考试《行测》题%'`
+        )
+        .all() as Array<{ id: string; source: string }>;
+      const updateSource = raw.prepare('UPDATE questions SET source = ? WHERE id = ?');
+      for (const row of legacySources) {
+        const yearMatch = /^(\d{4})年/.exec(row.source);
+        if (yearMatch === null) continue;
+        const variant = row.source.includes('行政执法卷')
+          ? '行政执法卷'
+          : row.source.includes('地市级')
+            ? '地市级'
+            : row.source.includes('副省级')
+              ? '副省级'
+              : row.source.includes('省部级')
+                ? '省部级'
+                : '';
+        updateSource.run(
+          `${yearMatch[1]} 国考${variant === '' ? ' 行测' : ` ${variant}`}`,
+          row.id
+        );
+      }
     }
   }
 ];

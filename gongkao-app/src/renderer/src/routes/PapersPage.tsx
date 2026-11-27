@@ -121,11 +121,15 @@ export function PapersPage(): JSX.Element {
     setPage(1);
   };
 
-  const start = async (source: string): Promise<void> => {
+  const start = async (paper: PaperSourceSummary): Promise<void> => {
+    const busyKey = paper.id !== '' ? paper.id : paper.source;
     setError(null);
-    setBusySource(source);
+    setBusySource(busyKey);
     try {
-      const res = await invoke('paper:startSource', { source, studyMode });
+      const res = await invoke('paper:startSource', {
+        ...(paper.id !== '' ? { paperId: paper.id } : { source: paper.source }),
+        studyMode
+      });
       navigate(`/practice/${res.sessionId}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -243,12 +247,13 @@ export function PapersPage(): JSX.Element {
             const moduleText = EXAM_MODULES.filter((m) => (p.moduleCounts[m] ?? 0) > 0)
               .map((m) => `${EXAM_MODULE_LABELS[m]} ${p.moduleCounts[m] ?? 0}`)
               .join(' · ');
+            const busyKey = p.id !== '' ? p.id : p.source;
             const openPaper = (): void => {
-              if (busySource === null) void start(p.source);
+              if (busySource === null) void start(p);
             };
             return (
               <li
-                key={p.source}
+                key={busyKey}
                 title="点击整行开始练习"
                 onClick={openPaper}
                 className="flex cursor-pointer items-center gap-4 px-5 py-4 transition-colors hover:bg-slate-50 dark:hover:bg-slate-700/40"
@@ -268,9 +273,17 @@ export function PapersPage(): JSX.Element {
                     {p.source}
                   </button>
                   <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
-                    <span>难度 {p.avgDifficulty.toFixed(1)}</span>
+                    <span>难度 {(p.difficulty > 0 ? p.difficulty : p.avgDifficulty).toFixed(1)}</span>
                     <span className="text-slate-300 dark:text-slate-600">·</span>
                     <span>{p.questionCount} 题</span>
+                    {p.imageQuestionCount > 0 && (
+                      <>
+                        <span className="text-slate-300 dark:text-slate-600">·</span>
+                        <span className="text-amber-600 dark:text-amber-300">
+                          图片题 {p.imageQuestionCount}
+                        </span>
+                      </>
+                    )}
                     {p.attempts > 0 && (
                       <>
                         <span className="text-slate-300 dark:text-slate-600">·</span>
@@ -326,10 +339,10 @@ export function PapersPage(): JSX.Element {
                     }
                     onClick={(e) => {
                       e.stopPropagation();
-                      void start(p.source);
+                      void start(p);
                     }}
                   >
-                    {busySource === p.source
+                    {busySource === busyKey
                       ? '准备中…'
                       : studyMode
                         ? p.attempts > 0

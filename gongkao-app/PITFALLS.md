@@ -320,6 +320,50 @@ $env:GONGKAO_DB_PATH   = "C:\...\gongkao-app\.cache\live-verify\live.db"
 **正确做法**：使用 `tools/uia-window.ps1`（按窗口标题匹配，只读文本/点击）操作**用户已经打开的窗口**；
 不要关闭/重启/新开 Edge，不要复制用户浏览器配置或读取 Cookie。用完把自己临时打开的窗口关掉（本次已关）。
 
+### C6. 题库落地位置是 `gongkao-app/题库/`，不在 content-sources 下
+**现象**：第一版把 765 套卷放在 `content-sources/fenbi/papers/题库/`，用户指出应在应用目录下。
+**正确做法**：唯一位置为 `gongkao-app/题库/`（`国考/<卷别>/<年份>`、`省考/<省份>/<年份>`、`市考/<地方>/<年份>`、
+`选调/<年份>`、`政法干警/<年份>`）。所有脚本根路径统一指向 `join(REPO, 'gongkao-app', '题库')`；
+`catalog.json` 的 `folder` 是相对该根的路径。打包只含 `out/**` + `题库/.build/发布包/fenbi-real-papers`（安装包内为 `resources/content-packs`），
+所以这 775MB 源数据不会进安装包；目录未纳入 git（775MB），`git add .` 前需留意。
+**2026-11-27 追加**：`content-sources/` 已整体并入题库并删除，国考原卷 PDF、raw、assets、DTO
+全部收进 `题库/.build/`；项目里除了题库（含 `题库/.build/发布包/`）不再有第二份粉笔题目。
+
+### C7. 国考行测不是一套卷：2015 起分副省级/地市级，2022 起加行政执法
+**现象**：粉笔地区目录里同一年有多条「YYYY 国考 行测」「行测 2」「行政执法卷」；旧整理只按年份建目录，
+文件全堆在 `国考/2026/`，展示名还是「行测」「行测 2」，根本看不出哪套是副省级、哪套是行政执法。
+**正确做法**：卷别只从每套卷 JSON 的 `info.name` 读取，不要按接口顺序猜：
+- `国考/副省级/<年份>/`（2015 年粉笔原名「省部级」，属同一类卷，展示名保留「省部级」）；
+- `国考/地市级/<年份>/`；
+- `国考/行政执法/<年份>/`（2022 起）；
+- `国考/未分卷/<年份>/`（2008–2014 国考行测未分卷）。
+工具：`tools/fenbi-split-national-variants.mjs`（可重复执行）。同名规则统一在
+`tools/fenbi-paper-naming.mjs`，抓取目录与整理脚本共用。
+
+### C8. 省考同地区同年多套卷，禁止用「… 2」编号
+**现象**：A/B/C 类、甲/乙级、上/下半年、县级/乡镇、421联考、选调、法检、公检法、单考区等，
+旧清洗只保留白名单关键词，其余退化成「2019 重庆 省考 2」「2019 重庆 省考 3」，用户无法分辨。
+**正确做法**：括号内有效内容优先（去掉网友回忆版/精选/节选），多省联考记「联考」并保留场次；
+无括号才用标题关键词；选调/政法干警补真实省份。生成前做全库重名校验，有重名直接中止而不是加序号。
+工具：`tools/fenbi-clarify-paper-names.mjs`。旧 `fenbi-normalize-regional-catalog.mjs` 已停用（需 `--force` 才执行）。
+
+### C9. 联考/选调卷挂在多个省份标签下，按标签核对必须补链接
+**现象**：粉笔同一套联考卷会同时出现在十几个省份标签下（如 2013 年 413 联考的 paperId=441 出现在
+安徽/福建/广西/…/西藏/政法干警 共 17 个标签）。全局按 paperId 去重只存一份后，
+`省考/西藏` 只有 1 套，而粉笔西藏标签显示 5 套——看起来像「没下载全」。
+**正确做法**：以粉笔 36 个真实标签逐页（pageInfo.totalPage）核对；去重后 765 套是唯一内容，
+缺失必须为 0；共享卷用**硬链接**补进每个标签目录（同一份数据、不额外占盘），
+使每个标签目录的份数与该标签条目数一致。工具：
+`tools/fenbi-mirror-shared-papers.mjs`（补链接，可重复执行）、
+`tools/fenbi-audit-library.mjs`（生成 `题库/完整性核对.md`，任一份数不一致即退出非 0）。
+
+### C10. 粉笔答案下标是 0 基；判断题可能没有选项字母
+**现象**：`correctAnswer.choice` 是 `"0"` 表示 A、`"3"` 表示 D，不是 1 基；直接当字母会整体偏移。
+另有 4 道判断题（type=12）粉笔不返回 choice，但解析首句明确写「该说法错误」。
+**正确做法**：`String.fromCharCode(65 + Number(choice))`；多选按逗号拆分。没有 choice 时先取
+`correctAnswer.answer`（HTML 文本，如 `<p>错误</p>`），再退到解析原文的「说法正确/错误」，不臆测。
+镜像脚本：`tools/fenbi-answers-mirror.mjs`（把题库原始 JSON 按相同结构镜像到 `题库答案及解析/`，不做格式转换）；它同时验证 88,918 个卷面题位的答案与解析覆盖率。
+
 ---
 
 ## 六、打包缓存与验证环境（2026-11-27）
@@ -383,3 +427,15 @@ npm run package
 > 这是「打包后实际运行验证」的直接证据。安装器快捷方式通过 `build/installer.nsh` 附加
 > `--no-sandbox --disable-gpu --disable-breakpad`，已实测桌面快捷方式可正常启动。
 
+
+## 2026-11-27 题目/试卷结构轮的新坑
+
+1. **Edge 地址栏自动补全会给 URL 追加字符**：UIA `SetValue` 后直接 Enter，实测访问 `papers/199290` 变成 `papers/199290a`，页面 404 / UIA TextPattern 随后失效。修复：SetValue 后先 `SendKeys {ESC}` 关闭内联建议，再聚焦地址栏按 Enter。
+2. **长 `javascript:` 书签脚本会被当成搜索/不执行**：含换行/空格或较长脚本时 Chrome 会把它送 Bing。修复：用 esbuild 压成单行，外层保留 `javascript:void(...)`；更长的抓取脚本改为先 fetch 本机 `/crawler.js` 再 `eval`。
+3. **HTTPS 粉笔页面 POST 到 `http://127.0.0.1` 不是立即完成**：CORS + Private Network Access 会让前几秒看起来“没反应”，但实测可成功；必须在页面里用 `fetch` + `Access-Control-Allow-Private-Network: true`，并等 Promise 完成。换端口可能重新触发权限，抓取服务固定同一端口（8788）。
+4. **粉笔原卷 PDF 接口有账号频率限制**：批量请求后返回 403 `您创建练习的频率过高，请稍候再试`，此时换 `exercise/{id}` 或加 `checkId` 都无效。不能绕过；应先用只读 solutions 接口保存结构化题目，PDF 改为冷却后低速补，或用真实结构数据本地渲染干净 PDF 兜底。
+5. **内容包扫描会导入所有内置包**：同时保留旧 130 题包和新 3280 题包时，首启导入 3410 题，旧包的粉笔原始 source 也重新出现。修复：只保留一个新包，旧包归档到 `.cache/archive/`，不要只改 extraResources 而忘了开发目录。
+6. **同题干不同题被指纹静默合并**：资料分析大量共用「能够从上述资料中推出的是：」；只按题干 SHA-256 会让 3,280 道变成更少。修复：内容包给每题写 `fingerprintKey`（Fenbi 题目 id），导入器指纹包含它；verify-content-pack 同步按 key 校验。
+7. **BOOTSTRAP_DDL 不能提前给新列建索引**：老库执行 `CREATE TABLE IF NOT EXISTS questions` 不会补列，紧接着 `CREATE INDEX ON questions(has_images)` 会直接报 `no such column`，导致启动/恢复失败。修复：新列索引放到列迁移之后（v6 migration）创建。
+8. **省考旧联考卷名括号里带十几个省名**：直接当 source/文件名会产生 `/`、超长名称和路径问题。修复：`tools/fenbi-normalize-regional-catalog.mjs` 把长串统一记为「联考」，只保留乡镇/县级/春季/秋季等有效短卷别，并按 paperId 重命名已下载文件。
+9. **93MB 内容包首导更慢**：`verify:live` 的“题库工作台”等待需给足时间；首导成功后后续幂等。构建内容包时 `TEMP/TMP` 必须指向项目 `.cache/tmp`，否则 esbuild 清理系统临时文件会 `Access is denied`。

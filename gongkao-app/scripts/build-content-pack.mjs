@@ -14,15 +14,15 @@
  * - 任一题缺少必需字段直接报错退出，不做静默过滤（避免“少题”无人发现）。
  *
  * 用法：
- *   node scripts/build-content-pack.mjs --source samples/示例题库.json \
- *     --pack-id starter --name "示例题库（内置）" --version 1.0.0 --out content-packs/starter
+ *   node scripts/build-content-pack.mjs --source 题库/.build/发布包/starter-source/示例题库.json \
+ *     --pack-id starter --name "示例题库（内置）" --version 1.0.0 --out 题库/.build/发布包/starter
  *
  *   node scripts/build-content-pack.mjs --source-dir "D:/粉笔题库导出" \
- *     --pack-id fenbi-2026 --name "粉笔题库 2026" --version 2026.11.1 --out content-packs/fenbi-2026
+ *     --pack-id fenbi-2026 --name "粉笔题库 2026" --version 2026.11.1 --out 题库/.build/发布包/fenbi-2026
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 
 const QUESTION_TYPES = new Set([
   'single_choice',
@@ -68,9 +68,11 @@ const sourceDir = args['source-dir'];
 const packId = args['pack-id'];
 const name = args['name'];
 const version = args['version'];
-const outDir = resolve(args['out'] ?? (packId !== undefined ? `content-packs/${packId}` : ''));
+const outDir = resolve(args['out'] ?? (packId !== undefined ? `题库/.build/发布包/${packId}` : ''));
 const shardSize = Math.max(1, Math.min(5000, Number.parseInt(args['shard-size'] ?? '1000', 10)));
 const seedOnly = args['seed-only'] === 'true';
+const papersFile = args['papers'];
+const pdfDir = args['pdf-dir'];
 
 if ((source === undefined) === (sourceDir === undefined)) {
   console.error('必须且只能指定 --source <file.json> 或 --source-dir <目录>');
@@ -174,7 +176,52 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
+// 可选的试卷结构（papers[]）：题目通过 externalId 关联到 paper.questionIds。
+let papers = undefined;
+if (papersFile !== undefined) {
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(resolve(papersFile), 'utf-8').replace(/^\uFEFF/, ''));
+  } catch (error) {
+    console.error(`读取 --papers 失败: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
+  }
+  if (Array.isArray(parsed)) papers = parsed;
+  else if (typeof parsed === 'object' && parsed !== null && Array.isArray(parsed.papers)) papers = parsed.papers;
+  else {
+    console.error('--papers 文件必须是数组，或包含 papers 数组');
+    process.exit(1);
+  }
+  if (papers.length === 0) {
+    console.error('--papers 不能为空');
+    process.exit(1);
+  }
+}
+
 mkdirSync(outDir, { recursive: true });
+
+// 把原卷 PDF 复制到内容包内，manifest 中的 papers[].pdfFile 指向 pdf/<file>。
+if (papers !== undefined && pdfDir !== undefined) {
+  const targetDir = join(outDir, 'pdf');
+  mkdirSync(targetDir, { recursive: true });
+  for (const paper of papers) {
+    if (typeof paper.pdfFile !== 'string' || paper.pdfFile === '') continue;
+    const fileName = basename(paper.pdfFile);
+    const sourcePdf = join(resolve(pdfDir), fileName);
+    if (!existsSync(sourcePdf) || !statSync(sourcePdf).isFile()) {
+      console.error(`缺少原卷 PDF: ${sourcePdf}（${paper.source}）`);
+      process.exit(1);
+    }
+    const targetPdf = join(targetDir, fileName);
+    copyFileSync(sourcePdf, targetPdf);
+    if (statSync(targetPdf).size < 100000) {
+      console.error(`原卷 PDF 体积异常: ${targetPdf}`);
+      process.exit(1);
+    }
+  }
+  console.log(`  pdf/: ${papers.filter((p) => typeof p.pdfFile === 'string' && p.pdfFile !== '').length} 份原卷`);
+}
+
 const shards = [];
 for (let offset = 0; offset < rows.length; offset += shardSize) {
   const part = rows.slice(offset, offset + shardSize);
@@ -195,11 +242,12 @@ const manifest = {
   createdAt: new Date().toISOString(),
   questionCount: rows.length,
   shards,
+  ...(papers !== undefined ? { papers } : {}),
   ...(seedOnly ? { seedOnly: true } : {})
 };
 writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf-8');
 
 console.log(`\n内容包已生成：${outDir}`);
 console.log(`  packId=${packId} version=${version} 共 ${rows.length} 题，${shards.length} 个分片`);
-console.log('  下一步：把该目录放在应用 content-packs/ 下（内置）或提交到 GitHub 私有仓库，');
+console.log('  下一步：内容包留在 题库/.build/发布包/（内置，打包时复制）或提交到 GitHub 私有仓库，');
 console.log('  然后运行 npm run verify:content 校验，或启动应用自动导入。');

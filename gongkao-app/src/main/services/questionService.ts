@@ -31,6 +31,7 @@ import { computeFingerprint } from './fingerprint';
 import { deleteHighlightsForQuestions } from './essayService';
 import { dropLatestOutcomes, refreshLatestOutcome } from './latestOutcome';
 import { normalizeChoiceAnswer } from './grade';
+import { countQuestionImages } from './imageStats';
 import { queryAll, queryOne, type SqlParam } from '@main/db/sql';
 import type { SaveQuestionReq, ListQuestionsReq } from '@main/ipc/contract';
 
@@ -49,6 +50,8 @@ export function rowToQuestion(row: QuestionRow, tagNames: string[] = []): Questi
     difficulty: row.difficulty,
     source: row.source,
     year: row.year ?? null,
+    hasImages: row.hasImages,
+    imageCount: row.imageCount,
     cognitiveLevel: row.cognitiveLevel ?? null,
     material: row.material ?? null,
     groupId: row.groupId ?? null,
@@ -97,6 +100,8 @@ interface ListRow {
   difficulty: number;
   source: string;
   year: number | null;
+  has_images: number;
+  image_count: number;
   created_at: number;
   has_note: number;
   favorite: number;
@@ -127,6 +132,10 @@ export function buildListFilters(filters: ListQuestionsReq['filters']): { whereS
   if (filters.year !== undefined) {
     clauses.push('q.year = ?');
     params.push(filters.year);
+  }
+  if (filters.hasImages !== undefined) {
+    clauses.push('q.has_images = ?');
+    params.push(filters.hasImages ? 1 : 0);
   }
   if (filters.source !== undefined && filters.source.length > 0) {
     clauses.push('q.source LIKE ?');
@@ -182,6 +191,8 @@ function questionSummary(items: ListRow[]): QuestionSummary[] {
     difficulty: r.difficulty,
     source: r.source,
     year: r.year,
+    hasImages: r.has_images === 1,
+    imageCount: r.image_count,
     hasNote: r.has_note === 1,
     favorite: r.favorite === 1,
     wrong: r.wrong === 1,
@@ -218,7 +229,8 @@ export function listQuestions(ctx: DbContext, req: ListQuestionsReq): PageRes<Qu
 
   const rows = queryAll<ListRow>(
     ctx.raw,
-    `SELECT q.id, q.type, q.stem, q.module, q.sub_module, q.difficulty, q.source, q.year, q.created_at,
+    `SELECT q.id, q.type, q.stem, q.module, q.sub_module, q.difficulty, q.source, q.year,
+            q.has_images, q.image_count, q.created_at,
             EXISTS(SELECT 1 FROM notes n WHERE n.target_type = 'question' AND n.target_id = q.id) AS has_note,
             EXISTS(SELECT 1 FROM answer_records ar WHERE ar.question_id = q.id AND ar.marked_favorite = 1) AS favorite,
             EXISTS(SELECT 1 FROM answer_records ar WHERE ar.question_id = q.id AND ar.is_correct = 0) AS wrong
@@ -375,6 +387,13 @@ export function groupInfo(
 export function saveQuestion(ctx: DbContext, req: SaveQuestionReq): { id: string } | 'duplicate' {
   const fingerprint = computeFingerprint(req.stem);
   const now = Date.now();
+  const imageCount = countQuestionImages({
+    stem: req.stem,
+    options: req.options,
+    material: req.material,
+    explanation: req.explanation
+  });
+  const hasImages = imageCount > 0;
   const choiceAnswer =
     req.type === 'single_choice' || req.type === 'multiple_choice'
       ? normalizeChoiceAnswer(req.correctAnswer as string[])
@@ -405,6 +424,8 @@ export function saveQuestion(ctx: DbContext, req: SaveQuestionReq): { id: string
         difficulty: req.difficulty,
         source: req.source,
         year: req.year,
+        hasImages,
+        imageCount,
         cognitiveLevel: req.cognitiveLevel,
         material: req.material,
         groupId: req.groupId,
@@ -445,6 +466,8 @@ export function saveQuestion(ctx: DbContext, req: SaveQuestionReq): { id: string
       difficulty: req.difficulty,
       source: req.source,
       year: req.year,
+      hasImages,
+      imageCount,
       cognitiveLevel: req.cognitiveLevel,
       material: req.material,
       groupId: req.groupId,

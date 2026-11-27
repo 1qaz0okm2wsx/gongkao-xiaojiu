@@ -14,6 +14,9 @@ build/win-unpacked/
 builder-debug.yml
 *.blockmap
 
+# 题库派生缓存（图片副本 / DTO / 内容包 manifest 段，可由 tools/fenbi-papers-import.mjs 重建）
+gongkao-app/题库/.build/
+
 # ===== 安装包 / 可执行二进制 =====
 *.exe
 *.msi

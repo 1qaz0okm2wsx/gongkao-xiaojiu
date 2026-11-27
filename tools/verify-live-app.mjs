@@ -17,7 +17,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -28,6 +28,7 @@ const APP_ROOT = resolve(TOOLS_DIR, '..', 'gongkao-app');
 const ELECTRON_EXE = join(APP_ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
 const MAIN_ENTRY = join(APP_ROOT, 'out', 'main', 'index.js');
 const SAMPLE_JSON = join(APP_ROOT, 'samples', '示例题库.json');
+const APP_VERSION = JSON.parse(readFileSync(join(APP_ROOT, 'package.json'), 'utf8')).version;
 
 const CACHE_DIR = join(APP_ROOT, '.cache', 'live-verify');
 const USER_DATA_DIR = join(CACHE_DIR, 'userdata');
@@ -678,29 +679,29 @@ async function main() {
     });
 
     /* ---------- 7. 设置：版本号 + 主题切换 ---------- */
-    await run('设置：主进程 app:info 版本号 0.2.0', async () => {
+    await run('设置：主进程 app:info 版本号与 package.json 一致', async () => {
       await clickNav('设置');
       await waitHash('#/settings');
       await waitText('应用信息');
       await waitText('版本：');
 
       const info = await page.evaluate(() => window.api.invoke('app:info', {}));
-      assert(info?.info?.version === '0.2.0', `app:info 版本为 ${info?.info?.version}`);
+      assert(info?.info?.version === APP_VERSION, `app:info 版本为 ${info?.info?.version}，期望 ${APP_VERSION}`);
       const text = await bodyText();
-      assert(text.includes('版本：0.2.0'), '应用信息区未显示「版本：0.2.0」');
-      return 'app:info.version=0.2.0，设置页「版本：0.2.0」可见';
+      assert(text.includes(`版本：${APP_VERSION}`), `应用信息区未显示「版本：${APP_VERSION}」`);
+      return `app:info.version=${APP_VERSION}，设置页「版本：${APP_VERSION}」可见`;
     });
 
-    await run('设置：侧边栏动态显示 v0.2.0', async () => {
+    await run('设置：侧边栏动态显示版本号', async () => {
       // Layout 在挂载时异步取 app:info，给它一个短暂的渲染窗口；不是把固定 sleep 当同步手段。
       let sidebarText = '';
       try {
         await page.waitForFunction(
-          () => {
+          (version) => {
             const aside = document.querySelector('aside');
-            return aside !== null && /v0\.2\.0/.test(aside.innerText ?? '');
+            return aside !== null && aside.innerText?.includes(`v${version}`);
           },
-          null,
+          APP_VERSION,
           { timeout: 5000 }
         );
       } catch {
@@ -714,11 +715,11 @@ async function main() {
             .find((line) => line.includes('本地离线优先')) ?? sidebarText.trim();
         assert(
           false,
-          `应用缺陷（构建产物过期）：侧边栏版本为「${footer}」，而 app:info.version=0.2.0；` +
+          `应用缺陷（构建产物过期）：侧边栏版本为「${footer}」，而 app:info.version=${APP_VERSION}；` +
             '运行中的 out/renderer 仍是旧的硬编码版本号（源码 App.tsx 已改为动态读取，需主代理统一构建）'
         );
       }
-      return '侧边栏「本地离线优先 · v0.2.0」随 app:info 动态更新';
+      return `侧边栏「本地离线优先 · v${APP_VERSION}」随 app:info 动态更新`;
     });
 
     await run('设置：主题夜间 ↔ 日间切换', async () => {
@@ -1140,6 +1141,60 @@ async function main() {
       return `图片题 ${found.id} 渲染成功（${imageInfo.length} 张 data URI 图片，${imageInfo
         .map((x) => `${x.width}x${x.height}`)
         .join(',')}）`;
+    });
+
+    /* ---------- 8h. 图片分类 × 试卷清洗显示 ---------- */
+    await run('题库：有图/无图分类筛选 + 试卷元数据清洗', async () => {
+      const stats = await page.evaluate(async () => {
+        const [all, withImages, withoutImages, papers] = await Promise.all([
+          window.api.invoke('question:list', { page: 1, pageSize: 1, filters: {} }),
+          window.api.invoke('question:list', { page: 1, pageSize: 1, filters: { hasImages: true } }),
+          window.api.invoke('question:list', { page: 1, pageSize: 1, filters: { hasImages: false } }),
+          window.api.invoke('paper:listSources', {})
+        ]);
+        return {
+          all: all.total,
+          withImages: withImages.total,
+          withoutImages: withoutImages.total,
+          papers: papers.papers.map((p) => ({
+            source: p.source,
+            difficulty: p.difficulty,
+            imageQuestionCount: p.imageQuestionCount,
+            questionCount: p.questionCount
+          }))
+        };
+      });
+      assert(stats.withImages > 0, '有图题数量为 0');
+      assert(stats.withoutImages > 0, '无图题数量为 0');
+      assert(
+        stats.withImages + stats.withoutImages === stats.all,
+        `有图+无图 ${stats.withImages}+${stats.withoutImages} != 总数 ${stats.all}`
+      );
+      assert(stats.papers.length >= 36, `试卷数量 ${stats.papers.length} < 36`);
+      for (const paper of stats.papers) {
+        assert(!/粉笔|网友回忆版/.test(paper.source), `试卷名仍含粉笔标记：${paper.source}`);
+        assert(paper.questionCount > 0, `试卷题量为 0：${paper.source}`);
+      }
+
+      await page.evaluate(() => {
+        window.location.hash = '#/questions';
+      });
+      await waitHash('#/questions');
+      const select = page.locator('select[aria-label="按是否有图片筛选"]');
+      await select.waitFor({ state: 'visible' });
+      await select.selectOption('with');
+      await page.waitForTimeout(800);
+      const rows = await page.evaluate(() => {
+        const badges = [...document.querySelectorAll('span')].filter((el) =>
+          (el.textContent ?? '').trim().startsWith('图片 ')
+        );
+        return badges.length;
+      });
+      assert(rows > 0, '题库筛选「只看图片题」后没有图片徽标');
+      await select.selectOption('without');
+      await page.waitForTimeout(800);
+      await shot('20-image-filter.png');
+      return `有图 ${stats.withImages} / 无图 ${stats.withoutImages} / 试卷 ${stats.papers.length} 套，全部名称已清洗`;
     });
 
     /* ---------- 9. pageerror 总检查 ---------- */

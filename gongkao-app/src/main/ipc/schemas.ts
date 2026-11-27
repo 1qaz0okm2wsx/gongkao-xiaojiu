@@ -66,6 +66,7 @@ const questionFiltersSchema = z.object({
   year: z.number().int().min(1900).max(2100).optional(),
   source: z.string().max(200).optional(),
   subModule: z.string().max(200).optional(),
+  hasImages: z.boolean().optional(),
   tagIds: z.array(z.string().max(64)).max(50).optional(),
   hasNote: z.boolean().optional(),
   favoriteOnly: z.boolean().optional(),
@@ -93,17 +94,17 @@ export const questionDetailReqSchema = z.object({ id: z.string().min(1).max(64) 
 export const saveQuestionReqSchema: z.ZodType<SaveQuestionReq> = z.object({
   id: z.string().min(1).max(64).optional(),
   type: z.enum(QUESTION_TYPES),
-  stem: z.string().min(1).max(20000),
-  options: z.record(z.string().max(200)).nullable(),
+  stem: z.string().min(1).max(10_000_000),
+  options: z.record(z.string().max(10_000_000)).nullable(),
   correctAnswer: z.union([z.string().max(2000), z.array(z.string().max(50))]),
-  explanation: z.string().max(50000),
+  explanation: z.string().max(10_000_000),
   module: z.enum(EXAM_MODULES),
   subModule: z.string().max(200),
   difficulty: z.number().int().min(1).max(5),
   source: z.string().max(200),
   year: z.number().int().min(1900).max(2100).nullable(),
   cognitiveLevel: z.enum(COGNITIVE_LEVELS).nullable(),
-  material: z.string().max(50000).nullable(),
+  material: z.string().max(10_000_000).nullable(),
   groupId: z.string().max(64).nullable(),
   tags: z.array(z.string().min(1).max(50)).max(20)
 });
@@ -250,11 +251,19 @@ export const sessionDeleteReqSchema = z.object({
 
 export const wrongPoolReqSchema = z.object({ limit: z.number().int().min(1).max(1000) });
 
-/** 整卷开练：source = 真题卷名（年份 + 地区 + 试卷名）；studyMode = 背题模式 */
-export const paperSourceReqSchema: z.ZodType<{ source: string; studyMode?: boolean | undefined }> =
-  z.object({
-    source: z.string().min(1).max(200),
+/** 整卷开练：paperId 优先（按 paper_questions 顺序）；旧客户端可继续传 source；studyMode = 背题模式 */
+export const paperSourceReqSchema: z.ZodType<{
+  paperId?: string | undefined;
+  source?: string | undefined;
+  studyMode?: boolean | undefined;
+}> = z
+  .object({
+    paperId: z.string().min(1).max(80).optional(),
+    source: z.string().min(1).max(200).optional(),
     studyMode: z.boolean().optional()
+  })
+  .refine((value) => value.paperId !== undefined || value.source !== undefined, {
+    message: 'paperId / source 至少提供一个'
   });
 
 /** 组卷并开始：在 ComposeConfig 之上叠加可选倒计时 / 背题模式 */

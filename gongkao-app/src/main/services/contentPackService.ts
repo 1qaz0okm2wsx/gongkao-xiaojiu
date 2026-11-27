@@ -1,7 +1,7 @@
 /**
  * services/contentPackService.ts — 题库内容包校验 / 导入 / 内置内容包自动导入。
  *
- * 内容包结构（见 content-packs/README.md）：
+ * 内容包结构（见 题库/内容包说明.md）：
  *   <packDir>/manifest.json + 一个或多个 QuestionImportDto[] 分片
  *
  * 安全原则：
@@ -13,12 +13,14 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { eq, inArray } from 'drizzle-orm';
 import { app } from 'electron';
-import { CONTENT_PACK_DIR_NAME, KV_KEY_CONTENT_PACK_PREFIX } from '@shared/constants';
+import { CONTENT_PACK_DIR_NAME, DEV_CONTENT_PACK_DIR_NAME, KV_KEY_CONTENT_PACK_PREFIX } from '@shared/constants';
 import type {
   ContentImportOptions,
   ContentImportResult,
   ContentPackManifest,
+  ContentPackPaper,
   ContentPackShard,
   ContentPackState,
   ContentPackView,
@@ -26,8 +28,9 @@ import type {
   QuestionImportDto
 } from '@shared/types';
 import { closeDb, getDb, resolveDatabasePath, type DbContext } from '@main/db/client';
-import { appKv } from '@main/db/schema';
+import { appKv, paperQuestions, papers, questions } from '@main/db/schema';
 import { jsonValueToDto } from './csv';
+import { computeDtoFingerprint } from './fingerprint';
 import { executeImport } from './importer';
 import { probeDatabaseHealth } from './recoveryService';
 
@@ -69,8 +72,8 @@ function isPackagedSafely(): boolean {
 /**
  * 内置内容包根目录：
  * - 打包态：process.resourcesPath/content-packs（electron-builder extraResources）
- * - 开发态：app.getAppPath()/content-packs
- * - Node 模式（测试桩 / 打包验证加载 main bundle）：回退到 process.cwd()/content-packs
+ * - 开发态：app.getAppPath()/题库/.build/发布包（题库内构建缓存）
+ * - Node 模式（测试桩 / 打包验证加载 main bundle）：回退到 process.cwd()/题库/.build/发布包
  */
 export function bundledContentPackRoot(): string {
   // 测试 / 打包验证可用环境变量显式指定内容包根目录（不改变生产行为）
@@ -88,12 +91,12 @@ export function bundledContentPackRoot(): string {
   try {
     const appPath = app.getAppPath();
     if (typeof appPath === 'string' && appPath.length > 0) {
-      return path.join(appPath, CONTENT_PACK_DIR_NAME);
+      return path.join(appPath, DEV_CONTENT_PACK_DIR_NAME);
     }
   } catch {
     // Electron app 不可用（纯 Node 环境）：走下面的 cwd 兜底
   }
-  return path.join(process.cwd(), CONTENT_PACK_DIR_NAME);
+  return path.join(process.cwd(), DEV_CONTENT_PACK_DIR_NAME);
 }
 
 /** 列出内置内容包根目录下所有「含 manifest.json」的子目录（按名称排序） */
@@ -230,6 +233,101 @@ function validateManifest(value: unknown): ContentPackManifest {
     );
   }
 
+  const papersRaw = record['papers'];
+  let papersList: ContentPackPaper[] | undefined;
+  if (papersRaw !== undefined) {
+    if (!Array.isArray(papersRaw)) throw new Error('manifest.json 的 papers 必须是数组');
+    papersList = papersRaw.map((item, index) => {
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+        throw new Error(`manifest.json 第 ${index + 1} 套试卷不是对象`);
+      }
+      const paper = item as Record<string, unknown>;
+      const id = paper['id'];
+      const source = paper['source'];
+      const year = paper['year'];
+      const region = paper['region'];
+      const examType = paper['examType'];
+      const variant = paper['variant'];
+      const difficulty = paper['difficulty'];
+      const paperQuestionCount = paper['questionCount'];
+      if (typeof id !== 'string' || id.trim() === '') throw new Error(`试卷 #${index + 1} 缺少 id`);
+      if (typeof source !== 'string' || source.trim() === '') {
+        throw new Error(`试卷 ${id} 缺少 source`);
+      }
+      if (/粉笔|网友回忆版/.test(source)) {
+        throw new Error(`试卷 ${id} 的 source 含粉笔标记：${source}`);
+      }
+      if (typeof year !== 'number' || !Number.isInteger(year)) throw new Error(`试卷 ${id} 的 year 不合法`);
+      if (typeof region !== 'string') throw new Error(`试卷 ${id} 的 region 不合法`);
+      if (typeof examType !== 'string') throw new Error(`试卷 ${id} 的 examType 不合法`);
+      if (typeof variant !== 'string') throw new Error(`试卷 ${id} 的 variant 不合法`);
+      if (typeof difficulty !== 'number' || difficulty < 0 || difficulty > 5) {
+        throw new Error(`试卷 ${id} 的 difficulty 不合法`);
+      }
+      if (
+        typeof paperQuestionCount !== 'number' ||
+        !Number.isInteger(paperQuestionCount) ||
+        paperQuestionCount <= 0
+      ) {
+        throw new Error(`试卷 ${id} 的 questionCount 不合法`);
+      }
+      const chaptersRaw = paper['chapters'];
+      if (!Array.isArray(chaptersRaw)) throw new Error(`试卷 ${id} 缺少 chapters`);
+      const chapters = chaptersRaw.map((chapter, chapterIndex) => {
+        if (typeof chapter !== 'object' || chapter === null || Array.isArray(chapter)) {
+          throw new Error(`试卷 ${id} 第 ${chapterIndex + 1} 个章节不是对象`);
+        }
+        const c = chapter as Record<string, unknown>;
+        const cName = c['name'];
+        const cCount = c['questionCount'];
+        if (typeof cName !== 'string' || cName.trim() === '') {
+          throw new Error(`试卷 ${id} 第 ${chapterIndex + 1} 个章节缺少 name`);
+        }
+        if (typeof cCount !== 'number' || !Number.isInteger(cCount) || cCount < 0) {
+          throw new Error(`试卷 ${id} 章节 ${cName} 的 questionCount 不合法`);
+        }
+        return {
+          name: cName,
+          questionCount: cCount,
+          timeSeconds: typeof c['timeSeconds'] === 'number' ? c['timeSeconds'] : undefined,
+          presetScore: typeof c['presetScore'] === 'number' ? c['presetScore'] : undefined,
+          desc: typeof c['desc'] === 'string' ? c['desc'] : undefined
+        };
+      });
+      const chapterTotal = chapters.reduce((sum, c) => sum + c.questionCount, 0);
+      if (chapterTotal !== paperQuestionCount) {
+        throw new Error(`试卷 ${id} 章节题量 ${chapterTotal} != questionCount ${paperQuestionCount}`);
+      }
+      const questionIdsRaw = paper['questionIds'];
+      if (!Array.isArray(questionIdsRaw)) throw new Error(`试卷 ${id} 缺少 questionIds`);
+      const questionIds = questionIdsRaw.map((qid) => {
+        if (typeof qid === 'string' && qid !== '') return qid;
+        if (typeof qid === 'number' && Number.isFinite(qid)) return String(qid);
+        throw new Error(`试卷 ${id} 的 questionIds 含非法值`);
+      });
+      if (questionIds.length !== paperQuestionCount) {
+        throw new Error(`试卷 ${id} questionIds 数量 ${questionIds.length} != questionCount ${paperQuestionCount}`);
+      }
+      const pdfFileRaw = paper['pdfFile'];
+      const pdfFile =
+        typeof pdfFileRaw === 'string' && pdfFileRaw !== '' ? pdfFileRaw : null;
+      return {
+        id,
+        source,
+        year,
+        region,
+        examType,
+        variant,
+        difficulty,
+        questionCount: paperQuestionCount,
+        chapters,
+        pdfFile,
+        questionIds
+      };
+    });
+    if (papersList.length === 0) throw new Error('manifest.json 的 papers 不能为空数组');
+  }
+
   const name = record['name'];
   const createdAt = record['createdAt'];
   const seedOnly = record['seedOnly'];
@@ -242,6 +340,7 @@ function validateManifest(value: unknown): ContentPackManifest {
     createdAt: typeof createdAt === 'string' ? createdAt : '',
     questionCount,
     shards,
+    ...(papersList !== undefined ? { papers: papersList } : {}),
     ...(seedOnly === true ? { seedOnly: true } : {})
   };
 }
@@ -475,6 +574,137 @@ function yieldToEventLoop(): Promise<void> {
 }
 
 /**
+ * 建立内容包里的「试卷—题目」关联。
+ *
+ * 分片中的每道题只存一份（按题干指纹去重），但同一道题可能被多套试卷复用；
+ * 这里用 externalId -> fingerprint -> question.id 的映射，把每套卷的 questionIds 全部挂到
+ * paper_questions，保证每套卷的题量不因跨卷去重而变少。
+ */
+function importPackPapers(
+  ctx: DbContext,
+  manifest: ContentPackManifest,
+  shards: QuestionImportDto[][]
+): void {
+  const manifestPapers = manifest.papers ?? [];
+  if (manifestPapers.length === 0) return;
+
+  const externalToFingerprint = new Map<string, string>();
+  for (const shard of shards) {
+    for (const dto of shard) {
+      if (dto.externalId === undefined || dto.externalId === '') continue;
+      externalToFingerprint.set(dto.externalId, computeDtoFingerprint(dto));
+    }
+  }
+  const fingerprints = [...new Set(externalToFingerprint.values())];
+  const fingerprintToId = new Map<string, string>();
+  const imageById = new Map<string, boolean>();
+  const chunkSize = 500;
+  for (let offset = 0; offset < fingerprints.length; offset += chunkSize) {
+    const chunk = fingerprints.slice(offset, offset + chunkSize);
+    const rows = ctx.orm
+      .select({ id: questions.id, fingerprint: questions.fingerprint, hasImages: questions.hasImages })
+      .from(questions)
+      .where(inArray(questions.fingerprint, chunk))
+      .all();
+    for (const row of rows) {
+      fingerprintToId.set(row.fingerprint, row.id);
+      imageById.set(row.id, row.hasImages);
+    }
+  }
+
+  const now = Date.now();
+  ctx.orm.transaction(() => {
+    for (const paper of manifestPapers) {
+      ctx.orm
+        .insert(papers)
+        .values({
+          id: paper.id,
+          source: paper.source,
+          year: paper.year,
+          region: paper.region,
+          examType: paper.examType,
+          variant: paper.variant,
+          difficulty: paper.difficulty,
+          questionCount: paper.questionCount,
+          imageQuestionCount: 0,
+          chapters: paper.chapters,
+          pdfFile: paper.pdfFile ?? null,
+          sourceUrl: null,
+          createdAt: now,
+          updatedAt: now
+        })
+        .onConflictDoUpdate({
+          target: papers.id,
+          set: {
+            source: paper.source,
+            year: paper.year,
+            region: paper.region,
+            examType: paper.examType,
+            variant: paper.variant,
+            difficulty: paper.difficulty,
+            questionCount: paper.questionCount,
+            chapters: paper.chapters,
+            pdfFile: paper.pdfFile ?? null,
+            updatedAt: now
+          }
+        })
+        .run();
+
+      ctx.orm.delete(paperQuestions).where(eq(paperQuestions.paperId, paper.id)).run();
+
+      // 按章节题量还原 sectionIndex / 卷面题号；chapterCounts 必须与 questionIds 数量一致。
+      const sectionByQuestion: Array<{ sectionIndex: number; questionNumber: number }> = [];
+      let questionNumber = 1;
+      for (let sectionIndex = 0; sectionIndex < paper.chapters.length; sectionIndex += 1) {
+        const chapter = paper.chapters[sectionIndex];
+        for (let i = 0; i < (chapter?.questionCount ?? 0); i += 1) {
+          sectionByQuestion.push({ sectionIndex, questionNumber });
+          questionNumber += 1;
+        }
+      }
+
+      let linked = 0;
+      let imageQuestions = 0;
+      for (let index = 0; index < paper.questionIds.length; index += 1) {
+        const externalId = paper.questionIds[index];
+        if (externalId === undefined) continue;
+        const fingerprint = externalToFingerprint.get(externalId);
+        if (fingerprint === undefined) continue;
+        const questionId = fingerprintToId.get(fingerprint);
+        if (questionId === undefined) continue;
+        const position = sectionByQuestion[index] ?? { sectionIndex: 0, questionNumber: index + 1 };
+        ctx.orm
+          .insert(paperQuestions)
+          .values({
+            paperId: paper.id,
+            questionId,
+            sectionIndex: position.sectionIndex,
+            questionNumber: position.questionNumber
+          })
+          .onConflictDoNothing()
+          .run();
+        linked += 1;
+        if (imageById.get(questionId) === true) imageQuestions += 1;
+      }
+
+      ctx.orm
+        .update(papers)
+        .set({ imageQuestionCount: imageQuestions, updatedAt: now })
+        .where(eq(papers.id, paper.id))
+        .run();
+      if (linked === 0) {
+        throw new Error(`试卷「${paper.source}」没有关联到任何题目`);
+      }
+      if (linked !== paper.questionCount) {
+        throw new Error(
+          `试卷「${paper.source}」关联题量 ${linked} != 卷面题量 ${paper.questionCount}`
+        );
+      }
+    }
+  });
+}
+
+/**
  * 导入已校验的内容包。策略固定 skip（不覆盖用户数据）。
  * 每个分片单独走 executeImport（批次记录可按分片追溯），分片之间检查取消。
  *
@@ -547,6 +777,15 @@ async function importVerifiedPack(
       total
     });
   }
+
+  options.onProgress?.({
+    stage: 'import',
+    percent: 100,
+    message: '正在建立试卷结构与题目关联…',
+    current: total,
+    total
+  });
+  importPackPapers(ctx, manifest, shards);
 
   writePackState(ctx, manifest);
 

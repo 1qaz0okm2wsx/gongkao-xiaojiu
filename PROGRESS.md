@@ -12,11 +12,23 @@
 > **铁律：绝不关闭 / 重启 / 新开用户的 Edge，也不复制其浏览器配置；只能在用户已打开的同一个 Edge 窗口里用 UIA 操作。**
 > 锁协议：开始前在项目根创建 `.agent-lock`（内容=时间戳）；若已存在且 mtime < 15 分钟则本次跳过；结束时删除。
 
+
+## 2026-11-27 题目/试卷结构轮（国考 36 套 + 省考 765 套源数据）
+
+- **国考内容包升级**：`fenbi-real-papers` = 36 套国考行测真题（2008–2026），4,790 个卷面题位、按题干+题目 id 去重 3,280 道题；1,510 道跨卷复用题通过 `paper_questions` 多对多关联，不再按 source 丢题。
+- **图片分类**：`questions.has_images` / `image_count` 为独立维度，按题干/选项/材料/解析实际图片计算；1,140 道图片题 / 4,987 处图片。题库新增「只看图片题 / 只看无图题」筛选与图片徽标。
+- **试卷结构**：新增 `papers` / `paper_questions` 表，保存年份/地区/考试类型/卷别/难度/章节/题量/图片题数；试卷行清洗为「2026 国考 行政执法卷」，不再显示粉笔/网友回忆版。
+- **36 套原卷 PDF** 已随内容包 `pdf/` 分发（59.1MB）。
+- **省考源数据**：真实地区卷去重 765 套、88,918 题（国考 36 / 省考 672 / 市考 26 / 选调 26 / 政法干警 5；不含 6,669 套模拟题）。全部结构化 JSON 按 `题库/<考试类型>/<地区>/<年份>/`（即 `gongkao-app/题库/`） 保存；国考按真实卷别分目录（副省级/地市级/行政执法/未分卷），同一地区同年多套卷保留 A/B/C 类、甲/乙级、上/下半年、县级/乡镇、联考场次等真实卷别，不再出现「… 2」编号；官方 PDF 接口有频率限制（42 份后 403「创建练习的频率过高」），其余 723 份用真实结构化数据本地渲染为干净 PDF；最终 **765/765 JSON + 765/765 PDF** 全部落盘。按粉笔 36 个真实标签逐页复核：标签条目 903、去重 765 套、缺失 0；63 套联考/选调共享卷用硬链接补进各标签目录，36 个目录份数与粉笔条目逐一相等（见 `题库/完整性核对.md`）。
+- **答案与解析**：765 套唯一卷、88,918 个卷面题位全部有解析；答案 88,918 个全部有（88,914 个选项字母；4 道判断题直接取粉笔 `correctAnswer.answer` 的「错误」）。答案与解析以原始 JSON 格式镜像到 `gongkao-app/题库答案及解析/`（与题库结构一致，903 个目录位置 = 765 唯一卷 + 138 共享卷硬链接）；每套卷同目录另有可翻看的 `-答案与解析.pdf`（答案速查 + 逐题答案/解析、图片内嵌）；生成工具 `tools/fenbi-answers-mirror.mjs` / `tools/fenbi-answers-pdf.mjs`。
+- **抓取方式**：现有 Edge 页面内 `fetch`（登录态）→ 本机 `127.0.0.1:8788` 接收服务 → 结构化目录；不复制 Cookie、不新开浏览器、不改账号数据；`/pending.json` 支持断点续传。
+- **文档**：`docs/QUESTION_PAPER_STRUCTURE_PLAN.md` 记录划分/显示逻辑；`题库/README.md`、`题库/内容包说明.md` 更新。
+
 ## 验证基线（每次改动后必须全部通过再收工）
 
 ```bash
 npm run typecheck   # 主进程 + 渲染进程 tsc --noEmit，必须 0 错误
-npm run test        # vitest，必须全绿（当前 239 个用例 / 32 文件，含真实 SQLite 集成测试）
+npm run test        # vitest，必须全绿（当前 245 个用例 / 34 文件，含真实 SQLite 集成测试）
 npm run build       # electron-vite build，必须成功产出 out/
 npm run lint        # eslint，必须 0 问题
 npm run verify:content      # 内容包 manifest/sha256/题量/题干唯一
@@ -35,17 +47,17 @@ npm run verify:packaged-main # 20 项「打包后的主进程真实运行」
 > 全是「功能静默失效、无任何报错」，静态截图看不出来。`verify:ui` 用真实浏览器操作 + DOM 断言
 > 把这些行为固化下来，是这几类 bug 的唯一有效回归保护（需先 `npm run build` 生成 out/）。
 
-最后验证时间：2026-11-27 晚间（**十层验证全绿**：typecheck 0 / 239 tests / build ✓ / lint 0 /
+最后验证时间：2026-11-27 晚间（**十层验证全绿**：typecheck 0 / 245 tests / build ✓ / lint 0 /
 verify:content ALL PASS / verify:ui 26/26 / verify:recovery 11/11 / **verify:live 31/31（开发构建 + 打包 exe + 静默安装后的真实应用各一遍）** /
 verify:package 11/11 / verify:packaged-main 20/20）
 
 最近四十二（2026-11-27 晚，**真实题库内容包 + 数据库恢复 + GitHub 私有仓库**轮）要点：
-- **内置真实题库**：新增 `content-packs/fenbi-real-2026-national` —— 100 道真实 2026 国考行测题
+- **内置真实题库**：`题库/.build/发布包/fenbi-real-papers` —— 36 套国考行测真题 / 3,280 道去重题（省考 765 套源数据按地区目录保存）
   （政治理论 20 / 常识判断 13 / 言语理解与表达 30 / 数量关系 10 / 判断推理 27；含题干、选项、
   正确答案、解析、考点、试卷来源）。来源为用户已登录粉笔报告页的 UIA 文本，经
   `tools/fenbi-report-to-json.mjs` 解析；答案取页面「正确答案」上一行并与解析「故正确答案为X」交叉校验；
   资料分析、图形推理、图片选项等文本不完整的题直接跳过，绝不猜题。源 JSON 与来源说明在
-  `content-sources/fenbi/2026-national-xingce.json` / `content-sources/README.md`。
+  `content-sources/fenbi/2026-national-xingce.json`（该试作数据后已并入 `题库/.build/legacy/`；说明见 `题库/README.md`）。
 - **修正两个数据模型问题**：①source 必须是试卷名，去掉每题末尾「第N题」，否则历年试卷页会被拆成
   100 份单题卷；②同一份报告存在重复题干（图形题），内容包构建前过滤并新增
   `verify-content-pack` 题干唯一性断言，避免 manifest 题量 > 实际入库量。
@@ -386,6 +398,6 @@ verify:package 11/11 / verify:packaged-main 20/20）
 ## 0.3.0-test.1 发布验证（2026-11-27）
 
 - 版本：`gongkao-app/package.json` 由 0.2.0 升至 `0.3.0-test.1`，README 顶部标注为预发布测试版。
-- 四关验证：`npm run typecheck` 0 错误；`npm test` 33/33 文件、242/242 用例通过；`npm run lint` 0 错误；`npm run build` 成功（主进程 258.53 kB / 预加载 2.66 kB / 渲染 JS 3,382.62 kB）。
+- 四关验证：`npm run typecheck` 0 错误；`npm test` 34/34 文件、245/245 用例通过；`npm run lint` 0 错误；`npm run build` 成功（主进程 258.53 kB / 预加载 2.66 kB / 渲染 JS 3,382.62 kB）。
 - 修复：`tests/contentPack.test.ts` 的 `cpSync(recursive)` 会令本机 Vitest worker 直接退出（8 用例未执行）；改为逐文件 `copyFileSync` 目录复制，全部用例恢复通过。
 - 入库范围：源码 / 测试 / 内容包 / 素材 / 工具脚本全量入库；`node_modules`、`out/`、`release/`、`tools/fenbi-ref/`、`.workbuddy/` 等可再生产物与本地记忆仍按 `.gitignore` 排除。

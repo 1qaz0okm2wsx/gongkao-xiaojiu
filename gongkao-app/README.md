@@ -2,7 +2,7 @@
 
 本地离线优先的公考 / 行测 / 申论刷题工作台。前端交互参考粉笔电脑端做题界面（去除广告与冗余信息），题库自主可控、数据分析深度可定制。
 
-**本轮新增**：真实离线题库内容包（100 道 2026 国考行测真题，安装后首启幂等导入）、数据库损坏恢复页（内置内容包 / 本地备份 / GitHub 私有仓库，进度可取消、旧库只隔离不删除）、GitHub 私有仓库内容包下载（令牌 safeStorage 加密、只读下载不上传用户数据）；此前已有背题模式、练习历史批量删除与类型/时间筛选、错题本排序与自定义日期范围、题库导出（JSON / CSV）与批量选择删除、数据库备份 + 安全恢复、真题卷按卷面模块顺序分节、题库标签筛选、标准考点联想、草稿纸撤销/重做与多色笔、分析页粉笔式三栏报告、首页行测/申论页签与试题搜索。
+**本轮新增**：真实离线题库内容包（36 套国考行测真题 2008–2026 / 3,280 道去重题 / 4,987 处内嵌图片，安装后首启幂等导入；省考等 765 套源数据按地区目录保存）、数据库损坏恢复页（内置内容包 / 本地备份 / GitHub 私有仓库，进度可取消、旧库只隔离不删除）、GitHub 私有仓库内容包下载（令牌 safeStorage 加密、只读下载不上传用户数据）；此前已有背题模式、练习历史批量删除与类型/时间筛选、错题本排序与自定义日期范围、题库导出（JSON / CSV）与批量选择删除、数据库备份 + 安全恢复、真题卷按卷面模块顺序分节、题库标签筛选、标准考点联想、草稿纸撤销/重做与多色笔、分析页粉笔式三栏报告、首页行测/申论页签与试题搜索。
 
 技术栈：**Electron + React 18 + TypeScript（strict: true, noUncheckedIndexedAccess）+ Zustand + SQLite（better-sqlite3 + Drizzle ORM）+ TailwindCSS + Recharts + TipTap**。所有 IPC 均有类型契约（`src/main/ipc/contract.ts`）并在主进程用 Zod 做运行时校验；渲染进程零 Node API。
 
@@ -25,7 +25,7 @@ npm run dev         # 开发模式
 npm run dev          # 开发模式（先自动校准原生模块，再 electron-vite dev）
 npm run typecheck    # 主进程 + 渲染进程双端严格类型检查（必须 0 错误）
 npm run lint         # ESLint（no-explicit-any / ban-ts-comment 均为 error）
-npm run test         # Vitest 242 用例（含真实 SQLite 集成/性能回归；先自动校准 Node 版原生模块）
+npm run test         # Vitest 245 用例（含真实 SQLite 集成/性能回归；先自动校准 Node 版原生模块）
 npm run build        # 打包渲染产物（out/）
 npm run db:generate  # drizzle-kit 生成迁移（schema 变更后）
 npm run package      # 见下方「打包说明」
@@ -121,15 +121,15 @@ npm run icon:build     # SVG → build/icon.png(512) + icon-{256,128,64,48,32,16
 
 ```powershell
 npm run typecheck            # 类型安全（主/渲染进程）
-npm run test                 # 242 个测试（含真实 SQLite 集成）
+npm run test                 # 245 个测试（含真实 SQLite 集成）
 npm run build                # 构建产物
 npm run lint                 # 代码规范
 npm run verify:preview       # 无头 Edge 截图 + pageerror 门禁
 npm run verify:content       # 内容包 manifest / sha256 / 题量 / 题干唯一性
-npm run verify:images        # 130 题内嵌图片：data URI 可解码、无远程图片残留
+npm run verify:images        # 3,280 题 / 4,987 处内嵌图片：data URI 可解码、无远程图片残留
 npm run verify:ui            # 26 项界面行为断言（真实浏览器 + DOM + 鼠标拖拽）
 npm run verify:recovery      # 11 项数据库损坏恢复全链路（真实 Electron + 6 万题压力包，测试数据不随包分发）
-npm run verify:live          # 32 项真实 Electron 全链路点击（含背题/删除/排序/标签/日期/图片题）
+npm run verify:live          # 33 项真实 Electron 全链路点击（含背题/删除/排序/标签/日期/图片题/图片分类）
 npm run verify:package       # 11 项安装包完整性检查
 npm run verify:packaged-main # 20 项「打包后的主进程真实运行」检查
 npm run verify:all           # 以上 verify 一起跑（需先 build + package）
@@ -137,9 +137,9 @@ npm run verify:all           # 以上 verify 一起跑（需先 build + package�
 
 **`verify:live` 是真实点击层**：它自己启动真实 Electron 窗口（项目内独立 userData / SQLite），
 通过 CDP + Playwright 用**真实鼠标点击/键盘**走完「导入 → 导航 → 题库详情 → 组卷做题 → 交卷 →
-分析 → 错题本 → 笔记 → 设置 → 背题 → 批量删除 → 分类/排序/标签筛选 → 图片题」，32 项全部通过。
-加 `--exe="release\win-unpacked\公考小究.exe"` 可对**打包后的 exe** 跑同一套断言（本项目已实测 32/32，
-并额外在静默安装后的真实应用上跑过 32/32）。
+分析 → 错题本 → 笔记 → 设置 → 背题 → 批量删除 → 分类/排序/标签筛选 → 图片题」，33 项全部通过。
+加 `--exe="release\win-unpacked\公考小究.exe"` 可对**打包后的 exe** 跑同一套断言（本项目已实测 33/33，
+并额外在静默安装后的真实应用上跑过 33/33）。
 
 **`verify:packaged-main`** 则用 `ELECTRON_RUN_AS_NODE` + 最小 electron 桩加载 asar 内真实 main bundle，
 直接调用 85 个 IPC handler 完成「内容包首导/幂等 → 存题 → 答题 → 判分 → 交卷 → 分析 → 学习目标 →
@@ -208,9 +208,9 @@ exe 可执行（`--version`）/ asar 存在 / asar 体积 / **main+preload+rende
    已通过 `build/installer.nsh` 自动附加 `--no-sandbox --disable-gpu --disable-breakpad`）。
 
 **验证证据（2026-11-27）**：
-- `verify:live` 对**开发构建**、**打包后的 exe** 与**静默安装后的真实应用**各跑 32 项真实点击，均 **32/32 通过**；
-- `verify:packaged-main` 对打包 asar 的主进程跑 **20 项**，全部通过（**85 个 IPC handler**，含 130 题真实内容包导入/幂等/恢复不覆盖用户题）；
-- `verify:package` **11/11**；`verify:recovery` **11/11**（真实损坏库 + 6 万题压力包，进度/取消/隔离/重试）；`verify:images` **ALL PASS（229 处图片）**；
+- `verify:live` 对**开发构建**、**打包后的 exe** 与**静默安装后的真实应用**各跑 33 项真实点击，均 **33/33 通过**；
+- `verify:packaged-main` 对打包 asar 的主进程跑 **20 项**，全部通过（**85 个 IPC handler**，含 36 套卷 / 3,280 题真实内容包导入/幂等/恢复不覆盖用户题）；
+- `verify:package` **11/11**；`verify:recovery` **11/11**（真实损坏库 + 6 万题压力包，进度/取消/隔离/重试）；`verify:images` **ALL PASS（4,987 处图片）**；
 - 安装包静默安装到真实目录后，**桌面快捷方式启动成功**（CDP 可连、界面正常加载），卸载亦正常。
 
 **⚠️ 安装包路径限制**：本机 NSIS 安装器从**父目录含中文**的路径启动会直接退出（exit 2，无提示）。
@@ -231,12 +231,13 @@ $env:GONGKAO_USER_DATA_DIR = "C:\...\.cache\verify-userdata"   # 可选：隔离
 
 ## 内置题库内容包与损坏恢复
 
-- 安装包内置 `content-packs/fenbi-real-2026-national`：**130 道真实 2026 国考行测题**（题干/选项/正确答案/解析/考点/试卷来源；含资料分析、图形推理、图片选项与公式图片，229 处图片内嵌为 base64 data URI）。
-- 来源与解析规则见 `content-sources/README.md`；内容包校验：`npm run verify:content`（manifest / sha256 / 题量 / 每道题必填字段 / 题干唯一），图片校验：`npm run verify:images`。
+- 安装包内置内容包（源文件在 `题库/.build/发布包/fenbi-real-papers`，打包后位于 `resources/content-packs/`）：**36 套国考行测真题（2008–2026）/ 3,280 道去重题 / 4,987 处内嵌图片**（题干/选项/正确答案/解析/考点/卷面章节；资料分析、图形推理、图片选项与公式图片全部保留；1,510 道跨卷复用题通过 `paper_questions` 多对多关联）。
+- 省考 / 市考 / 选调 / 政法干警 **765 套、88,918 题**的原始 JSON 与 PDF（765/765 对）按「考试类型/地区/年份」保存在 `题库/`（即 `gongkao-app/题库/`；国考 36、省考 672、市考 26、选调 26、政法干警 5；不含模拟题）。
+- 来源与解析规则见 `题库/README.md`（项目唯一题库源数据）；内容包校验：`npm run verify:content`（manifest / sha256 / 题量 / 每道题必填字段 / 题干唯一），图片校验：`npm run verify:images`。
 - 首次启动自动校验并幂等导入（`skip`，不覆盖用户已有题目/答案/笔记/目标）；内容包版本变化才会重新校验补齐。
 - 数据库损坏时进入恢复页：内置内容包 → 本地备份 / GitHub 私有仓库；**旧库只改名隔离**（`gongkao.db.corrupt-<时间戳>`），进度显示阶段/百分比/中文说明，可取消；内容包只恢复题库，作答/笔记/目标需从本地备份恢复。
 - 设置页可配置 GitHub 私有仓库（owner/repo、分支、目录、fine-grained token）。令牌经 Electron safeStorage 加密，只写不读；**应用只下载内容包，不向任何服务器上传本地数据库/作答/笔记/令牌**。
-- `content-packs/starter` 仅用于开发/自动化测试（18 道示例题，`seedOnly`），**不随安装包分发**。
+- `题库/.build/发布包/starter` 仅用于开发/自动化测试（18 道示例题，`seedOnly`），**不随安装包分发**。
 
 ## 示例题库
 

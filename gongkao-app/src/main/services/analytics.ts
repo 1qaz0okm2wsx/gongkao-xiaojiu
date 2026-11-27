@@ -14,6 +14,7 @@ import type {
   ModuleSummary,
   ModuleTrendPoint,
   OverviewStats,
+  PaperChapter,
   PaperSourceSummary,
   RadarDimension,
   ScoreBucket,
@@ -441,16 +442,6 @@ interface SourceSessionRow {
  * 「做过几次」按会话 paperConfig.source 匹配（真题卷组卷 / 整卷开练都会带上 source）。
  */
 export function paperSources(ctx: DbContext): PaperSourceSummary[] {
-  const agg = queryAll<SourceAggRow>(
-    ctx.raw,
-    `SELECT source AS source, COUNT(*) AS question_count, AVG(difficulty) AS avg_difficulty, MAX(year) AS year
-     FROM questions WHERE source != ''
-     GROUP BY source ORDER BY source DESC`
-  );
-  const moduleRows = queryAll<SourceModuleRow>(
-    ctx.raw,
-    'SELECT source AS source, module AS module, COUNT(*) AS c FROM questions WHERE source != \'\' GROUP BY source, module'
-  );
   const sessionRows = queryAll<SourceSessionRow>(
     ctx.raw,
     `SELECT id, json_extract(paper_config, '$.config.source') AS source, answered_count AS answered, correct_count AS correct,
@@ -459,42 +450,143 @@ export function paperSources(ctx: DbContext): PaperSourceSummary[] {
      WHERE study_mode = 0
        AND paper_config IS NOT NULL AND json_extract(paper_config, '$.config.source') IS NOT NULL`
   );
-
-  const modulesBySource = new Map<string, Partial<Record<ExamModule, number>>>();
-  for (const r of moduleRows) {
-    const m = modulesBySource.get(r.source) ?? {};
-    m[r.module as ExamModule] = r.c;
-    modulesBySource.set(r.source, m);
-  }
   const sessionsBySource = new Map<string, SourceSessionRow[]>();
-  for (const r of sessionRows) {
-    if (r.source === null) continue;
-    const list = sessionsBySource.get(r.source) ?? [];
-    list.push(r);
-    sessionsBySource.set(r.source, list);
+  for (const row of sessionRows) {
+    if (row.source === null) continue;
+    const list = sessionsBySource.get(row.source) ?? [];
+    list.push(row);
+    sessionsBySource.set(row.source, list);
   }
 
-  return agg.map((r) => {
-    const sessions = (sessionsBySource.get(r.source) ?? []).sort((a, b) => b.started - a.started);
+  function sessionStats(source: string): {
+    attempts: number;
+    bestScore: number | null;
+    lastSessionId: string | null;
+    lastFinished: boolean;
+  } {
+    const sessions = (sessionsBySource.get(source) ?? []).sort((a, b) => b.started - a.started);
     const latest = sessions[0];
     let best: number | null = null;
-    for (const s of sessions) {
-      if (s.finished === null || s.answered <= 0) continue;
-      const score = sessionScore(s.correct, s.answered);
+    for (const session of sessions) {
+      if (session.finished === null || session.answered <= 0) continue;
+      const score = sessionScore(session.correct, session.answered);
       best = best === null ? score : Math.max(best, score);
     }
     return {
-      source: r.source,
-      year: r.year,
-      questionCount: r.question_count,
-      avgDifficulty: r.avg_difficulty !== null ? Math.round(r.avg_difficulty * 10) / 10 : 0,
-      moduleCounts: modulesBySource.get(r.source) ?? {},
       attempts: sessions.length,
       bestScore: best,
       lastSessionId: latest !== undefined ? latest.id : null,
       lastFinished: latest !== undefined && latest.finished !== null
     };
-  });
+  }
+
+  const paperRows = queryAll<{
+    id: string;
+    source: string;
+    year: number | null;
+    region: string;
+    exam_type: string;
+    variant: string;
+    difficulty: number;
+    question_count: number;
+    image_question_count: number;
+    chapters: string | null;
+    pdf_file: string | null;
+  }>(
+    ctx.raw,
+    `SELECT id, source, year, region, exam_type, variant, difficulty, question_count,
+            image_question_count, chapters, pdf_file
+     FROM papers
+     ORDER BY year DESC, source ASC`
+  );
+
+  const paperSummaries: PaperSourceSummary[] = [];
+  const knownSources = new Set<string>();
+  if (paperRows.length > 0) {
+    const moduleRows = queryAll<{ paper_id: string; module: string; c: number }>(
+      ctx.raw,
+      `SELECT pq.paper_id AS paper_id, q.module AS module, COUNT(*) AS c
+       FROM paper_questions pq JOIN questions q ON q.id = pq.question_id
+       GROUP BY pq.paper_id, q.module`
+    );
+    const modulesByPaper = new Map<string, Partial<Record<ExamModule, number>>>();
+    for (const row of moduleRows) {
+      const map = modulesByPaper.get(row.paper_id) ?? {};
+      map[row.module as ExamModule] = row.c;
+      modulesByPaper.set(row.paper_id, map);
+    }
+    for (const row of paperRows) {
+      knownSources.add(row.source);
+      let chapters: PaperChapter[] = [];
+      if (row.chapters !== null) {
+        try {
+          const parsed: unknown = JSON.parse(row.chapters);
+          if (Array.isArray(parsed)) chapters = parsed as PaperChapter[];
+        } catch {
+          chapters = [];
+        }
+      }
+      paperSummaries.push({
+        id: row.id,
+        source: row.source,
+        year: row.year,
+        region: row.region,
+        examType: row.exam_type,
+        variant: row.variant,
+        difficulty: row.difficulty,
+        questionCount: row.question_count,
+        imageQuestionCount: row.image_question_count,
+        chapters,
+        pdfFile: row.pdf_file,
+        avgDifficulty: row.difficulty,
+        moduleCounts: modulesByPaper.get(row.id) ?? {},
+        ...sessionStats(row.source)
+      });
+    }
+  }
+
+  // 题库里用户自己导入 / 内容包之外的 source：仍需出现在试卷列表里（尤其是手工导入的题）。
+  const agg = queryAll<SourceAggRow>(
+    ctx.raw,
+    `SELECT source AS source, COUNT(*) AS question_count, AVG(difficulty) AS avg_difficulty, MAX(year) AS year
+     FROM questions WHERE source != ''
+     GROUP BY source ORDER BY source DESC`
+  );
+  const moduleRows = queryAll<SourceModuleRow>(
+    ctx.raw,
+    `SELECT source AS source, module AS module, COUNT(*) AS c FROM questions WHERE source != '' GROUP BY source, module`
+  );
+  const modulesBySource = new Map<string, Partial<Record<ExamModule, number>>>();
+  for (const row of moduleRows) {
+    const map = modulesBySource.get(row.source) ?? {};
+    map[row.module as ExamModule] = row.c;
+    modulesBySource.set(row.source, map);
+  }
+  for (const row of agg) {
+    if (knownSources.has(row.source)) continue;
+    const difficulty = row.avg_difficulty !== null ? Math.round(row.avg_difficulty * 10) / 10 : 0;
+    paperSummaries.push({
+      id: '',
+      source: row.source,
+      year: row.year,
+      region: '国考',
+      examType: '',
+      variant: '',
+      difficulty,
+      questionCount: row.question_count,
+      imageQuestionCount: 0,
+      chapters: [],
+      pdfFile: null,
+      avgDifficulty: difficulty,
+      moduleCounts: modulesBySource.get(row.source) ?? {},
+      ...sessionStats(row.source)
+    });
+  }
+  // 新包试卷与用户手工导入的 source 统一按年份倒序排列，避免自定义试卷被挤到最后一页。
+  paperSummaries.sort(
+    (a, b) => (b.year ?? 0) - (a.year ?? 0) || a.source.localeCompare(b.source, 'zh-CN')
+  );
+  return paperSummaries;
 }
 
 /* ============================== 错题 / 收藏 / 笔记（知识树数量） ============================== */

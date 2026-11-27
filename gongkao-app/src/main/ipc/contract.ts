@@ -93,6 +93,8 @@ export interface ListQuestionsReq extends PageReq {
     difficultyMax?: number | undefined;
     year?: number | undefined;
     source?: string | undefined;
+    /** true=只看图片题，false=只看无图题，undefined=全部 */
+    hasImages?: boolean | undefined;
     subModule?: string | undefined;
     tagIds?: string[] | undefined;
     hasNote?: boolean | undefined;
@@ -326,7 +328,10 @@ export interface IpcContract {
   /** 历年试卷列表（按 source 聚合：题量 / 平均难度 / 做过次数 / 最高得分 / 最近练习状态） */
   'paper:listSources': { req: Record<string, never>; res: { papers: PaperSourceSummary[] } };
   /** 整卷开练：按模块顺序排列该 source 下的全部题目并创建会话 */
-  'paper:startSource': { req: { source: string; studyMode?: boolean | undefined }; res: { sessionId: string } };
+  'paper:startSource': {
+    req: { paperId?: string | undefined; source?: string | undefined; studyMode?: boolean | undefined };
+    res: { sessionId: string };
+  };
 
   /* 分析 */
   'analytics:moduleSummary': { req: { days?: number | undefined }; res: { summaries: ModuleSummary[] } };

@@ -29,6 +29,7 @@ interface Filters {
   module: string;
   subModule: string;
   type: string;
+  image: string;
   difficulty: string;
   keyword: string;
   tagId: string;
@@ -41,6 +42,7 @@ const EMPTY_FILTERS: Filters = {
   module: '',
   subModule: '',
   type: '',
+  image: '',
   difficulty: '',
   keyword: '',
   tagId: '',
@@ -59,6 +61,7 @@ function toListFilters(filters: Filters): ListQuestionsReq['filters'] {
     modules: filters.module !== '' ? [filters.module] : undefined,
     subModule: filters.subModule !== '' ? filters.subModule : undefined,
     types: filters.type !== '' ? [filters.type] : undefined,
+    hasImages: filters.image === 'with' ? true : filters.image === 'without' ? false : undefined,
     difficultyMin:
       filters.difficulty !== '' ? Number.parseInt(filters.difficulty, 10) : undefined,
     keyword: filters.keyword !== '' ? filters.keyword : undefined,
@@ -251,6 +254,7 @@ export function QuestionBankPage(): JSX.Element {
     filters.module !== '' ||
     filters.subModule !== '' ||
     filters.type !== '' ||
+    filters.image !== '' ||
     filters.difficulty !== '' ||
     filters.keyword !== '' ||
     filters.tagId !== '' ||
@@ -344,6 +348,16 @@ export function QuestionBankPage(): JSX.Element {
                   {v}
                 </option>
               ))}
+            </select>
+            <select
+              className="input w-28"
+              aria-label="按是否有图片筛选"
+              value={filters.image}
+              onChange={(e) => setFilters((f) => ({ ...f, image: e.target.value }))}
+            >
+              <option value="">全部题目</option>
+              <option value="with">只看图片题</option>
+              <option value="without">只看无图题</option>
             </select>
             <select
               className="input w-24"
@@ -508,6 +522,14 @@ export function QuestionBankPage(): JSX.Element {
                         {EXAM_MODULE_LABELS[q.module]}
                       </span>
                       <span>{QUESTION_TYPE_LABELS[q.type]}</span>
+                      {q.hasImages && (
+                        <span
+                          className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
+                          title={`该题含 ${q.imageCount} 处图片`}
+                        >
+                          图片 {q.imageCount}
+                        </span>
+                      )}
                       <span>{DIFFICULTY_LABELS[q.difficulty]}</span>
                       {q.year !== null && <span>{q.year}</span>}
                       {q.source !== '' && <span className="truncate">{q.source}</span>}

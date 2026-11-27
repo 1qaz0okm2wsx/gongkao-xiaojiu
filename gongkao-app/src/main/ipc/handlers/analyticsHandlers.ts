@@ -155,6 +155,8 @@ export const analyticsHandlers: Partial<{
         difficulty: r.difficulty,
         source: r.source,
         year: r.year ?? null,
+        hasImages: r.hasImages,
+        imageCount: r.imageCount,
         hasNote: false,
         favorite: false,
         wrong: false,

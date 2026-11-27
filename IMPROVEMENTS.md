@@ -39,7 +39,7 @@
 ## 已修复（保留记录）
 
 - [x] **2026-11-27 0.3.0-test.1 发布前验证**：`tests/contentPack.test.ts` 用 `cpSync(recursive)` 复制 starter 内容包时，本机 Vitest worker 直接退出，导致 8 个用例整体未执行；改为逐文件 `copyFileSync` 的 `copyDirSync` 后 33/33 文件、242/242 用例全通过，typecheck / lint / build 同时全绿。
-- [x] **2026-11-27 晚 真实题库内容包 + 损坏恢复 + GitHub 私有仓库**：内置 100 道真实 2026 国考行测题
+- [x] **2026-11-27 晚 真实题库内容包 + 损坏恢复 + GitHub 私有仓库**：内置 36 套国考行测真题（3,280 道去重题；省考 765 套源数据另存）
   （粉笔报告页 UIA 导出，答案与解析交叉校验，缺图题跳过，绝不猜题）；首启幂等导入、损坏库隔离恢复页
   （进度/取消/回滚，旧库只改名）、GitHub 私有仓库只读下载与令牌加密；修复本地导入阻塞取消 IPC（分片间
   yield）；修正 source 拆卷与重复指纹；只把真实包打进安装包，starter 仅测试。新增
@@ -142,3 +142,7 @@
 - [x] 2026-11-23 drill:delete 缺通道导致 UI 假按钮 → 补 contract/schema/handler/preload 全链路。
 - [x] 2026-11-23 PerQuestionState 与 ChoiceAnswer(readonly) 类型冲突 → 契约层放宽为 readonly string[]，写库处统一转可变数组。
 - [x] 2026-11-23 contentHandlers 里动态 import/require hack → 全部改为顶层静态导入。
+- [x] 2026-11-27 **题目/试卷结构轮**：新增 `has_images` / `image_count` 图片维度（任何题型都可能有图），题库支持有图/无图筛选与图片徽标；新增 `papers` / `paper_questions` 多对多模型，36 套国考卷 4,790 个题位 / 3,280 去重题不丢题；试卷显示清洗为年份/地区/卷别/难度/图片题数；36 套官方 PDF 随包分发。
+- [x] 2026-11-27 **省考真实卷源数据**：按国考/省考/市考/选调/政法干警 → 地区 → 年份建立结构化目录，765 套/88,918 题 JSON 全部落盘；现有 Edge 页面内登录态 fetch + 本机接收服务断点续传，不复制 Cookie；官方 PDF 受限后提供真实内容本地渲染兜底。
+- [x] 2026-11-27 **重复题干不再静默合并**：同题干不同 Fenbi 题目 id 通过 `fingerprintKey` 区分；内容包试卷 `questionIds` 与 `paper_questions` 关联校验，每卷关联题量不符直接报错。
+- [x] 2026-11-27 **内容包 manifest 支持 papers[] 与 PDF**：构建器可复制原卷 PDF、校验题量/章节/PDF 体积；应用导入后建立试卷结构。

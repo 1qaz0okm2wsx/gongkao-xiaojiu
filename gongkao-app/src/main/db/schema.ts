@@ -16,6 +16,7 @@ import {
   index,
   integer,
   primaryKey,
+  real,
   sqliteTable,
   text,
   uniqueIndex
@@ -28,6 +29,7 @@ import type {
   ErrorReasonTag,
   ExamModule,
   NoteTargetType,
+  PaperChapter,
   QuestionOptions,
   QuestionType,
   SessionMode
@@ -53,6 +55,10 @@ export const questions = sqliteTable(
     difficulty: integer('difficulty').notNull().default(3),
     source: text('source').notNull().default(''),
     year: integer('year'),
+    /** 题干/选项/材料/解析任一含图片（与题型正交，任何题型都可能有图） */
+    hasImages: integer('has_images', { mode: 'boolean' }).notNull().default(false),
+    /** 该题所有字段中的图片引用数量 */
+    imageCount: integer('image_count').notNull().default(0),
     cognitiveLevel: text('cognitive_level').$type<CognitiveLevel>(),
     /** 资料分析/申论题组的共享材料 */
     material: text('material'),
@@ -73,7 +79,59 @@ export const questions = sqliteTable(
     sourceIdx: index('questions_source_idx').on(t.source),
     yearIdx: index('questions_year_idx').on(t.year),
     groupIdx: index('questions_group_idx').on(t.groupId),
+    imageIdx: index('questions_has_images_idx').on(t.hasImages, t.module),
     createdIdx: index('questions_created_idx').on(t.createdAt)
+  })
+);
+
+/* ============================== papers / paper_questions ============================== */
+
+/** 真题卷目录（36 套国考卷等；题目通过 paper_questions 建立多对多归属） */
+export const papers = sqliteTable(
+  'papers',
+  {
+    id: text('id').primaryKey(),
+    /** 清洗后的展示名：年份 + 地区 + 卷别 */
+    source: text('source').notNull(),
+    year: integer('year'),
+    region: text('region').notNull().default(''),
+    examType: text('exam_type').notNull().default(''),
+    variant: text('variant').notNull().default(''),
+    /** 卷面难度（粉笔 paperMeta.difficulty，1–5） */
+    difficulty: real('difficulty').notNull().default(0),
+    questionCount: integer('question_count').notNull().default(0),
+    imageQuestionCount: integer('image_question_count').notNull().default(0),
+    chapters: text('chapters', { mode: 'json' }).$type<PaperChapter[]>(),
+    /** 内容包内原卷 PDF 相对路径，如 pdf/2026-guokao-xingzhengzhifa.pdf */
+    pdfFile: text('pdf_file'),
+    sourceUrl: text('source_url'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull()
+  },
+  (t) => ({
+    sourceUnique: uniqueIndex('papers_source_uq').on(t.source),
+    yearIdx: index('papers_year_idx').on(t.year),
+    regionIdx: index('papers_region_idx').on(t.region)
+  })
+);
+
+/** 试卷—题目关联；同一道题可被多套试卷复用，sectionIndex/questionNumber 保留卷面顺序 */
+export const paperQuestions = sqliteTable(
+  'paper_questions',
+  {
+    paperId: text('paper_id')
+      .notNull()
+      .references(() => papers.id, { onDelete: 'cascade' }),
+    questionId: text('question_id')
+      .notNull()
+      .references(() => questions.id, { onDelete: 'cascade' }),
+    sectionIndex: integer('section_index').notNull().default(0),
+    questionNumber: integer('question_number').notNull().default(0)
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.paperId, t.questionId] }),
+    questionIdx: index('paper_questions_question_idx').on(t.questionId),
+    orderIdx: index('paper_questions_order_idx').on(t.paperId, t.sectionIndex, t.questionNumber)
   })
 );
 

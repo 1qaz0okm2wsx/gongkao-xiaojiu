@@ -8,14 +8,14 @@
  * - data URI 的 base64 可解码，且 PNG/JPEG/GIF/WebP 魔数与 MIME 一致；
  * - 输出每题图片数量统计。
  *
- * 用法：node tools/verify-images.mjs [content-packs 目录]
+ * 用法：node tools/verify-images.mjs [发布包目录]
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'gongkao-app');
-const root = resolve(process.argv[2] ?? join(APP, 'content-packs'));
+const root = resolve(process.argv[2] ?? join(APP, '题库', '.build', '发布包'));
 
 if (!existsSync(root)) {
   console.error(`内容包根目录不存在：${root}`);

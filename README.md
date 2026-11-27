@@ -4,7 +4,7 @@
 
 技术栈：**Electron + React 18 + TypeScript（strict: true, noUncheckedIndexedAccess）+ Zustand + SQLite（better-sqlite3 + Drizzle ORM）+ TailwindCSS + Recharts + TipTap**。所有 IPC 均有类型契约并在主进程用 Zod 做运行时校验；渲染进程零 Node API。
 
-当前测试版本：**v0.3.0-test.1**（预发布，非稳定版）。
+当前版本：**v0.3.0 完整版**。
 
 ## 仓库结构
 
@@ -18,8 +18,7 @@
 │  ├─ shared/            # 三端共享类型与常量
 │  ├─ tests/             # Vitest 用例（含真实 SQLite 集成测试）
 │  ├─ scripts/           # 原生模块校准、内容包构建等辅助脚本
-│  ├─ content-packs/     # 内置离线内容包（真实 2026 国考行测 100 题；starter 仅测试）
-│  ├─ content-sources/   # 真实题库源 JSON 与来源/解析说明
+│  ├─ 题库/               # 唯一题库源数据：765 套真实卷（国考/省考/市考/选调/政法干警），每套 JSON+完整 PDF
 │  └─ samples/           # 示例题库 JSON（测试/演示）
 ├─ tools/                # 开发期辅助工具
 │  ├─ *.mjs / *.ps1      # CDP 截图、UIA 自动化、UI 预览等脚本
@@ -66,11 +65,12 @@ npm run package      # 构建 + electron-builder 打 Windows NSIS 安装包
 
 ## 内置题库与损坏恢复
 
-- 安装包内置 `gongkao-app/content-packs/fenbi-real-2026-national`：**100 道真实 2026 国考行测题**（含题干/选项/正确答案/解析/考点/来源；依赖缺失图表的题不打包）。
+- 安装包内置内容包（源文件在 `gongkao-app/题库/.build/发布包/fenbi-real-papers`）：**36 套国考行测真题（2008–2026）/ 3,280 道去重题 / 4,987 处内嵌图片**（含题干/选项/正确答案/解析/考点/卷面章节；1,510 道跨卷复用题通过试卷—题目多对多保留）。
+- 省考等 765 套真实卷（88,918 题）的原始 JSON 与 PDF（765/765 对）按「考试类型/地区/年份」保存在 `gongkao-app/题库/`，不全部打入安装包。
 - 首次启动自动校验并幂等导入；不会覆盖用户已有题目、作答、笔记或学习目标。
 - 数据库损坏时进入恢复页，可从内置内容包、本地备份或已配置的 GitHub 私有仓库恢复；旧库只改名隔离不删除，恢复过程有进度与取消。
 - 内容包只恢复题库；作答/笔记/目标需用本地备份。GitHub 令牌加密存储，应用只下载内容包，不上传用户数据。
-- 来源与重建方式见 `gongkao-app/content-sources/README.md` 与 `gongkao-app/content-packs/README.md`；`starter` 包仅用于测试，不随安装包分发。
+- 来源与重建方式见 `gongkao-app/题库/README.md` 与 `gongkao-app/题库/内容包说明.md`；`starter` 包仅用于测试，不随安装包分发。
 
 ## AI 配置（可选增强）
 

@@ -17,8 +17,9 @@ import type {
 } from '@shared/types';
 import type { DbContext } from '@main/db/client';
 import { importBatches, questions, questionTags, tags } from '@main/db/schema';
-import { computeFingerprint } from './fingerprint';
+import { computeDtoFingerprint } from './fingerprint';
 import { normalizeChoiceAnswer } from './grade';
+import { countQuestionImages } from './imageStats';
 
 /** 单条待入库数据（含指纹） */
 interface PreparedRow {
@@ -27,7 +28,7 @@ interface PreparedRow {
 }
 
 export function prepareRows(dtos: readonly QuestionImportDto[]): PreparedRow[] {
-  return dtos.map((dto) => ({ dto, fingerprint: computeFingerprint(dto.stem) }));
+  return dtos.map((dto) => ({ dto, fingerprint: computeDtoFingerprint(dto) }));
 }
 
 /** 将 DTO 转为 questions 行数据（不含 id / 时间戳） */
@@ -42,12 +43,20 @@ function toRowValues(prepared: PreparedRow): {
   difficulty: number;
   source: string;
   year: number | null;
+  hasImages: boolean;
+  imageCount: number;
   cognitiveLevel: QuestionImportDto['cognitiveLevel'];
   material: string | null;
   groupId: string | null;
   fingerprint: string;
 } {
   const { dto } = prepared;
+  const imageCount = countQuestionImages({
+    stem: dto.stem,
+    options: dto.options ?? null,
+    material: dto.material ?? null,
+    explanation: dto.explanation ?? ''
+  });
   return {
     type: dto.type,
     stem: dto.stem,
@@ -62,6 +71,8 @@ function toRowValues(prepared: PreparedRow): {
     difficulty: dto.difficulty ?? 3,
     source: dto.source ?? '',
     year: dto.year ?? null,
+    hasImages: imageCount > 0,
+    imageCount,
     cognitiveLevel: dto.cognitiveLevel,
     material: dto.material ?? null,
     groupId: dto.groupId ?? null,

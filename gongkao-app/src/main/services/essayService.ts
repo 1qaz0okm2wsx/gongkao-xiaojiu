@@ -103,6 +103,8 @@ export async function evaluateDraft(ctx: DbContext, draftId: string): Promise<Ai
       difficulty: question.difficulty,
       source: question.source,
       year: question.year ?? null,
+      hasImages: question.hasImages,
+      imageCount: question.imageCount,
       cognitiveLevel: question.cognitiveLevel ?? null,
       material: question.material ?? null,
       groupId: question.groupId ?? null,

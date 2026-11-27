@@ -64,6 +64,8 @@ export const KV_KEY_CONTENT_PACK_PREFIX = 'content.pack.';
 export const CONTENT_REPO_CONFIG_FILE = 'content-repo.json';
 /** 内置内容包目录名（安装包 resources/content-packs） */
 export const CONTENT_PACK_DIR_NAME = 'content-packs';
+/** 开发态内置内容包目录（题库内构建缓存；打包时由 electron-builder 复制到 resources/content-packs） */
+export const DEV_CONTENT_PACK_DIR_NAME = '题库/.build/发布包';
 
 /** 选项字母序列 */
 export const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const;
