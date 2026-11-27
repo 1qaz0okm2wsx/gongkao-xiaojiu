@@ -47,6 +47,7 @@ temp/
 # ===== 测试 / 构建缓存 =====
 coverage/
 .nyc_output/
+.vite/
 *.tsbuildinfo
 .eslintcache
 .vitest-tmp/
