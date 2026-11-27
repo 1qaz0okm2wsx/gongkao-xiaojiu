@@ -1,0 +1,786 @@
+/**
+ * services/contentPackService.ts — 题库内容包校验 / 导入 / 内置内容包自动导入。
+ *
+ * 内容包结构（见 content-packs/README.md）：
+ *   <packDir>/manifest.json + 一个或多个 QuestionImportDto[] 分片
+ *
+ * 安全原则：
+ * - 校验阶段绝不写库：manifest / 路径 / sha256 / 题目结构全部通过后才开始导入；
+ * - 分片路径必须位于包目录内（防 `../` 路径穿越与符号链接越界）；
+ * - 导入策略固定为 skip：重复导入不覆盖已有题干 / 答案 / 解析 / 标签 / 作答记录；
+ * - 取消只发生在分片之间，已导入的分片保留，不破坏已有题目。
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import { app } from 'electron';
+import { CONTENT_PACK_DIR_NAME, KV_KEY_CONTENT_PACK_PREFIX } from '@shared/constants';
+import type {
+  ContentImportOptions,
+  ContentImportResult,
+  ContentPackManifest,
+  ContentPackShard,
+  ContentPackState,
+  ContentPackView,
+  ContentProgress,
+  QuestionImportDto
+} from '@shared/types';
+import { closeDb, getDb, resolveDatabasePath, type DbContext } from '@main/db/client';
+import { appKv } from '@main/db/schema';
+import { jsonValueToDto } from './csv';
+import { executeImport } from './importer';
+import { probeDatabaseHealth } from './recoveryService';
+
+/** 校验通过的内容包（供导入阶段直接复用，避免重复读盘） */
+interface VerifiedPack {
+  manifest: ContentPackManifest;
+  shards: QuestionImportDto[][];
+}
+
+/* ============================== 取消标志 ============================== */
+
+let cancelRequested = false;
+
+/** 请求取消当前内容包校验 / 导入（由 content:cancel handler 调用） */
+export function requestContentCancel(): void {
+  cancelRequested = true;
+}
+
+/** 是否已请求取消（GitHub 下载代理在分片下载循环中轮询） */
+export function isContentCancelRequested(): boolean {
+  return cancelRequested;
+}
+
+/** 每个顶层操作开始时重置取消标志 */
+function resetContentCancel(): void {
+  cancelRequested = false;
+}
+
+/* ============================== 内置内容包定位 ============================== */
+
+function isPackagedSafely(): boolean {
+  try {
+    return app.isPackaged === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 内置内容包根目录：
+ * - 打包态：process.resourcesPath/content-packs（electron-builder extraResources）
+ * - 开发态：app.getAppPath()/content-packs
+ * - Node 模式（测试桩 / 打包验证加载 main bundle）：回退到 process.cwd()/content-packs
+ */
+export function bundledContentPackRoot(): string {
+  // 测试 / 打包验证可用环境变量显式指定内容包根目录（不改变生产行为）
+  const override = process.env['GONGKAO_CONTENT_PACK_ROOT'];
+  if (override !== undefined && override.length > 0) {
+    return override;
+  }
+  if (isPackagedSafely()) {
+    const resourcesPath =
+      typeof process.resourcesPath === 'string' && process.resourcesPath.length > 0
+        ? process.resourcesPath
+        : path.dirname(process.execPath);
+    return path.join(resourcesPath, CONTENT_PACK_DIR_NAME);
+  }
+  try {
+    const appPath = app.getAppPath();
+    if (typeof appPath === 'string' && appPath.length > 0) {
+      return path.join(appPath, CONTENT_PACK_DIR_NAME);
+    }
+  } catch {
+    // Electron app 不可用（纯 Node 环境）：走下面的 cwd 兜底
+  }
+  return path.join(process.cwd(), CONTENT_PACK_DIR_NAME);
+}
+
+/** 列出内置内容包根目录下所有「含 manifest.json」的子目录（按名称排序） */
+export function listBundledPackDirs(): string[] {
+  const root = bundledContentPackRoot();
+  if (!existsSync(root)) return [];
+  let entries;
+  try {
+    entries = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join(root, entry.name))
+    .filter((dir) => existsSync(path.join(dir, 'manifest.json')))
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/** 选题量最大的内置包目录（manifest 无法解析的目录会被跳过） */
+export function getBundledPackDirectory(): string | null {
+  let best: { dir: string; count: number } | null = null;
+  for (const dir of listBundledPackDirs()) {
+    try {
+      const manifest = readManifestFile(dir);
+      if (best === null || manifest.questionCount > best.count) {
+        best = { dir, count: manifest.questionCount };
+      }
+    } catch {
+      // 坏包不应阻断其他内置包
+    }
+  }
+  return best?.dir ?? null;
+}
+
+/** 内置内容包概览（供恢复页 / 启动门禁展示） */
+export function getBundledPackView(): ContentPackView | null {
+  const dir = getBundledPackDirectory();
+  if (dir === null) return null;
+  try {
+    const manifest = readManifestFile(dir);
+    return {
+      packId: manifest.packId,
+      name: manifest.name,
+      version: manifest.version,
+      questionCount: manifest.questionCount,
+      source: 'bundled'
+    };
+  } catch {
+    return null;
+  }
+}
+
+/* ============================== manifest 校验 ============================== */
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function readManifestFile(dir: string): ContentPackManifest {
+  const manifestPath = path.join(dir, 'manifest.json');
+  if (!existsSync(manifestPath)) {
+    throw new Error(`内容包缺少 manifest.json：${dir}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  } catch {
+    throw new Error('内容包 manifest.json 不是合法 JSON');
+  }
+  return validateManifest(parsed);
+}
+
+function validateManifest(value: unknown): ContentPackManifest {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('manifest.json 根节点必须是对象');
+  }
+  const record = value as Record<string, unknown>;
+
+  if (record['format'] !== 'gongkao-content-pack') {
+    throw new Error('manifest.json 的 format 不是 gongkao-content-pack');
+  }
+  if (record['formatVersion'] !== 1) {
+    throw new Error('manifest.json 的 formatVersion 必须为 1');
+  }
+
+  const packId = record['packId'];
+  if (typeof packId !== 'string' || packId.trim().length === 0) {
+    throw new Error('manifest.json 缺少有效的 packId');
+  }
+  const version = record['version'];
+  if (typeof version !== 'string' || version.trim().length === 0) {
+    throw new Error('manifest.json 缺少有效的 version');
+  }
+
+  const questionCount = record['questionCount'];
+  if (
+    typeof questionCount !== 'number' ||
+    !Number.isInteger(questionCount) ||
+    questionCount <= 0
+  ) {
+    throw new Error('manifest.json 的 questionCount 必须为正整数');
+  }
+
+  const shardsRaw = record['shards'];
+  if (!Array.isArray(shardsRaw) || shardsRaw.length === 0) {
+    throw new Error('manifest.json 缺少分片清单');
+  }
+
+  const shards: ContentPackShard[] = shardsRaw.map((item, index) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      throw new Error(`manifest.json 第 ${index + 1} 个分片定义不是对象`);
+    }
+    const shard = item as Record<string, unknown>;
+    const file = shard['file'];
+    if (typeof file !== 'string' || file.trim().length === 0) {
+      throw new Error(`manifest.json 第 ${index + 1} 个分片缺少 file`);
+    }
+    const count = shard['count'];
+    if (typeof count !== 'number' || !Number.isInteger(count) || count <= 0) {
+      throw new Error(`manifest.json 分片 ${file} 的 count 必须为正整数`);
+    }
+    const sha256 = shard['sha256'];
+    if (typeof sha256 !== 'string' || !/^[0-9a-fA-F]{64}$/.test(sha256)) {
+      throw new Error(`manifest.json 分片 ${file} 的 sha256 不合法`);
+    }
+    return { file, count, sha256 };
+  });
+
+  const shardTotal = shards.reduce((sum, shard) => sum + shard.count, 0);
+  if (shardTotal !== questionCount) {
+    throw new Error(
+      `manifest.json 题量不一致：questionCount=${questionCount}，分片合计=${shardTotal}`
+    );
+  }
+
+  const name = record['name'];
+  const createdAt = record['createdAt'];
+  const seedOnly = record['seedOnly'];
+  return {
+    format: 'gongkao-content-pack',
+    formatVersion: 1,
+    packId,
+    name: typeof name === 'string' && name.length > 0 ? name : packId,
+    version,
+    createdAt: typeof createdAt === 'string' ? createdAt : '',
+    questionCount,
+    shards,
+    ...(seedOnly === true ? { seedOnly: true } : {})
+  };
+}
+
+/* ============================== 分片路径 / 校验 ============================== */
+
+/** 解析分片绝对路径并确保它位于包目录内（防 ../ 与符号链接越界） */
+function resolveShardPath(root: string, file: string): string {
+  if (file.length === 0 || path.isAbsolute(file)) {
+    throw new Error(`分片路径不合法：${file}`);
+  }
+  const resolved = path.resolve(root, file);
+  const relative = path.relative(root, resolved);
+  if (relative.length === 0 || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error(`分片路径越界：${file}`);
+  }
+  // 符号链接可能把包内路径指向包外：存在时再做一次真实路径包含校验
+  if (existsSync(resolved)) {
+    const realRoot = realpathSync(root);
+    const realFile = realpathSync(resolved);
+    const realRelative = path.relative(realRoot, realFile);
+    if (realRelative.startsWith('..') || path.isAbsolute(realRelative)) {
+      throw new Error(`分片路径越界：${file}`);
+    }
+  }
+  return resolved;
+}
+
+/**
+ * 校验内容包目录（只读，绝不写库）。
+ * 任何一项失败都会抛出带中文原因的错误，调用方据此整包拒绝。
+ */
+export function verifyContentPackDirectory(
+  dir: string,
+  onProgress?: (progress: ContentProgress) => void
+): VerifiedPack {
+  const root = path.resolve(dir);
+  onProgress?.({ stage: 'verify', percent: 0, message: '正在读取内容包清单…' });
+
+  const manifest = readManifestFile(root);
+  const totalShards = manifest.shards.length;
+  const shards: QuestionImportDto[][] = [];
+  let verifiedQuestions = 0;
+
+  for (let index = 0; index < totalShards; index += 1) {
+    const shard = manifest.shards[index];
+    if (shard === undefined) continue;
+    const shardNo = index + 1;
+
+    onProgress?.({
+      stage: 'verify',
+      percent: Math.round((index / totalShards) * 100),
+      message: `校验分片 ${shardNo}/${totalShards}…`,
+      current: shardNo,
+      total: totalShards
+    });
+
+    const shardPath = resolveShardPath(root, shard.file);
+    if (!existsSync(shardPath)) {
+      throw new Error(`分片文件不存在：${shard.file}`);
+    }
+
+    let buffer: Buffer;
+    try {
+      buffer = readFileSync(shardPath);
+    } catch (error) {
+      throw new Error(`分片 ${shard.file} 读取失败：${errorMessage(error)}`);
+    }
+
+    const digest = createHash('sha256').update(buffer).digest('hex');
+    if (digest.toLowerCase() !== shard.sha256.toLowerCase()) {
+      throw new Error(`分片 ${shard.file} 校验失败（sha256 不匹配）`);
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(buffer.toString('utf8'));
+    } catch {
+      throw new Error(`分片 ${shard.file} 不是合法 JSON`);
+    }
+    if (!Array.isArray(parsed)) {
+      throw new Error(`分片 ${shard.file} 的内容必须是题目数组`);
+    }
+    if (parsed.length !== shard.count) {
+      throw new Error(
+        `分片 ${shard.file} 题量不符：清单声明 ${shard.count}，实际 ${parsed.length}`
+      );
+    }
+
+    const dtos: QuestionImportDto[] = parsed.map((item, itemIndex) => {
+      try {
+        return jsonValueToDto(item, itemIndex);
+      } catch (error) {
+        throw new Error(
+          `分片 ${shard.file} 第 ${itemIndex + 1} 条题目校验失败：${errorMessage(error)}`
+        );
+      }
+    });
+
+    shards.push(dtos);
+    verifiedQuestions += dtos.length;
+
+    onProgress?.({
+      stage: 'verify',
+      percent: Math.round((shardNo / totalShards) * 100),
+      message: `校验分片 ${shardNo}/${totalShards} 通过`,
+      current: shardNo,
+      total: totalShards
+    });
+  }
+
+  if (verifiedQuestions !== manifest.questionCount) {
+    throw new Error(
+      `内容包题量不符：manifest 声明 ${manifest.questionCount}，分片合计 ${verifiedQuestions}`
+    );
+  }
+
+  onProgress?.({
+    stage: 'verify',
+    percent: 100,
+    message: `内容包校验通过：共 ${manifest.questionCount} 题`,
+    current: manifest.questionCount,
+    total: manifest.questionCount
+  });
+
+  return { manifest, shards };
+}
+
+/* ============================== 已导入状态 ============================== */
+
+function parsePackState(value: string): ContentPackState | null {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (typeof parsed !== 'object' || parsed === null) return null;
+    const record = parsed as Record<string, unknown>;
+    const packId = record['packId'];
+    const version = record['version'];
+    const importedAt = record['importedAt'];
+    const questionCount = record['questionCount'];
+    if (
+      typeof packId !== 'string' ||
+      typeof version !== 'string' ||
+      typeof importedAt !== 'number' ||
+      typeof questionCount !== 'number'
+    ) {
+      return null;
+    }
+    return { packId, version, importedAt, questionCount };
+  } catch {
+    return null;
+  }
+}
+
+function readPackState(ctx: DbContext, packId: string): ContentPackState | null {
+  const rows = ctx.raw
+    .prepare('SELECT value FROM app_kv WHERE key = ?')
+    .all(`${KV_KEY_CONTENT_PACK_PREFIX}${packId}`) as Array<{ value: string }>;
+  const row = rows[0];
+  return row === undefined ? null : parsePackState(row.value);
+}
+
+function writePackState(ctx: DbContext, manifest: ContentPackManifest): void {
+  const state: ContentPackState = {
+    packId: manifest.packId,
+    version: manifest.version,
+    importedAt: Date.now(),
+    questionCount: manifest.questionCount
+  };
+  const key = `${KV_KEY_CONTENT_PACK_PREFIX}${manifest.packId}`;
+  const value = JSON.stringify(state);
+  ctx.orm
+    .insert(appKv)
+    .values({ key, value, updatedAt: state.importedAt })
+    .onConflictDoUpdate({
+      target: appKv.key,
+      set: { value, updatedAt: state.importedAt }
+    })
+    .run();
+}
+
+/** 读取任一内容包最近一次成功导入的状态（数据库损坏时调用方不要调用） */
+export function getLastPackState(ctx: DbContext): ContentPackState | null {
+  const rows = ctx.raw
+    .prepare('SELECT value FROM app_kv WHERE key LIKE ?')
+    .all(`${KV_KEY_CONTENT_PACK_PREFIX}%`) as Array<{ value: string }>;
+  let latest: ContentPackState | null = null;
+  for (const row of rows) {
+    const state = parsePackState(row.value);
+    if (state === null) continue;
+    if (latest === null || state.importedAt > latest.importedAt) latest = state;
+  }
+  return latest;
+}
+
+/* ============================== 导入 ============================== */
+
+function shouldCancel(options: ContentImportOptions): boolean {
+  if (cancelRequested) return true;
+  return options.shouldCancel?.() === true;
+}
+
+function cancelledResult(
+  manifest: ContentPackManifest,
+  imported: number,
+  skipped: number,
+  processed: number,
+  options: ContentImportOptions
+): ContentImportResult {
+  const total = manifest.questionCount;
+  const percent = total > 0 ? Math.round((processed / total) * 100) : 100;
+  options.onProgress?.({
+    stage: 'done',
+    percent,
+    message: `已取消：已处理 ${processed}/${total} 题`,
+    current: processed,
+    total
+  });
+  return {
+    packId: manifest.packId,
+    version: manifest.version,
+    imported,
+    skipped,
+    total,
+    cancelled: true
+  };
+}
+
+/** 让出事件循环，使 content:cancel 与进度事件能在分片之间得到处理。 */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+/**
+ * 导入已校验的内容包。策略固定 skip（不覆盖用户数据）。
+ * 每个分片单独走 executeImport（批次记录可按分片追溯），分片之间检查取消。
+ *
+ * better-sqlite3 的导入是同步的，若不在分片间 await 让出事件循环，
+ * 主进程会一直跑到全部导入结束，取消 IPC 与进度渲染都只能排在最后。
+ */
+async function importVerifiedPack(
+  ctx: DbContext,
+  verified: VerifiedPack,
+  options: ContentImportOptions
+): Promise<ContentImportResult> {
+  const { manifest, shards } = verified;
+  const total = manifest.questionCount;
+  let imported = 0;
+  let skipped = 0;
+  let processed = 0;
+
+  // 种子包：题库已有任何题目时不写入（避免把示例题灌进用户真实题库），
+  // 但仍记录 pack state，避免每次启动重复校验/提示。
+  if (manifest.seedOnly === true) {
+    const row = ctx.raw.prepare('SELECT COUNT(*) AS c FROM questions').get() as
+      | { c: number }
+      | undefined;
+    const existing = row?.c ?? 0;
+    if (existing > 0) {
+      writePackState(ctx, manifest);
+      options.onProgress?.({
+        stage: 'done',
+        percent: 100,
+        message: `题库已有 ${existing} 题，跳过种子包（共 ${total} 题）`,
+        current: 0,
+        total
+      });
+      return {
+        packId: manifest.packId,
+        version: manifest.version,
+        imported: 0,
+        skipped: total,
+        total,
+        cancelled: false
+      };
+    }
+  }
+
+  for (let index = 0; index < shards.length; index += 1) {
+    // 先让出事件循环，再做取消检查：这样用户在上一批进度出现后点击「取消」，
+    // 下一次检查能真正看到 cancelRequested。
+    await yieldToEventLoop();
+    if (shouldCancel(options)) {
+      return cancelledResult(manifest, imported, skipped, processed, options);
+    }
+
+    const shard = manifest.shards[index];
+    const dtos = shards[index] ?? [];
+    const shardFile = shard?.file ?? `shard-${index + 1}`;
+
+    const summary = executeImport(ctx, dtos, 'skip', null, true, {
+      sourceFile: `content-pack:${manifest.packId}/${shardFile}`,
+      format: 'json'
+    });
+    imported += summary.imported;
+    skipped += summary.skipped;
+    processed += dtos.length;
+
+    options.onProgress?.({
+      stage: 'import',
+      percent: total > 0 ? Math.round((processed / total) * 100) : 100,
+      message: `导入 ${processed}/${total} 题…`,
+      current: processed,
+      total
+    });
+  }
+
+  writePackState(ctx, manifest);
+
+  options.onProgress?.({
+    stage: 'done',
+    percent: 100,
+    message: `内容包导入完成：共 ${total} 题`,
+    current: total,
+    total
+  });
+
+  return {
+    packId: manifest.packId,
+    version: manifest.version,
+    imported,
+    skipped,
+    total,
+    cancelled: false
+  };
+}
+
+/** 校验并导入一个内容包目录（重复导入走 skip，不覆盖已有题目） */
+export async function importContentPackFromDirectory(
+  ctx: DbContext,
+  dir: string,
+  options: ContentImportOptions
+): Promise<ContentImportResult> {
+  resetContentCancel();
+  let verified: VerifiedPack;
+  try {
+    verified = verifyContentPackDirectory(dir, options.onProgress);
+  } catch (error) {
+    options.onProgress?.({
+      stage: 'error',
+      percent: 0,
+      message: `内容包校验失败：${errorMessage(error)}`
+    });
+    throw error;
+  }
+  return await importVerifiedPack(ctx, verified, options);
+}
+
+/**
+ * 启动时确保内置内容包已导入：
+ * - app_kv 中同一 packId 的 version 与 manifest 相同 → 跳过；
+ * - 版本不同 → 走 skip 策略补齐缺失题目（不覆盖用户修改）。
+ */
+export async function ensureBundledContentPacks(
+  ctx: DbContext,
+  onProgress?: (progress: ContentProgress) => void
+): Promise<ContentImportResult[]> {
+  resetContentCancel();
+  const results: ContentImportResult[] = [];
+
+  for (const dir of listBundledPackDirs()) {
+    let manifest: ContentPackManifest;
+    try {
+      manifest = readManifestFile(dir);
+    } catch (error) {
+      onProgress?.({
+        stage: 'error',
+        percent: 0,
+        message: `内置内容包 ${path.basename(dir)} 无效：${errorMessage(error)}`
+      });
+      throw error;
+    }
+
+    const state = readPackState(ctx, manifest.packId);
+    if (state !== null && state.version === manifest.version) {
+      results.push({
+        packId: manifest.packId,
+        version: manifest.version,
+        imported: 0,
+        skipped: manifest.questionCount,
+        total: manifest.questionCount,
+        cancelled: false
+      });
+      continue;
+    }
+
+    const options: ContentImportOptions = { source: 'bundled', onProgress };
+    try {
+      const verified = verifyContentPackDirectory(dir, onProgress);
+      results.push(await importVerifiedPack(ctx, verified, options));
+    } catch (error) {
+      onProgress?.({
+        stage: 'error',
+        percent: 0,
+        message: `内置内容包 ${path.basename(dir)} 校验失败：${errorMessage(error)}`
+      });
+      throw error;
+    }
+
+    if (cancelRequested) break;
+  }
+
+  return results;
+}
+
+/* ============================== 健康检测 + 恢复 ============================== */
+
+interface QuarantinedFile {
+  originalPath: string;
+  quarantinedPath: string;
+}
+
+/** 把数据库文件（含 -wal/-shm）改名隔离，绝不删除；记录追加到调用方数组（中途失败也能回滚） */
+function quarantineDatabaseFiles(
+  dbPath: string,
+  stamp: number,
+  quarantined: QuarantinedFile[]
+): void {
+  for (const originalPath of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+    if (!existsSync(originalPath)) continue;
+    const quarantinedPath = `${originalPath}.corrupt-${stamp}`;
+    renameSync(originalPath, quarantinedPath);
+    quarantined.push({ originalPath, quarantinedPath });
+  }
+}
+
+/** 回滚：删除新建库并把隔离文件改回原名（旧库即使仍损坏也保持原状） */
+function rollbackQuarantine(
+  dbPath: string,
+  quarantined: readonly QuarantinedFile[]
+): { restored: boolean; leftover: string[] } {
+  try {
+    closeDb();
+  } catch {
+    // 连接已关闭 / 从未打开
+  }
+
+  // 只删除本次「新建」的库文件；被隔离的原文件已改名，不会命中这里
+  for (const filePath of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+    try {
+      rmSync(filePath, { force: true });
+    } catch {
+      // 清理失败不影响后续改名回滚
+    }
+  }
+
+  let restored = true;
+  const leftover: string[] = [];
+  for (const item of quarantined) {
+    try {
+      renameSync(item.quarantinedPath, item.originalPath);
+    } catch {
+      restored = false;
+      leftover.push(item.quarantinedPath);
+    }
+  }
+
+  // 尽力恢复原连接（旧库损坏时仍会失败，保持恢复页即可）
+  try {
+    getDb();
+  } catch {
+    // ignore
+  }
+  return { restored, leftover };
+}
+
+/**
+ * 从内容包目录恢复 / 补齐题库：
+ * - 先校验内容包（校验失败时完全不碰数据库）；
+ * - 数据库健康 → 幂等补齐；
+ * - 数据库不健康 → 关闭连接、隔离旧库（改名不删除）、新建库并导入；
+ *   导入或建库失败时回滚（删除新建库 + 恢复旧文件名）。
+ */
+export async function importOrRecoverFromPackDirectory(
+  packDir: string,
+  options: ContentImportOptions
+): Promise<ContentImportResult> {
+  // 不在这里无条件重置：GitHub 下载阶段用户可能已点取消。
+  // 若已请求取消，直接结束，避免「下载完成后又被重置并继续导入」。
+  if (cancelRequested) {
+    throw new Error('已取消');
+  }
+  resetContentCancel();
+
+  let verified: VerifiedPack;
+  try {
+    verified = verifyContentPackDirectory(packDir, options.onProgress);
+  } catch (error) {
+    options.onProgress?.({
+      stage: 'error',
+      percent: 0,
+      message: `内容包校验失败：${errorMessage(error)}`
+    });
+    throw error;
+  }
+
+  const health = probeDatabaseHealth();
+  if (health.healthy) {
+    let ctx: DbContext | null = null;
+    try {
+      ctx = getDb();
+    } catch {
+      // 完整性检查通过但初始化（建表 / 迁移）失败：按损坏处理，走隔离恢复
+      closeDb();
+      ctx = null;
+    }
+    if (ctx !== null) {
+      return await importVerifiedPack(ctx, verified, options);
+    }
+  }
+
+  const dbPath = resolveDatabasePath();
+  closeDb();
+
+  const stamp = Date.now();
+  const quarantined: QuarantinedFile[] = [];
+  try {
+    quarantineDatabaseFiles(dbPath, stamp, quarantined);
+    // getDb 会创建新库并执行幂等建表 / 迁移
+    const ctx = getDb();
+
+    const quarantinedName =
+      quarantined.length > 0
+        ? path.basename(quarantined[0]?.quarantinedPath ?? dbPath)
+        : path.basename(dbPath);
+    options.onProgress?.({
+      stage: 'verify',
+      percent: 0,
+      message: `已隔离旧数据库（${quarantinedName}），正在重建题库…`
+    });
+
+    return await importVerifiedPack(ctx, verified, options);
+  } catch (error) {
+    const message = errorMessage(error);
+    const rolledBack = rollbackQuarantine(dbPath, quarantined);
+    if (!rolledBack.restored) {
+      throw new Error(
+        `恢复失败：${message}；旧数据库隔离文件未能还原，保留在 ${rolledBack.leftover.join('、')}`
+      );
+    }
+    throw new Error(`恢复失败：${message}；已还原旧数据库文件`);
+  }
+}

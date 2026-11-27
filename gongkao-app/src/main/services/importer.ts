@@ -16,7 +16,7 @@ import type {
   QuestionImportDto
 } from '@shared/types';
 import type { DbContext } from '@main/db/client';
-import { questions, questionTags, tags } from '@main/db/schema';
+import { importBatches, questions, questionTags, tags } from '@main/db/schema';
 import { computeFingerprint } from './fingerprint';
 import { normalizeChoiceAnswer } from './grade';
 
@@ -98,6 +98,11 @@ function linkTags(ctx: DbContext, questionId: string, tagIds: readonly string[])
   }
 }
 
+/** 清空题目的全部标签关联（overwrite 且 preserveUserTags=false 时调用，与编辑器 replaceTags 语义一致） */
+function clearTags(ctx: DbContext, questionId: string): void {
+  ctx.orm.delete(questionTags).where(eq(questionTags.questionId, questionId)).run();
+}
+
 /** 生成不与现有指纹冲突的变体指纹（策略 keep：作为新题保留） */
 function makeKeepVariantFingerprint(ctx: DbContext, baseFingerprint: string): string {
   for (let n = 1; n < 1000; n += 1) {
@@ -115,19 +120,49 @@ function makeKeepVariantFingerprint(ctx: DbContext, baseFingerprint: string): st
 
 export type ProgressCallback = (progress: ImportProgress) => void;
 
+/** 批次元信息（由 handler 传入：来源文件名与格式） */
+export interface ImportBatchMeta {
+  sourceFile?: string | undefined;
+  format?: 'json' | 'csv' | undefined;
+}
+
 /**
  * 执行导入：分批查重 + 写库 + 打标签。
  * 每批在一个事务内完成，失败仅影响该批，已完成的批次保留。
+ *
+ * 同时在 import_batches 落一行批次记录（可追溯/审计），导入的题目通过
+ * questions.import_batch_id 关联——用户可回答「哪些是上次那批进来的」。
+ *
+ * overwrite 策略的标签语义由 `preserveUserTags` 控制（默认 true 保留用户手工标签）：
+ * - true：合并——用户旧标签保留，叠加导入文件中的标签（向后兼容的历史行为）
+ * - false：替换——先清空旧标签再以导入文件为准（与编辑器 saveQuestion 的 replaceTags 语义一致）
  */
 export function executeImport(
   ctx: DbContext,
   dtos: readonly QuestionImportDto[],
   strategy: ImportStrategy,
-  onProgress: ProgressCallback | null
+  onProgress: ProgressCallback | null,
+  preserveUserTags = true,
+  batchMeta?: ImportBatchMeta
 ): ImportSummary {
   const prepared = prepareRows(dtos);
   const summary: ImportSummary = { imported: 0, skipped: 0, overwritten: 0, kept: 0, failed: [] };
   const totalBatches = Math.max(1, Math.ceil(prepared.length / IMPORT_BATCH_SIZE));
+
+  // 创建批次记录（finishedAt 留空，导入完成后回填统计）
+  const batchId = randomUUID();
+  const startedAt = Date.now();
+  ctx.orm
+    .insert(importBatches)
+    .values({
+      id: batchId,
+      sourceFile: batchMeta?.sourceFile ?? '',
+      strategy,
+      format: batchMeta?.format ?? 'json',
+      totalRows: prepared.length,
+      startedAt
+    })
+    .run();
 
   onProgress?.({
     phase: 'deduping',
@@ -172,6 +207,7 @@ export function executeImport(
                 .set({ ...rowValues, updatedAt: Date.now() })
                 .where(eq(questions.id, existingId))
                 .run();
+              if (!preserveUserTags) clearTags(ctx, existingId);
               linkTags(ctx, existingId, tagIds);
               summary.overwritten += 1;
             } else {
@@ -184,6 +220,7 @@ export function executeImport(
                   id: newId,
                   ...rowValues,
                   fingerprint: variant,
+                  importBatchId: batchId,
                   createdAt: Date.now(),
                   updatedAt: Date.now()
                 })
@@ -195,7 +232,13 @@ export function executeImport(
             const newId = randomUUID();
             ctx.orm
               .insert(questions)
-              .values({ id: newId, ...rowValues, createdAt: Date.now(), updatedAt: Date.now() })
+              .values({
+                id: newId,
+                ...rowValues,
+                importBatchId: batchId,
+                createdAt: Date.now(),
+                updatedAt: Date.now()
+              })
               .run();
             linkTags(ctx, newId, tagIds);
             summary.imported += 1;
@@ -218,6 +261,20 @@ export function executeImport(
     });
   }
 
+  // 回填批次统计（finishedAt + 各项计数）
+  ctx.orm
+    .update(importBatches)
+    .set({
+      imported: summary.imported,
+      skipped: summary.skipped,
+      overwritten: summary.overwritten,
+      kept: summary.kept,
+      failedCount: summary.failed.length,
+      finishedAt: Date.now()
+    })
+    .where(eq(importBatches.id, batchId))
+    .run();
+
   onProgress?.({
     phase: 'done',
     processed: prepared.length,
@@ -226,6 +283,61 @@ export function executeImport(
     totalBatches
   });
   return summary;
+}
+
+/** 批次列表（导入历史；新在前） */
+export function listImportBatches(ctx: DbContext, limit = 50): Array<{
+  id: string;
+  sourceFile: string;
+  strategy: string;
+  format: string;
+  totalRows: number;
+  imported: number;
+  skipped: number;
+  overwritten: number;
+  kept: number;
+  failedCount: number;
+  startedAt: number;
+  finishedAt: number | null;
+  questionCount: number;
+}> {
+  const rows = ctx.orm.select().from(importBatches).all();
+  const sorted = rows.sort((a, b) => b.startedAt - a.startedAt).slice(0, Math.max(1, Math.min(500, limit)));
+  return sorted.map((r) => {
+    const cnt = ctx.orm
+      .select({ id: questions.id })
+      .from(questions)
+      .where(eq(questions.importBatchId, r.id))
+      .all().length;
+    return {
+      id: r.id,
+      sourceFile: r.sourceFile,
+      strategy: r.strategy,
+      format: r.format,
+      totalRows: r.totalRows,
+      imported: r.imported,
+      skipped: r.skipped,
+      overwritten: r.overwritten,
+      kept: r.kept,
+      failedCount: r.failedCount,
+      startedAt: r.startedAt,
+      finishedAt: r.finishedAt ?? null,
+      questionCount: cnt
+    };
+  });
+}
+
+/** 按批次删除题目（撤销一批错误导入；走 deleteQuestions 级联清洗） */
+export function deleteImportBatch(ctx: DbContext, batchId: string, deleteQuestionsFn: (ctx: DbContext, ids: string[]) => number): number {
+  const rows = ctx.orm
+    .select({ id: questions.id })
+    .from(questions)
+    .where(eq(questions.importBatchId, batchId))
+    .all();
+  const ids = rows.map((r) => r.id);
+  const deleted = ids.length > 0 ? deleteQuestionsFn(ctx, ids) : 0;
+  // 批次记录本身保留作为审计痕迹，但标记题目已清空（questionCount 查询时自然为 0）
+  return deleted;
 }
 
 /** 全库查重扫描：返回指纹重复的分组 */

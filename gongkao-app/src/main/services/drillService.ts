@@ -31,20 +31,17 @@ export function generateDrill(ctx: DbContext, input: GenerateDrillInput): { dril
   const fullPool = ctx.orm.select().from(questions).all().filter((q) => q.module === input.targetModule);
 
   // 出题范围过滤（粉笔自定义刷题面板的"仅未做/仅错题"）：
-  // 口径 = 有实际作答（已判分）记录才算"做过"——仅浏览未作答的记录不计；最近一次作答错误即错题
+  // 口径 = 有实际作答记录才算"做过"——仅浏览未作答的记录不计；最近一次作答错误即错题。
+  // 走 question_latest_outcome 物化表（已按 ATTEMPTED_SQL 口径预筛，且带索引）。
   const warnings: string[] = [];
   let pool = fullPool;
   if (input.answerScope === 'undone' || input.answerScope === 'wrong') {
-    const rows = queryAll<{ question_id: string; is_correct: number | null; rn: number }>(
+    const rows = queryAll<{ question_id: string; is_correct: number | null }>(
       ctx.raw,
-      `SELECT question_id, is_correct,
-              ROW_NUMBER() OVER (PARTITION BY question_id ORDER BY answered_at DESC, id DESC) AS rn
-       FROM answer_records WHERE is_correct IS NOT NULL`
+      'SELECT question_id, is_correct FROM question_latest_outcome'
     );
     const lastByQ = new Map<string, number | null>();
-    for (const r of rows) {
-      if (r.rn === 1) lastByQ.set(r.question_id, r.is_correct);
-    }
+    for (const r of rows) lastByQ.set(r.question_id, r.is_correct);
     pool = fullPool.filter((q) => {
       const last = lastByQ.get(q.id);
       if (input.answerScope === 'undone') return last === undefined;

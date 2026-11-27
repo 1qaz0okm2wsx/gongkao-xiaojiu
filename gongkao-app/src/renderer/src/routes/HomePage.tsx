@@ -5,9 +5,20 @@
  * 右栏：练习历史（最近练习：名称 / 类型 / 日期 / 继续做题·已完成）+ 四个快捷入口（预测分 / 错题 / 笔记 / 收藏）。
  * 全部数据本地离线可用，无广告、无会员位。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { BookOpen, ChevronRight, FileText, ListChecks, NotebookPen, Shuffle, Star, Target, Zap } from 'lucide-react';
+import {
+  BookOpen,
+  ChevronRight,
+  FileText,
+  ListChecks,
+  NotebookPen,
+  Search,
+  Shuffle,
+  Star,
+  Target,
+  Zap
+} from 'lucide-react';
 import { invoke } from '@renderer/lib/ipc';
 import { KnowledgeTree, type KnowledgePracticeTarget } from '@renderer/components/catalog/KnowledgeTree';
 import type { OverviewStats, PracticeSessionSummary, SubModuleCatalogRow } from '@shared/types';
@@ -35,6 +46,13 @@ function modeTag(mode: PracticeSessionSummary['mode']): string {
   if (mode === 'paper') return '试卷';
   if (mode === 'special_drill') return '专题';
   return '练习';
+}
+
+/** 练习用时：不足 1 分钟按秒展示，其余四舍五入到分钟 */
+function durationText(seconds: number): string | null {
+  if (seconds <= 0) return null;
+  if (seconds < 60) return `用时 ${seconds} 秒`;
+  return `用时 ${Math.round(seconds / 60)} 分`;
 }
 
 const QUICK_STATS = [
@@ -76,17 +94,22 @@ export function HomePage(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  // 顶部试题搜索：Enter 或点搜索图标直达题库页并预填关键字
+  const [searchKw, setSearchKw] = useState('');
+  // 行测 / 申论 页签：只影响下方专项练习知识树的展示范围
+  const [section, setSection] = useState<'xingce' | 'shenlun'>('xingce');
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
     try {
       const [overview, sessions, catalog] = await Promise.all([
         invoke('analytics:overview', {}),
-        invoke('session:list', { page: 1, pageSize: 5 }),
+        // 多取几条再过滤：背题会话不算练习，不进入首页「练习历史」（完整记录仍在练习历史页）
+        invoke('session:list', { page: 1, pageSize: 8 }),
         invoke('analytics:subModuleCatalog', {})
       ]);
       setStats(overview.stats);
-      setRecent(sessions.items);
+      setRecent(sessions.items.filter((s) => !s.studyMode).slice(0, 5));
       setTreeRows(catalog.rows);
       setError(null);
     } catch (e) {
@@ -99,6 +122,21 @@ export function HomePage(): JSX.Element {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /** 行测 / 申论 页签：申论模块（shenlun_*）与行测模块互斥展示 */
+  const visibleTreeRows = useMemo(
+    () =>
+      treeRows.filter((r) =>
+        section === 'shenlun' ? r.module.startsWith('shenlun_') : !r.module.startsWith('shenlun_')
+      ),
+    [treeRows, section]
+  );
+
+  const submitSearch = (e: FormEvent<HTMLFormElement>): void => {
+    e.preventDefault();
+    const kw = searchKw.trim();
+    navigate(kw === '' ? '/questions' : `/questions?keyword=${encodeURIComponent(kw)}`);
+  };
 
   /** 知识点树「去练习」：模块级 = 模块均衡抽题；知识点级 = 考点专项 */
   const startPractice = async (target: KnowledgePracticeTarget): Promise<void> => {
@@ -168,24 +206,43 @@ export function HomePage(): JSX.Element {
             </span>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="rounded-md bg-slate-100 px-2 py-1 text-slate-600 dark:bg-slate-700 dark:text-slate-300">
-            连续学习{' '}
-            <b className="text-[#4775FE] dark:text-blue-300">{loading && stats === null ? '—' : (stats?.streakDays ?? 0)}</b> 天
-          </span>
-          <span className="rounded-md bg-slate-100 px-2 py-1 text-slate-600 dark:bg-slate-700 dark:text-slate-300">
-            今日 {loading && stats === null ? '—' : (stats?.todayAnswers ?? 0)} 题 ·{' '}
-            {loading && stats === null ? '—' : (stats?.todaySessions ?? 0)} 场
-          </span>
-          <Link to="/questions" className="ml-1 text-blue-600 hover:underline dark:text-blue-400">
-            题库管理
-          </Link>
-          <Link to="/drills" className="text-blue-600 hover:underline dark:text-blue-400">
-            专题练习
-          </Link>
-          <Link to="/analysis" className="text-blue-600 hover:underline dark:text-blue-400">
-            学习分析
-          </Link>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <form onSubmit={submitSearch} className="relative">
+            <input
+              className="input w-60 pr-9"
+              placeholder="搜索试题关键字"
+              aria-label="搜索试题关键字"
+              value={searchKw}
+              onChange={(e) => setSearchKw(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 transition-colors hover:text-[#4775FE] dark:hover:text-blue-300"
+              title="搜索试题"
+              aria-label="搜索试题"
+            >
+              <Search size={15} />
+            </button>
+          </form>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="rounded-md bg-slate-100 px-2 py-1 text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+              连续学习{' '}
+              <b className="text-[#4775FE] dark:text-blue-300">{loading && stats === null ? '—' : (stats?.streakDays ?? 0)}</b> 天
+            </span>
+            <span className="rounded-md bg-slate-100 px-2 py-1 text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+              今日 {loading && stats === null ? '—' : (stats?.todayAnswers ?? 0)} 题 ·{' '}
+              {loading && stats === null ? '—' : (stats?.todaySessions ?? 0)} 场
+            </span>
+            <Link to="/questions" className="ml-1 text-blue-600 hover:underline dark:text-blue-400">
+              题库管理
+            </Link>
+            <Link to="/drills" className="text-blue-600 hover:underline dark:text-blue-400">
+              专题练习
+            </Link>
+            <Link to="/analysis" className="text-blue-600 hover:underline dark:text-blue-400">
+              学习分析
+            </Link>
+          </div>
         </div>
       </header>
 
@@ -228,6 +285,29 @@ export function HomePage(): JSX.Element {
             </Link>
           </div>
 
+          {/* 行测 / 申论 页签：切换后知识树只显示对应模块 */}
+          <div className="flex items-center gap-1">
+            {(
+              [
+                ['xingce', '行测'],
+                ['shenlun', '申论']
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSection(key)}
+                className={`rounded-full px-4 py-1 text-sm transition-colors ${
+                  section === key
+                    ? 'bg-[#4775FE] font-medium text-white'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           {/* 专项练习：知识点树 */}
           <section className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
             <div className="flex items-center justify-between bg-gradient-to-r from-[#EEF4FF] to-transparent px-4 py-2.5 dark:from-slate-700/60">
@@ -244,12 +324,21 @@ export function HomePage(): JSX.Element {
             <div className="px-4 py-2">
               {loading && treeRows.length === 0 ? (
                 <p className="py-6 text-center text-sm text-slate-400">加载知识点…</p>
-              ) : treeRows.length === 0 ? (
+              ) : visibleTreeRows.length === 0 ? (
                 <p className="py-6 text-center text-sm text-slate-400">
-                  题库还是空的，先到「题库管理」导入题目，这里会按知识点自动归类。
+                  {treeRows.length === 0
+                    ? '题库还是空的，先到「题库管理」导入题目，这里会按知识点自动归类。'
+                    : section === 'shenlun'
+                      ? '还没有申论知识点，导入申论题目后会按考点自动归类。'
+                      : '当前分类下还没有知识点。'}
                 </p>
               ) : (
-                <KnowledgeTree rows={treeRows} defaultCollapsed onPractice={(t) => void startPractice(t)} />
+                <KnowledgeTree
+                  key={section}
+                  rows={visibleTreeRows}
+                  defaultCollapsed
+                  onPractice={(t) => void startPractice(t)}
+                />
               )}
             </div>
           </section>
@@ -278,6 +367,7 @@ export function HomePage(): JSX.Element {
                   const done = s.finishedAt !== null;
                   const score =
                     done && s.answeredCount > 0 ? Math.round((s.correctCount / s.answeredCount) * 100) : null;
+                  const timeText = durationText(s.totalTimeSeconds);
                   return (
                     <li key={s.id}>
                       <Link
@@ -286,11 +376,13 @@ export function HomePage(): JSX.Element {
                       >
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-sm font-medium">{s.title}</div>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                             <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] text-[#4775FE] dark:bg-blue-900/40 dark:text-blue-300">
                               {modeTag(s.mode)}
                             </span>
                             <span>{dateDot(s.startedAt)}</span>
+                            <span className="text-slate-400">· {s.totalQuestions} 题</span>
+                            {timeText !== null && <span className="text-slate-400">· {timeText}</span>}
                             {score !== null && <span className="text-slate-400">· {score} 分</span>}
                           </div>
                         </div>

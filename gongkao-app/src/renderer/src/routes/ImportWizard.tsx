@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from 'react';
 import { invoke, onEvent } from '@renderer/lib/ipc';
-import type { ImportParseResult, ImportProgress, ImportSummary } from '@shared/types';
+import type { ImportBatchView, ImportParseResult, ImportProgress, ImportSummary } from '@shared/types';
 import type { StandardField } from '@main/services/csv';
 import type { ImportStrategy } from '@shared/types';
 import { X } from 'lucide-react';
@@ -43,8 +43,11 @@ export function ImportWizard({ onClose, onDone }: { onClose: () => void; onDone:
   const [parsed, setParsed] = useState<ImportParseResult | null>(null);
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [strategy, setStrategy] = useState<ImportStrategy>('skip');
+  // overwrite 时的标签语义：true=保留手工标签并叠加导入标签（默认），false=清空旧标签以导入为准
+  const [preserveUserTags, setPreserveUserTags] = useState(true);
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [summary, setSummary] = useState<ImportSummary | null>(null);
+  const [lastBatch, setLastBatch] = useState<ImportBatchView | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // 导入进度事件（StrictMode 下 useEffect 卸载时清理监听，防泄漏）
@@ -99,13 +102,35 @@ export function ImportWizard({ onClose, onDone }: { onClose: () => void; onDone:
       const summaryRes = await invoke('import:execute', {
         stagingToken: parsed.stagingToken,
         strategy,
+        preserveUserTags,
         ...(parsed.format === 'csv' ? { mapping } : {})
       });
       setSummary(summaryRes);
+      // 批次可追溯：取最新一批（本次导入），展示批次号并可整批撤销
+      const batchesRes = await invoke('import:batches', { limit: 1 });
+      setLastBatch(batchesRes.batches[0] ?? null);
       setStep('result');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setStep('review');
+    }
+  };
+
+  /** 整批撤销：删除该批次导入的全部题目（级联清理笔记/作答/专题/会话，不可恢复） */
+  const undoBatch = async (): Promise<void> => {
+    if (lastBatch === null) return;
+    if (lastBatch.questionCount > 0 && !window.confirm(`撤销本批导入？将删除该批次的 ${lastBatch.questionCount} 道题目及其笔记、作答记录，不可恢复。`)) {
+      return;
+    }
+    setError(null);
+    try {
+      const res = await invoke('import:deleteBatch', { batchId: lastBatch.id });
+      if (summary !== null) {
+        setSummary({ ...summary, imported: Math.max(0, summary.imported - res.deleted) });
+      }
+      setLastBatch({ ...lastBatch, questionCount: 0 });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -224,6 +249,25 @@ export function ImportWizard({ onClose, onDone }: { onClose: () => void; onDone:
                     </label>
                   ))}
                 </div>
+                {strategy === 'overwrite' && (
+                  <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-800 dark:bg-amber-900/20">
+                    <label className="flex cursor-pointer items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={preserveUserTags}
+                        onChange={(e) => setPreserveUserTags(e.target.checked)}
+                      />
+                      <span>
+                        <span className="font-medium">保留我手工挂的标签</span>
+                        <br />
+                        {preserveUserTags
+                          ? '覆盖题目内容时，你之前手工打的标签会保留，导入文件里的标签叠加进来（合并）。'
+                          : '覆盖题目内容时，旧标签将被清空，以导入文件中的标签为准（与编辑器保存行为一致）。'}
+                      </span>
+                    </label>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -270,6 +314,24 @@ export function ImportWizard({ onClose, onDone }: { onClose: () => void; onDone:
                       </li>
                     ))}
                   </ul>
+                </div>
+              )}
+              {lastBatch !== null && (
+                <div className="rounded border border-slate-200 bg-slate-50 p-3 dark:border-slate-600 dark:bg-slate-800">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-500">
+                      批次 {lastBatch.id.slice(0, 8)}… · {lastBatch.sourceFile || '未知文件'} · {lastBatch.format === 'csv' ? 'CSV' : 'JSON'}
+                    </span>
+                    <span className="text-slate-400">{lastBatch.questionCount} 道题留在题库</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="mt-2 w-full rounded-md border border-red-200 bg-white py-1.5 text-xs text-red-600 transition-colors hover:bg-red-50 dark:border-red-800 dark:bg-slate-700 dark:text-red-300 dark:hover:bg-red-900/40"
+                    disabled={lastBatch.questionCount === 0}
+                    onClick={() => void undoBatch()}
+                  >
+                    撤销本批导入（删除该批题目及作答，不可恢复）
+                  </button>
                 </div>
               )}
             </div>

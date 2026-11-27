@@ -52,6 +52,10 @@ interface KnowledgeTreeProps {
   showStatus?: boolean;
   /** 行尾按钮文案，默认「去练习」 */
   actionLabel?: string;
+  /** 行尾操作样式：link=文字链接（首页）/ pill=描边胶囊（错题本，对标粉笔） */
+  actionStyle?: 'link' | 'pill';
+  /** 更宽松的行距与细分隔线（错题本对标粉笔） */
+  roomy?: boolean;
   onPractice: (target: KnowledgePracticeTarget) => void;
 }
 
@@ -105,6 +109,8 @@ export function KnowledgeTree({
   defaultCollapsed = false,
   showStatus = false,
   actionLabel = '去练习',
+  actionStyle = 'link',
+  roomy = false,
   onPractice
 }: KnowledgeTreeProps): JSX.Element {
   const countMode = counts !== undefined;
@@ -157,6 +163,11 @@ export function KnowledgeTree({
 
   const linkCls =
     'shrink-0 text-xs text-slate-500 transition-colors hover:text-[#4775FE] dark:text-slate-400 dark:hover:text-blue-300';
+  const actionCls =
+    actionStyle === 'pill'
+      ? 'inline-flex w-20 shrink-0 items-center justify-center rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-600 transition-colors hover:border-[#4775FE] hover:text-[#4775FE] dark:border-slate-600 dark:text-slate-300 dark:hover:border-blue-400 dark:hover:text-blue-300'
+      : `${linkCls} w-20 text-right`;
+  const actionSuffix = actionStyle === 'link' ? ' ›' : '';
 
   return (
     <div className="divide-y divide-slate-100 dark:divide-slate-700/60">
@@ -166,7 +177,7 @@ export function KnowledgeTree({
         return (
           <div key={m.module}>
             {/* 一级：模块行 */}
-            <div className="flex items-center gap-2 py-2.5">
+            <div className={`flex items-center gap-2 ${roomy ? 'py-3' : 'py-2.5'}`}>
               <button
                 type="button"
                 onClick={() => toggle(m.module)}
@@ -188,21 +199,26 @@ export function KnowledgeTree({
               </span>
               <button
                 type="button"
-                className={`${linkCls} w-20 text-right`}
+                className={actionCls}
                 onClick={() => onPractice({ module: m.module, subModule: null })}
               >
-                {actionLabel} ›
+                {actionLabel}
+                {actionSuffix}
               </button>
             </div>
 
             {/* 二级：知识点行 */}
             {open && (
-              <ul className="ml-5 border-l border-slate-200 pl-3 dark:border-slate-700">
+              <ul
+                className={`ml-5 border-l border-slate-200 pl-3 dark:border-slate-700 ${
+                  roomy ? 'divide-y divide-slate-100 dark:divide-slate-700/60' : ''
+                }`}
+              >
                 {m.rows.map((r) => {
                   const status = STATUS_LABEL[r.status ?? 'unpracticed'];
                   const rowAcc = accuracyText(r);
                   return (
-                    <li key={r.key} className="flex items-center gap-2 py-1.5">
+                    <li key={r.key} className={`flex items-center gap-2 ${roomy ? 'py-2.5' : 'py-1.5'}`}>
                       <button
                         type="button"
                         onClick={() => onPractice({ module: r.module, subModule: r.subModule, row: r })}
@@ -222,10 +238,11 @@ export function KnowledgeTree({
                       </span>
                       <button
                         type="button"
-                        className={`${linkCls} w-20 text-right`}
+                        className={actionCls}
                         onClick={() => onPractice({ module: r.module, subModule: r.subModule, row: r })}
                       >
-                        {actionLabel} ›
+                        {actionLabel}
+                        {actionSuffix}
                       </button>
                     </li>
                   );

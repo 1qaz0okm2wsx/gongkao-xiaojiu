@@ -15,15 +15,18 @@ import {
   KNOWLEDGE_KINDS,
   NOTE_TARGET_TYPES,
   QUESTION_TYPES,
+  SCOPE_ORDERS,
   SESSION_MODES
 } from '@shared/types';
 import type {
   ComposeConfig,
   PageReq,
   SaveAiConfigReq,
-  SaveAnswerReq
+  SaveAnswerReq,
+  SaveContentRepoConfigReq
 } from '@shared/types';
 import type {
+  ExportQuestionsReq,
   GenerateDrillReq,
   ImportExecuteReq,
   ListQuestionsReq,
@@ -54,26 +57,35 @@ const errorDistReqSchema = z.object({
 
 /* ============================== 题库 ============================== */
 
+/** 题库筛选条件（question:list 与 question:export 共用同一口径） */
+const questionFiltersSchema = z.object({
+  modules: z.array(z.enum(EXAM_MODULES)).optional(),
+  types: z.array(z.enum(QUESTION_TYPES)).optional(),
+  difficultyMin: z.number().int().min(1).max(5).optional(),
+  difficultyMax: z.number().int().min(1).max(5).optional(),
+  year: z.number().int().min(1900).max(2100).optional(),
+  source: z.string().max(200).optional(),
+  subModule: z.string().max(200).optional(),
+  tagIds: z.array(z.string().max(64)).max(50).optional(),
+  hasNote: z.boolean().optional(),
+  favoriteOnly: z.boolean().optional(),
+  wrongOnly: z.boolean().optional(),
+  keyword: z.string().max(200).optional()
+});
+
 export const listQuestionsReqSchema: z.ZodType<ListQuestionsReq> = z.object({
   page: z.number().int().min(1),
   pageSize: z.number().int().min(1).max(200),
-  filters: z.object({
-    modules: z.array(z.enum(EXAM_MODULES)).optional(),
-    types: z.array(z.enum(QUESTION_TYPES)).optional(),
-    difficultyMin: z.number().int().min(1).max(5).optional(),
-    difficultyMax: z.number().int().min(1).max(5).optional(),
-    year: z.number().int().min(1900).max(2100).optional(),
-    source: z.string().max(200).optional(),
-    subModule: z.string().max(200).optional(),
-    tagIds: z.array(z.string().max(64)).max(50).optional(),
-    hasNote: z.boolean().optional(),
-    favoriteOnly: z.boolean().optional(),
-    wrongOnly: z.boolean().optional(),
-    keyword: z.string().max(200).optional()
-  }),
+  filters: questionFiltersSchema,
   sort: z
     .enum(['created_desc', 'created_asc', 'difficulty_asc', 'difficulty_desc'])
     .optional()
+});
+
+export const exportQuestionsReqSchema: z.ZodType<ExportQuestionsReq> = z.object({
+  format: z.enum(['json', 'csv']),
+  scope: z.enum(['all', 'filtered']).optional(),
+  filters: questionFiltersSchema.optional()
 });
 
 export const questionDetailReqSchema = z.object({ id: z.string().min(1).max(64) });
@@ -124,7 +136,8 @@ export const importRemapCsvReqSchema = z.object({
 export const importExecuteReqSchema: z.ZodType<ImportExecuteReq> = z.object({
   stagingToken: z.string().min(8).max(64),
   strategy: z.enum(IMPORT_STRATEGIES),
-  mapping: z.record(z.string().max(40)).optional()
+  mapping: z.record(z.string().max(40)).optional(),
+  preserveUserTags: z.boolean().optional()
 });
 
 /* ============================== 组卷 ============================== */
@@ -189,6 +202,7 @@ export const composeConfigSchema: z.ZodType<ComposeConfig> = z.discriminatedUnio
       .array(z.object({ module: z.enum(EXAM_MODULES), count: z.number().int().min(1).max(500) }))
       .max(EXAM_MODULES.length)
       .optional(),
+    order: z.enum(['shuffle', 'module']).optional(),
     yearFrom: composeYearFrom,
     excludeRecentDays: z.number().int().min(0).max(3650).optional(),
     seed: z.number().int().optional()
@@ -212,7 +226,8 @@ export const sessionStartReqSchema: z.ZodType<SessionStartReq> = z.object({
   title: z.string().min(1).max(200),
   questionIds: z.array(z.string().min(1).max(64)).min(1).max(500),
   durationSeconds: z.number().int().min(120).max(24 * 3600).optional(),
-  paperConfig: composeConfigSchema.optional()
+  paperConfig: composeConfigSchema.optional(),
+  studyMode: z.boolean().optional()
 });
 
 export const saveAnswerReqSchema: z.ZodType<SaveAnswerReq> = z.object({
@@ -228,19 +243,28 @@ export const saveAnswerReqSchema: z.ZodType<SaveAnswerReq> = z.object({
 
 export const sessionFinishReqSchema = z.object({ sessionId: z.string().min(1).max(64) });
 export const sessionGetReqSchema = z.object({ id: z.string().min(1).max(64) });
+/** 批量删除练习场次：单次上限 500，防止一条 IPC 造成长时间阻塞 */
+export const sessionDeleteReqSchema = z.object({
+  ids: z.array(z.string().min(1).max(64)).min(1).max(500)
+});
 
 export const wrongPoolReqSchema = z.object({ limit: z.number().int().min(1).max(1000) });
 
-/** 整卷开练：source = 真题卷名（年份 + 地区 + 试卷名） */
-export const paperSourceReqSchema = z.object({ source: z.string().min(1).max(200) });
+/** 整卷开练：source = 真题卷名（年份 + 地区 + 试卷名）；studyMode = 背题模式 */
+export const paperSourceReqSchema: z.ZodType<{ source: string; studyMode?: boolean | undefined }> =
+  z.object({
+    source: z.string().min(1).max(200),
+    studyMode: z.boolean().optional()
+  });
 
-/** 组卷并开始：在 ComposeConfig 之上叠加可选倒计时 */
+/** 组卷并开始：在 ComposeConfig 之上叠加可选倒计时 / 背题模式 */
 export const composeAndStartReqSchema: z.ZodType<
-  ComposeConfig & { durationSeconds?: number | undefined }
+  ComposeConfig & { durationSeconds?: number | undefined; studyMode?: boolean | undefined }
 > = z.intersection(
   composeConfigSchema,
   z.object({
-    durationSeconds: z.number().int().min(120).max(24 * 3600).optional()
+    durationSeconds: z.number().int().min(120).max(24 * 3600).optional(),
+    studyMode: z.boolean().optional()
   })
 );
 
@@ -270,6 +294,20 @@ export const generateDrillReqSchema: z.ZodType<GenerateDrillReq> = z.object({
 });
 
 export const drillGetReqSchema = z.object({ id: z.string().min(1).max(64) });
+
+/** 开始专题练习：studyMode = 以背题模式打开（不判分、不写作答记录） */
+export const drillStartReqSchema = z.object({
+  id: z.string().min(1).max(64),
+  studyMode: z.boolean().optional()
+});
+
+/** GitHub 私有仓库配置：repo 支持 owner/repo 或完整 URL；token 留空保持旧值 */
+export const contentRepoConfigReqSchema: z.ZodType<SaveContentRepoConfigReq> = z.object({
+  repo: z.string().min(1).max(300),
+  branch: z.string().min(1).max(100),
+  path: z.string().max(300),
+  token: z.string().max(500).optional()
+});
 
 export const drillUpdateStatusReqSchema = z.object({
   id: z.string().min(1).max(64),
@@ -305,6 +343,9 @@ export const saveEssayDraftReqSchema: z.ZodType<SaveEssayDraftReq> = z.object({
   selfAssessmentScore: z.number().int().min(0).max(100).optional()
 });
 
+/** 草稿列表按题目 id 查询（契约字段是 questionId，不是通用的 id） */
+export const essayListDraftsReqSchema = z.object({ questionId: z.string().min(1).max(64) });
+
 export const saveHighlightsReqSchema = z.object({
   questionId: z.string().min(1).max(64),
   highlights: z
@@ -324,12 +365,44 @@ export const getHighlightsReqSchema = z.object({ questionId: z.string().min(1).m
 
 /* ============================== 设置 / 通用 ============================== */
 
+/**
+ * settings:get/set 的键白名单（P0-3 边界修复）：
+ * 渲染进程只允许读写自己的 UI 偏好键；系统键（ai.config / ai.apiKey.enc / essay:highlights:* /
+ * draft:* / goals 等）一律拒绝——否则渲染层可覆写加密密钥配置或业务数据。
+ */
+const SETTINGS_KEY_ALLOWLIST = /^(appearance|theme|fontSize|viewMode|ui\.[a-zA-Z0-9_.-]+|practice\.[a-zA-Z0-9_.-]+)$/;
+
 export const kvGetReqSchema: z.ZodType<KvGetReq> = z.object({
-  key: z.string().min(1).max(200)
+  key: z.string().min(1).max(200).regex(SETTINGS_KEY_ALLOWLIST, '该设置键不允许从界面读取')
 });
 
 export const kvSetReqSchema: z.ZodType<KvSetReq> = z.object({
-  key: z.string().min(1).max(200),
+  key: z.string().min(1).max(200).regex(SETTINGS_KEY_ALLOWLIST, '该设置键不允许从界面写入'),
+  value: z.string().max(2_000_000)
+});
+
+/* ============================== 学习目标 ============================== */
+
+const moduleTargetsSchema = z.record(
+  z.enum(EXAM_MODULES),
+  z.number().min(0).max(1)
+);
+
+export const saveStudyGoalReqSchema = z.object({
+  targetScore: z.number().int().min(1).max(100),
+  moduleTargets: moduleTargetsSchema,
+  examDate: z.number().int().positive().nullable()
+});
+
+export const scoreTrendReqSchema = z.object({
+  limit: z.number().int().min(1).max(1000).optional()
+});
+
+/* ============================== 草稿纸笔迹 ============================== */
+
+export const draftGetReqSchema = z.object({ sessionId: z.string().min(1).max(64) });
+export const draftSetReqSchema = z.object({
+  sessionId: z.string().min(1).max(64),
   value: z.string().max(2_000_000)
 });
 
@@ -341,7 +414,14 @@ export const openFileReqSchema: z.ZodType<OpenFileReq> = z.object({
 
 /* ============================== 注册表 ============================== */
 
-export type ReqSchema = z.ZodType<IpcContract[IpcChannel]['req']>;export const reqSchemas: { [K in IpcChannel]: ReqSchema } = {
+export type ReqSchema = z.ZodType<IpcContract[IpcChannel]['req']>;
+
+/**
+ * 每个通道的 schema 精确映射到自己的请求类型（而不是统一退化为 IpcContract 全通道 Req 的联合）。
+ * 这样调用方 `reqSchemas['session:start'].parse(...)` 拿到的就是 SessionStartReq，
+ * 字段访问有类型保障；register.ts 的通用循环仍可按 IpcChannel 索引。
+ */
+export const reqSchemas: { [K in IpcChannel]: z.ZodType<IpcContract[K]['req']> } = {
   'question:list': listQuestionsReqSchema,
   'question:detail': questionDetailReqSchema,
   'question:save': saveQuestionReqSchema,
@@ -349,17 +429,27 @@ export type ReqSchema = z.ZodType<IpcContract[IpcChannel]['req']>;export const r
   'question:dedupeScan': emptyObject,
   'question:mergeDuplicates': mergeDuplicatesReqSchema,
   'question:history': questionHistoryReqSchema,
+  'question:export': exportQuestionsReqSchema,
   'tag:list': emptyObject,
   'tag:create': tagCreateReqSchema,
   'import:parseFile': importParseFileReqSchema,
   'import:remapCsv': importRemapCsvReqSchema,
   'import:execute': importExecuteReqSchema,
+  'import:batches': z.object({ limit: z.number().int().min(1).max(500).optional() }),
+  'import:deleteBatch': z.object({ batchId: z.string().min(1).max(64) }),
   'session:start': sessionStartReqSchema,
   'session:saveAnswer': saveAnswerReqSchema,
   'session:finish': sessionFinishReqSchema,
   'session:get': sessionGetReqSchema,
   'session:summary': sessionGetReqSchema,
-  'session:list': pageReq,
+  'session:list': z.object({
+    page: z.number().int().min(1),
+    pageSize: z.number().int().min(1).max(200),
+    kind: z.enum(['all', 'practice', 'paper', 'study']).optional(),
+    sinceMs: z.number().int().positive().max(4_000_000_000_000).optional(),
+    untilMs: z.number().int().positive().max(4_000_000_000_000).optional()
+  }),
+  'session:delete': sessionDeleteReqSchema,
   'paper:compose': composeConfigSchema,
   'paper:composeAndStart': composeAndStartReqSchema,
   'paper:wrongPool': wrongPoolReqSchema,
@@ -370,15 +460,43 @@ export type ReqSchema = z.ZodType<IpcContract[IpcChannel]['req']>;export const r
   'analytics:errorDistribution': errorDistReqSchema,
   'analytics:subModuleHeatmap': days,
   'analytics:subModuleCatalog': emptyObject,
-  'analytics:knowledgeCounts': z.object({ kind: z.enum(KNOWLEDGE_KINDS) }),
+  'analytics:knowledgeCounts': z.object({
+    kind: z.enum(KNOWLEDGE_KINDS),
+    sinceMs: z.number().int().positive().max(4_000_000_000_000).optional(),
+    untilMs: z.number().int().positive().max(4_000_000_000_000).optional(),
+    wrongAutoRemove: z.boolean().optional()
+  }),
   'session:startByScope': z.object({
     kind: z.enum(KNOWLEDGE_KINDS),
     module: z.enum(EXAM_MODULES).optional(),
-    subModule: z.string().max(200).optional()
+    subModule: z.string().max(200).optional(),
+    sinceMs: z.number().int().positive().max(4_000_000_000_000).optional(),
+    untilMs: z.number().int().positive().max(4_000_000_000_000).optional(),
+    wrongAutoRemove: z.boolean().optional(),
+    order: z.enum(SCOPE_ORDERS).optional(),
+    studyMode: z.boolean().optional()
   }),
   'analytics:scoreDistribution': z.object({ sessionId: z.string().min(1).max(64).optional() }),
   'analytics:radar': days,
   'analytics:overview': emptyObject,
+  'analytics:moduleGaps': emptyObject,
+  'analytics:scoreTrend': scoreTrendReqSchema,
+  'goals:get': emptyObject,
+  'goals:set': saveStudyGoalReqSchema,
+  'taxonomy:alignSuggestions': emptyObject,
+  'taxonomy:applyAlignment': z.object({
+    renames: z
+      .array(
+        z.object({
+          from: z.string().min(1).max(200),
+          to: z.string().min(1).max(200),
+          module: z.enum(EXAM_MODULES)
+        })
+      )
+      .min(1)
+      .max(500)
+  }),
+  'taxonomy:byModule': z.object({ module: z.enum(EXAM_MODULES) }),
   'ai:getConfig': emptyObject,
   'ai:setConfig': aiSetConfigReqSchema,
   'ai:diagnose': days,
@@ -389,7 +507,7 @@ export type ReqSchema = z.ZodType<IpcContract[IpcChannel]['req']>;export const r
   'drill:get': drillGetReqSchema,
   'drill:updateStatus': drillUpdateStatusReqSchema,
   'drill:delete': drillGetReqSchema,
-  'drill:start': drillGetReqSchema,
+  'drill:start': drillStartReqSchema,
   'notes:list': notesListReqSchema,
   'notes:get': drillGetReqSchema,
   'notes:save': saveNoteReqSchema,
@@ -397,17 +515,29 @@ export type ReqSchema = z.ZodType<IpcContract[IpcChannel]['req']>;export const r
   'notes:export': drillGetReqSchema,
   'notes:exportAll': emptyObject,
   'essay:saveDraft': saveEssayDraftReqSchema,
-  'essay:listDrafts': drillGetReqSchema,
+  'essay:listDrafts': essayListDraftsReqSchema,
   'essay:getDraft': drillGetReqSchema,
   'essay:evaluate': drillGetReqSchema,
   'essay:getHighlights': getHighlightsReqSchema,
   'essay:saveHighlights': saveHighlightsReqSchema,
   'settings:get': kvGetReqSchema,
   'settings:set': kvSetReqSchema,
+  'draft:get': draftGetReqSchema,
+  'draft:set': draftSetReqSchema,
   'db:backup': emptyObject,
+  'db:restore': emptyObject,
   'app:openDataDir': emptyObject,
   'dialog:openFile': openFileReqSchema,
-  'app:info': emptyObject
+  'app:info': emptyObject,
+  'content:status': emptyObject,
+  'content:ensureBundled': emptyObject,
+  'content:pickPack': emptyObject,
+  'content:restoreFromBundle': emptyObject,
+  'content:repoConfigGet': emptyObject,
+  'content:repoConfigSet': contentRepoConfigReqSchema,
+  'content:repoImport': emptyObject,
+  'content:cancel': emptyObject,
+  'recovery:restoreBackup': emptyObject
 };
 
 /** 统一校验错误 */

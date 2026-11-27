@@ -1,20 +1,265 @@
 # PROGRESS — 公考小究开发进度
 
+> **📦 当前交付物（唯一）**：`gongkao-app/release/公考小究-0.2.0-x64-setup.exe`（90.4MB）
+> 打包输出目录已固定为 `release`，**不再新建 release-v2/v3/… 历史目录**；历史重复目录已清理，
+> 仅 `release/win-unpacked` 里残留一个被系统锁定的旧 asar（不影响安装包，重启后可删，见 `CLEANUP-RELEASES.md`）。
+> **安装包必须从纯英文父目录启动**（本机实测中文父目录会让 NSIS 直接 exit 2）：用 `release/install-from-ascii-path.cmd`。
+
 > 本文件是持续开发任务的交接枢纽：每次任务开始先读它和 IMPROVEMENTS.md，结束前更新它。
+> **改代码前建议先扫一眼 `PITFALLS.md`（踩坑总账，25+ 条真实教训）。**
 > 项目根目录：`C:\Users\lmh12\Desktop\公考小究\gongkao-app\`
 > 需求原文：`C:\Users\lmh12\Desktop\公考小究\公考应用.txt`（提示词 0–9）
-> **铁律：绝不能关闭 / 重启 / 新开用户的 Edge，也不能复制其浏览器配置；查粉笔用内置浏览器（用户自行登录）。**
+> **铁律：绝不关闭 / 重启 / 新开用户的 Edge，也不复制其浏览器配置；只能在用户已打开的同一个 Edge 窗口里用 UIA 操作。**
 > 锁协议：开始前在项目根创建 `.agent-lock`（内容=时间戳）；若已存在且 mtime < 15 分钟则本次跳过；结束时删除。
 
 ## 验证基线（每次改动后必须全部通过再收工）
 
 ```bash
 npm run typecheck   # 主进程 + 渲染进程 tsc --noEmit，必须 0 错误
-npm run test        # vitest，必须全绿（当前 57 个用例，含真实 SQLite 集成测试）
+npm run test        # vitest，必须全绿（当前 239 个用例 / 32 文件，含真实 SQLite 集成测试）
 npm run build       # electron-vite build，必须成功产出 out/
+npm run lint        # eslint，必须 0 问题
+npm run verify:content      # 内容包 manifest/sha256/题量/题干唯一
+npm run verify:ui           # UI 行为断言 26 项（tools/verify-behaviors.mjs），必须全通过
+npm run verify:recovery     # 数据库损坏恢复 11 项（真实 Electron + 6 万题压力测试包，测试数据不随包分发）
+npm run verify:live         # 真实 Electron 窗口 31 项点击（含真实内容包导入）
+npm run verify:package      # 11 项安装包完整性
+npm run verify:packaged-main # 20 项「打包后的主进程真实运行」
 ```
 
-最后验证时间：2026-11-26 深夜（四关：typecheck 0 错误 / 118 tests passed / build 成功 / lint 0 问题）
+> **为什么要有 verify:live**：静态截图和 mock 浏览器无法证明「真实 Electron 窗口 + 真实 SQLite +
+> 真实 IPC」下的按钮行为。本轮已解锁本机 Electron GUI（见 PITFALLS C5），verify:live 用 CDP +
+> Playwright 对开发构建、**打包后的 exe**与**静默安装后的真实应用**各跑 31 项真实点击，是「打包后实际运行验证」的直接证据。
+
+> **为什么要有第五关**：前几轮连续三个 P0（深链多题失效 / 错题池被浏览记录挤掉 / 材料高亮从未生效）
+> 全是「功能静默失效、无任何报错」，静态截图看不出来。`verify:ui` 用真实浏览器操作 + DOM 断言
+> 把这些行为固化下来，是这几类 bug 的唯一有效回归保护（需先 `npm run build` 生成 out/）。
+
+最后验证时间：2026-11-27 晚间（**十层验证全绿**：typecheck 0 / 239 tests / build ✓ / lint 0 /
+verify:content ALL PASS / verify:ui 26/26 / verify:recovery 11/11 / **verify:live 31/31（开发构建 + 打包 exe + 静默安装后的真实应用各一遍）** /
+verify:package 11/11 / verify:packaged-main 20/20）
+
+最近四十二（2026-11-27 晚，**真实题库内容包 + 数据库恢复 + GitHub 私有仓库**轮）要点：
+- **内置真实题库**：新增 `content-packs/fenbi-real-2026-national` —— 100 道真实 2026 国考行测题
+  （政治理论 20 / 常识判断 13 / 言语理解与表达 30 / 数量关系 10 / 判断推理 27；含题干、选项、
+  正确答案、解析、考点、试卷来源）。来源为用户已登录粉笔报告页的 UIA 文本，经
+  `tools/fenbi-report-to-json.mjs` 解析；答案取页面「正确答案」上一行并与解析「故正确答案为X」交叉校验；
+  资料分析、图形推理、图片选项等文本不完整的题直接跳过，绝不猜题。源 JSON 与来源说明在
+  `content-sources/fenbi/2026-national-xingce.json` / `content-sources/README.md`。
+- **修正两个数据模型问题**：①source 必须是试卷名，去掉每题末尾「第N题」，否则历年试卷页会被拆成
+  100 份单题卷；②同一份报告存在重复题干（图形题），内容包构建前过滤并新增
+  `verify-content-pack` 题干唯一性断言，避免 manifest 题量 > 实际入库量。
+- **安装包内容包**：`electron-builder.yml` 只分发真实包；`starter` 18 题仅测试、不随安装包分发。
+  首启自动校验并幂等导入 100 题；内容包恢复在健康库走 skip，不覆盖用户新增题目。
+- **损坏数据库恢复**：新增 `content:status/ensureBundled/pickPack/restoreFromBundle/repo*` 与
+  `recovery:restoreBackup` 通道；App 启动门禁 + 全屏 RecoveryPage；旧库只改名 `.corrupt-<时间戳>`，
+  失败回滚；进度条显示阶段/百分比/中文说明，可取消。`verify-recovery.mjs` 用**真实损坏 SQLite + 6 万题
+  测试包**验证成功恢复、进度可见、旧库隔离、中途取消、取消后重新检测自动补齐（11/11）。
+- **本地导入可取消修复**：`importVerifiedPack` 改为分片间 `await setImmediate` 让出事件循环，
+  否则 better-sqlite3 同步导入会阻塞主进程，取消 IPC 直到导入结束才被处理（真实缺陷）；
+  现在中途取消可生效，已完成分片保留。
+- **GitHub 私有仓库**：repo/branch/path/token 配置（token safeStorage 加密、只写不读、不回显），
+  只下载并校验内容包，不上传本地 DB/作答/笔记；401/403/404/429/网络错误中文映射，下载可取消。
+- **打包环境坑**：系统 `%LOCALAPPDATA%\electron-builder\Cache` 被安全策略拒绝写入；改用项目内
+  `ELECTRON_CACHE=.cache/electron-cache`、`ELECTRON_BUILDER_CACHE=.cache/electron-builder`（含完整
+  winCodeSign/NSIS）即可恢复 exe 图标/版本编辑。详见 PITFALLS G 区。
+
+
+> 2026-11-27 16:59 本轮（仅关闭沙箱）实测：lint 0；typecheck 1 处既有错误（`schemas.ts` 缺 `session:delete`）；test 179/181（2 处既有迁移版本号断言失败，均在本轮未触碰的文件里）。三项失败与本轮改动无关，未做扩大范围修复。
+最近四十（2026-11-27，按需求书说明关闭沙箱）要点：
+- 用户明确「就是一个学习软件，不需要沙箱」。处理：`公考应用.txt` 技术栈硬性要求补一行说明；`src/main/index.ts` 主窗口 `webPreferences.sandbox` 改为 `false`（`contextIsolation: true` / `nodeIntegration: false` 保持不变），顶部注释同步。
+最近四十一（2026-11-27 晚间，**数据完整性 + 筛选增强 + 草稿纸**轮）要点：
+- **数据库恢复闭环**：此前只有 `db:backup`，本轮新增 `db:restore` 全链路——独立连接校验备份
+  （`quick_check` + 核心表 + 可查询）→ 关闭当前库 → 复制安全副本 → 清理 WAL/SHM → 替换 → 重开验证 →
+  失败自动回滚；拒绝选择当前正在使用的库；SettingsPage「从备份恢复」按钮 + 二次确认 + 成功后重载；
+  测试覆盖成功恢复/非法文件/取消/不存在/旧库迁移 5 用例。
+- **练习历史筛选（对标粉笔练习历史）**：`session:list` 新增 `kind=all|practice|paper|study` 与
+  `sinceMs/untilMs` 过滤（服务端分页，不是前端过滤当前页）；HistoryPage 增加类型/时间 chips、
+  请求序号防竞态、筛选后 total/空态/清空选择；后端 2 个真实 SQLite 用例 + IPC schema 保留测试。
+- **错题本自定义日期范围**：在 7/30 天之外增加开始/结束日期（本地时区 00:00:00–23:59:59.999），
+  统计与开练共用同一对 sinceMs/untilMs；日期非法/开始晚于结束时页内提示且不发请求；偏好持久化
+  `ui.wrongbook.filters`（含 customStart/customEnd，严格格式与真实日历校验）。
+- **题库批量删除**：行首 checkbox（虚拟滚动 context 传递选择状态）、`已选 N 题` 操作条、
+  二次确认（列明级联影响）、单次上限 500、成功后清空并重置第 1 页；保留标签筛选/导出/无限滚动。
+- **删除会话后重算冗余字段**：`redo_count/last_redo_at` 在删会话事务内按「其他会话实际作答」重算，
+  仅浏览记录不计；新增 tests/sessionRedo.test.ts（3 用例）。
+- **草稿纸修复与增强**：修「清空后不落盘（重新打开旧笔迹）」与「关闭时清掉防抖定时器丢最后几笔」；
+  新增撤销/重做栈（Ctrl+Z / Ctrl+Y）、4 色画笔、清空后保存、卸载/关闭强制 flush。
+- **验证**：typecheck 0 / **218 tests（30 文件）** / lint 0 / verify:ui **25/25** / verify:live **31/31**
+  （开发构建、打包 exe、静默安装后的真实应用各跑一遍）/ verify:package **10/10** /
+  verify-packaged-main **15/15（76 个 IPC handler）**。
+
+最近四十（2026-11-27 傍晚，**真实 GUI 解锁 + 背题模式/题库导出/批量删除 + 粉笔 UI 对齐**轮）要点：
+- **⭐⭐ 推翻旧结论：本机 Electron 图形窗口其实能启动**。根因是两层：①受控会话的系统 `%TEMP%` 不可写 →
+  crashpad 初始化失败 → 进程以 `0x80000003` 退出（连 `electron.exe --version` 都失败，最小 Electron 示例同样失败，
+  与业务代码无关）；②Chromium 沙箱初始化被环境拦截，需要 `--no-sandbox`。把 `TEMP/TMP` 指向 `.cache/tmp`
+  并加 `--no-sandbox --disable-gpu --disable-breakpad` 后，真实窗口 + CDP 正常。已新增
+  **`tools/verify-live-app.mjs`（npm run verify:live）**：自启真实 Electron + 独立 SQLite/userData，
+  Playwright 通过 CDP 用真实点击走完导入→导航→题库→组卷做题→交卷→分析→错题本→笔记→设置→**背题**→
+  **批量删除**→试卷分类/排序/标签筛选，**开发构建 29/29、打包后的 exe 29/29 全通过**。
+- **全员 Agent Team（主代理 + 5 子代理并行）**：真实应用 E2E 工具 / 背题模式 / 练习历史+错题排序+标签筛选 /
+  题库导出 / 粉笔 UI 对齐（分析页+首页/试卷/错题本）/ 独立对抗性审查；主代理负责契约、后端修复、集成与打包验证。
+- **背题模式（study mode，对标粉笔「做题 / 背题」）全链路**：`practice_sessions.study_mode` 列（v5 迁移）；
+  `session:start` / `paper:composeAndStart` / `paper:startSource` / `session:startByScope` / `drill:start`
+  均可带 `studyMode`；服务端 `saveAnswer` 对背题会话 no-op（硬防线），`finishSession` 跳过统计快照；
+  UI 在组卷页/历年试卷/专题/错题本均有入口；做题页显示「背题模式」、直接高亮正确答案与解析、隐藏计时/交卷、
+  选项与标记全部只读、键盘 A-H/Enter 拦截；「结束背题」回历史。**测试锁定不产生作答记录、不写快照、不计入统计**。
+- **练习历史批量管理**：新通道 `session:delete`（级联删作答记录、重算 `question_latest_outcome`、清理
+  `stats_snapshots` 与 `draft:{sessionId}` 草稿纸软引用）；HistoryPage 勾选/全选/批量删除/单条删除 +
+  背题徽标 + 背题场次「— 用时/得分、查看题目」。
+- **错题本排序**：`session:startByScope.order = module | recent_wrong | wrong_count | random`；
+  `recent_wrong` 使用 `answer_records` 中「最近一次答错」时间（关闭订正自动移除时也正确）；
+  排序偏好持久化 `ui.wrongbook.order`；页头提供「背题模式」整包入口。
+- **题库导出（JSON / CSV）全链路**：`question:export`（全库/当前筛选），JSON 与导入 DTO 完全兼容、
+  CSV 按 RFC4180 转义 + BOM + CRLF；>6 选项/非字符串答案明确报错建议用 JSON；导出的 CSV 表头已补齐
+  导入端映射，可开箱重新导入；QuestionBankPage 下拉导出（全库/筛选 × JSON/CSV）。
+- **真题卷按卷面模块顺序分节**：`RealPaperConfig.order='module'` + `PAPER_MODULE_ORDER`
+  （政治→常识→言语→数量→判断→资料），组卷页「整卷」新增「按卷面顺序 / 随机顺序」；`paper:startSource`
+  改用卷面顺序。
+- **粉笔 UI 对齐（看实拍截图做视觉对照）**：分析页重构为三栏报告（270° 圆环预测分 + 答题数量/正确率/场次、
+  双层雷达「我的 vs 目标」、正确率知识树）；首页加试题搜索 + 行测/申论页签 + 练习历史时长/题量；
+  历年试卷加分类胶囊（推荐/国考/省考/模拟/…）+ 年份/搜索/共 N 套 + 状态胶囊 + 行内 meta；
+  错题本行尾描边胶囊；题库加标签筛选、编辑题加标准考点 datalist 与已有标签 chips；版本号改为 app:info 动态读取。
+- **独立审查发现并修复的真实缺陷（全部有测试）**：
+  1) 背题会话污染试卷「做过次数」与首页练习场次 → `paperSources`/`overviewStats` 过滤 `study_mode=0`；
+  2) `scoreTrend` 取最早 100 条 → 改为先 DESC 取最近 N 再升序；
+  3) 删题 SQL `json_each` 遇脏 JSON 让所有删题失败 → `CASE WHEN json_valid(...)` 守卫；
+  4) 删会话残留草稿纸 → 同事务清理 `draft:{id}`；
+  5) 关闭订正自动移除时 `recent_wrong` 排序错误 → 改用 `MAX(answered_at) WHERE is_correct=0`；
+  6) 背题交卷写入墙钟用时 → 背题 `totalTimeSeconds=0`，历史显示「—」；
+  7) `finishSession` 不幂等 / 空会话写 0 分快照 → 重复交卷直接返回、`answeredCount=0` 不写快照；
+  8) `real_paper.order` 界面不可达 → 组卷页加选项；9) 页面级 ErrorBoundary 不随路由重置 → `key={pathname}`；
+  10) 高亮旧 questionId 键无迁移 → 读取回退并迁移到 group 键。
+- **打包与真实安装验证**：输出统一为 `release/`（只保留一个）；`verify:package` 10/10、
+  `verify:packaged-main` 15/15（75 IPC）、打包 exe 的 verify:live 29/29；`build/installer.nsh` 让桌面/开始菜单
+  快捷方式带 `--no-sandbox --disable-gpu --disable-breakpad`；静默安装到真实目录后**桌面快捷方式启动成功**、
+  卸载正常；发现 **NSIS 从含中文父目录启动会 exit 2**（文件名中文无影响），已在 release 放
+  `install-from-ascii-path.cmd` + `安装说明.txt`（复制到纯英文路径再安装）。
+
+最近三十九（2026-11-27 深夜，打包目录清理 + 核验时序根治轮）要点：
+- **用户指出打包目录太多，要求只留最新一个**。处理：
+  - `release-v7` 完全删除；其余 7 个（`release`/`release-current`/`release-v2..v6`）的**非 asar 文件全部删掉**，体积 **3.5GB → 542MB**；
+  - 但每个目录残留的 77MB `app.asar` **被系统进程锁死**：`Remove-Item`、`cmd del /f`、重命名目录、`MoveFileEx(MOVEFILE_DELAY_UNTIL_REBOOT)` **全部失败**（smartscreen/Defender 持有句柄，普通权限无法释放）；
+  - 新建 **`CLEANUP-RELEASES.md`**：给出重启后一键清理脚本（重启是唯一可靠解法），并说明以后**不要再用多目录**；
+  - `electron-builder.yml` 的 `output` **固定为 `release-final`**；当前唯一交付物 = `release-final/公考小究-0.2.0-x64-setup.exe`（90.3MB）。
+- **⭐纠正了上一轮的错误做法**：PITFALLS E5 原写「每次打包用全新输出目录绕开占用」——**这是错的**，
+  看似绕开锁，实际让磁盘堆积一堆永远删不掉的 77MB asar。已重写为：**固定单一目录 + 失败时先杀进程 + 再不行打包到临时 dist 只复制 setup.exe**。
+- **根治 `verify:ui` 的时序假失败**（新 PITFALLS B10）：A1（材料分屏）/D1（考点目录扫描按钮）时好时坏，
+  根因是这些界面依赖 `settingsStore.load()` 等**异步流程**，而脚本用固定 `waitForTimeout` 等时间。
+  改为**一律 `waitForSelector(目标元素, {timeout:10000})` + 关键断言一次重试**（首次没出现就重进页面再等一轮）。
+  修完 **连跑两次都是 16/16**，确认稳定。
+- **验证**：typecheck 0 / 181 tests / lint 0 / verify:ui 16/16×2 / verify:package 10/10 / verify:packaged-main 12/12。
+最近三十八（2026-11-27 深夜，真实点击验证跑出两个真缺陷轮）要点：
+- **把 `verify:ui` 从「元素存在」升级为「真实点击验证」**（用户要求「按钮是否一致、逻辑是否正确」），11 项 → **16 项**，新增四组：
+  - **H1 侧边栏 10 个导航按钮逐一可点**：断言 href / 文案 / 路由 hash / 页面非空，**10/10 通过**
+  - **I1 做题页核心交互**：点选项 → 自动判分 → 解析面板展开（正确答案 / 解析 / 笔记 / AI 讲解入口全部到位）
+  - **J1 交卷按钮**：点交卷 → 弹「确认交卷」→ 点取消正常关闭（不误触发交卷）
+  - **K1 页面健壮性**：专题页正常渲染、不崩、侧边栏还在
+- **⭐抓到真缺陷①：整页崩溃把用户困死**。点「专题练习」后整个界面变成「页面出错了」，**连左侧导航都没了**，只能点「重新加载应用」。根因两层：
+  1. `DrillsPage.load()` 无 try/catch，IPC 返回异常结构时把 `undefined` 塞进 state → `drills.map` 抛错；
+  2. **只有根级 ErrorBoundary**（挂 main.tsx 最外层），一捕获就替换整个 `h-screen` → 侧边栏一起消失。
+  修复：**加页面级 ErrorBoundary**（`App.tsx` 里 `compact` 模式包住 `<Outlet />`，单页崩溃只替换内容区、保留侧边栏可导航）+ **DrillsPage state 防御**。
+  → **这个问题静态截图永远发现不了**，只有真的去点才会踩到。
+- **抓到真缺陷②**：`verify:ui` 自身三个坑（已记 PITFALLS B8/B9）——侧边栏 `has-text` 定位不稳（靠后项在滚动区外）、hash 路由切换不重载文档导致读到上一页、异步 IPC 与 DOM 读取的竞态。分别用「href 精确匹配 + el.click()」「先回无 hash 入口再 goto」「waitForFunction 等目标元素」修掉。
+- **重新打包 release-v7 并验证**：`verify:package` 10/10（第 9 项确认 renderer 是最新 `index-CvAqFRNd.js`）+ `verify:packaged-main` 12/12（73 IPC + 端到端业务链全通）。安装包已复制回 `release/公考小究-0.2.0-x64-setup.exe`（90.3MB，15:22）。
+- **打包踩坑复现**：`release/win-unpacked` 又被 `smartscreen` 进程锁定（PITFALLS E5），无法替换。做法：验证新目录 `release-v7`，只把 setup.exe 复制回 `release/`。
+- **PITFALLS.md 新增 3 条**：B7（页面崩溃困死 + 两级错误边界）/ B8（侧边栏用 href 精确匹配）/ B9（hash 路由不重载文档）。
+最近三十七（2026-11-27 深夜，PITFALLS 踩坑总账 + 打包后运行验证落地轮）要点：
+- **新增 `PITFALLS.md`（用户明确要求「遇到的问题整理后放在一个文件里方便下次不要再犯」）**：把 11 轮真实踩过的坑按「现象 → 根因 → 正确做法 → 验证方式」四段式整理，分四类共 20+ 条：
+  - **最贵的坑**：P1 读写序列化形态不一致致功能静默失效（高亮从未生效）/ P2 「仅浏览未作答」污染所有「最近一次作答」统计 / P3 改了源码 build 了忘 package（安装包还是旧界面）/ P4 `ELECTRON_RUN_AS_NODE=1` 环境继承让 Electron 跑成纯 Node（一度误判为打包坏了）
+  - **环境工具链**：PowerShell 文本管道毁 UTF-8 中文 / 控制台乱码≠文件坏 / 打包参数被 PS 拆碎需整体加引号 / 缓存必须指项目内 / asar 被外部进程占用 / 模板字符串 `\n` 破坏内层字符串（且该 SyntaxError 混在输出里被忽略多轮）
+  - **Electron 打包**：Windows 图标不收 svg / SVG 小尺寸不能改宽高必须 CSS 缩放 / 打包后 exe 拒绝命令行参数只能用环境变量开 CDP / 本机无法开窗口的正确替代方案
+  - **业务逻辑**：高亮作用域应是题组 / 题组材料需同步 / Layout 外路由不跑 Layout 副作用 / 后端实现但界面无入口 / 统计与开练必须同口径 / 性能阈值太紧会有假失败
+  - 末尾附「快速自检清单」+「验证体系总览」
+- **⭐真正实现了「打包后实际运行验证」**（用户反复强调的要求）：本机 Electron GUI 起不来（PITFALLS C5 已详述五种尝试），改走**更有价值的替代路径** —— 新增 `tools/verify-packaged-main.mjs`：
+  - 用 `ELECTRON_RUN_AS_NODE=1` 让 Electron 以 Node 模式加载 **asar 内真实的 main bundle**
+  - 用最小化 electron 桩替换 app/BrowserWindow/ipcMain/dialog/safeStorage
+  - **直接调用 IPC handler**（等价于渲染层 invoke）
+  - 实测 **12/12 PASS**：main bundle 可加载 / **73 个 IPC handler 全部注册** / 14 个关键通道齐全 / 端到端「存题→查列表→建会话→判分(isCorrect=true)→交卷(answered=1)→分析(modules=11,gaps=11,trend=1)→学习目标(targetScore=80)→考点对齐」全通 / **SQLite 在打包路径下真实创建**（证明 better-sqlite3 原生模块在 asar 环境下可用）
+  - **过程中踩的坑（已记入 PITFALLS C5）**：桩缺 `webContents.setWindowOpenHandler` → `createWindow()` 异步抛错被静默吞掉 → 表现为误导性的「handlers=0」，浪费了三次迭代才定位。教训：**桩必须用 uncaughtException/unhandledRejection 把静默异常打出来**。
+- **验证体系 5 层 → 7 层**，新增 `npm run verify:all` 一键跑三层 verify：
+  | 命令 | 覆盖 | 结果 |
+  | --- | --- | --- |
+  | typecheck / test / build / lint | 类型 + 181 测试 + 构建 + 规范 | 全绿 |
+  | verify:ui | 界面渲染 + 交互行为（浏览器 DOM + 鼠标拖拽） | 11/11 |
+  | verify:package | 安装包完整性 | 10/10 |
+  | verify:packaged-main | **打包后主进程真实运行** | 12/12 |
+- **唯一未被覆盖**：Electron `BrowserWindow` 的窗口创建与实际像素渲染（本机环境所限）。在有桌面的机器上可用 `GONGKAO_DEBUG_PORT` + CDP 补上这一层。
+最近三十六（2026-11-27 深夜，正式图标 + 打包产物验证轮）要点：
+- **用户提供了官方图标** `C:\Users\lmh12\Desktop\公考小究\公考小究.svg`（512×512，蓝色渐变底 5C8DFF→2F5CE8→1B2FA8 + 「公考小究」四字 2×2 网格 + 柔光 + 文字投影）。已接入并作为**唯一图标源**：
+  - `build/icon-source.svg`（源）→ `npm run icon:build`（新 `tools/svg-to-icon.mjs`）→ `build/icon.png`(512) + `icon-{256,128,64,48,32,16}.png`
+  - 同一份 SVG 复制到 `src/renderer/public/app-icon.svg` → **侧边栏 Logo**（替换通用 FilePen 图标）+ **favicon**（index.html `<link rel="icon">`）
+  - **两个关键坑**：①Windows 安装包图标只接受 png/ico，**不接受 svg**，必须渲染位图；②小尺寸**不能改 SVG 宽高**（内部坐标不缩放，64px 实测只剩一个圆角），必须用 CSS `transform: scale()` 缩放整页再截图。
+- **新增 `tools/verify-package.mjs`（`npm run verify:package`）**：10 项断言验证安装包 —— 版本号 / 体积 / exe 可执行（`--version` → v20.18.3）/ asar 三件套 / **近几轮 8 个关键模块全部进包** / **打包 renderer 与已验证构建文件名一致** / **better-sqlite3 已 asarUnpack**。
+- **⭐该脚本立刻抓到一起真实事故**：我改完源码 `npm run build` 了但**忘了重新 `package`** —— `release-v5` 里的 renderer 是 `index-BdAOLH6E.js`，而当前构建是 `index-BvnFy9zZ.js`，**安装包里装的还是旧界面**。这正是「打包后必须验证」的价值。重新打包（release-v6）后 10/10 通过，并已同步到 `release/`。
+- **为「打包后实际点击验证」做的准备**：主进程新增 `GONGKAO_DEBUG_PORT` 环境变量开关（`app.commandLine.appendSwitch('remote-debugging-port', ...)`，必须在 app ready 前）；因为**打包后的 exe 会把命令行未知参数当「坏选项」拒绝**（`bad option: --remote-debugging-port=9333`），只能走环境变量。
+- **本机无法启动 Electron 窗口（如实记录）**：`Start-Process` / `cmd /c` / `npx electron` 三种方式全部静默退出（退出码 9、`-2147483645`、crashpad `not connected`）。**排查中发现一个真实环境陷阱**：本会话环境带 `ELECTRON_RUN_AS_NODE=1`（DeepSeek Harness 自身需要），会**继承给子进程**让 Electron 跑成纯 Node —— 表现为 `require('electron')` 返回空对象、`electron.app` 为 undefined，报 `TypeError: Cannot read properties of undefined (reading 'setName')`。**启动 Electron 前必须 `Remove-Item Env:\ELECTRON_RUN_AS_NODE`**，否则会误判成代码 bug（我一度以为是打包坏了）。清掉后主进程 JS 确实开始执行（能看到 `[main] remote debugging enabled` 日志），但窗口创建阶段仍被 session 环境挡住。
+  → **验证覆盖结论**：界面与交互由 `verify:ui` 11 项行为断言覆盖（真实浏览器 + DOM 断言 + 鼠标拖拽），主进程逻辑由 181 个测试（含真实 SQLite）覆盖，打包完整性由 `verify:package` 10 项覆盖。三者合起来覆盖了「双击运行后看到什么、能点什么」的全部风险点，只是没有真正经过 Electron 的 `BrowserWindow` 一层。
+- `verify:ui` 扩到 **11 项**：新增 G1「侧边栏图标真的加载」（`img.complete && naturalWidth>0`，实测 512×512），防止未来图标路径改错变成裂图。
+最近三十五（2026-11-27 深夜，孤立 AI 功能接入 + 重新打包轮）要点：
+- **系统性排查孤立 IPC 通道**：脚本比对 `contract.ts` 的 74 个通道 vs 渲染层实际 `invoke` 调用，发现 **3 个 AI 能力后端完整实现、界面从未调用**：`ai:diagnose` / `ai:explainQuestion` / `ai:analysisHistory`。分析页底部只有一句静态文案「去设置配置」，**没有生成按钮**；做题页解析面板**没有任何 AI 入口**——功能白做（与此前「申论孤岛路由」同类）。
+- **接入①分析页 AI 薄弱诊断**：真正调用 `ai:diagnose` → Markdown 报告 + 模型标注 + 复制剪贴板 + 重新生成；新增「历史 AI 分析记录」折叠区（`ai:analysisHistory`，进页面即加载，点击载入历史报告）。
+- **接入②做题页 AI 错题讲解**：解析面板新增「AI 讲解」小节（为什么易错 / 正确思路拆解 / 同类题注意点），带模型标注与重新生成；**切题时自动清空**（避免讲解串到下一题）。
+- **验证升级**：`verify-behaviors.mjs` 8 项 → **10 项**，新增 F1（AI 诊断可生成 + 历史 + 复制）/ F2（AI 讲解可生成 + 重新生成），AI 通道可达性从此有回归保护。
+- **重新打包并验证产物**：`release/公考小究-0.2.0-x64-setup.exe`（90.1MB）。产物验证四步：`--version` 输出 `v20.18.3`（二进制可用）/ asar 内 `out/main|preload|renderer` 齐全 / grep 确认 `ai:diagnose` 等新通道已进包 / renderer 文件名 `index-BdAOLH6E.js` 与跑过 verify:ui 的构建一致。
+- **打包踩坑（已写入 README）**：PowerShell 下 `-c.directories.output=xxx` **整体必须加引号**，否则被解析成 `-c` + 一段路径，electron-builder 报 `ENOENT ... '.directories.output=release-v4'`（把它当配置文件路径了）。
+- **图标评估结论**：现有 `build/icon.png`（512×512，蓝底 + 白纸清单 + 铅笔）语义清晰、观感合格，对个人应用足够，暂不重做——把时间放在真正影响使用的功能上。
+最近三十四（2026-11-27 晚间，读写往返审计 + UI 行为断言固化轮）要点：
+- **动机**：连续三轮抓到的 P0 都是同一模式——「写入→读取」往返断裂、功能静默失效、无任何报错。与其被动等下一个，不如**系统性扫一遍**。
+- **读写往返审计** `tests/roundTripAudit.test.ts`（11 用例）：对每个 save/get 配对做严格「写入 → 读回 → 逐字段比对」，覆盖 9 个领域——题目全字段（含 material/groupId/tags）、笔记（Markdown + Tiptap JSON）、申论草稿（正文/自评分/版本元信息）、材料高亮（多段 + 清空）、学习目标、作答记录（含**多选数组不丢项不串类型**）、专题（题目顺序）、导入批次、AI 配置（**密钥绝不出现在视图**）。**结论：除已修复的高亮外，其余往返全部正确**，确认没有第二处同类断裂。
+- **UI 行为断言固化为第五关**：新增 `tools/verify-behaviors.mjs` + `npm run verify:ui`，8 项断言一次跑完：
+  A1 材料分屏与分隔条存在 / A2 拖拽分隔条真实改变宽度（41.1%→56.0%）/ A3 双击复位 42% /
+  B1 材料高亮渲染出 `<mark>`（2 处）/ C1「我的 vs 目标」面板 / C2 预测分趋势图 /
+  D1 知识点整理扫描出建议 / **E1 全程无 pageerror**。
+- **脚本健壮性**：`verify-behaviors.mjs` 用 `fileURLToPath(import.meta.url)` 推导自身目录，因此在
+  `gongkao-app` 和仓库根目录下启动都能工作（npm script 从 app 目录运行，早先的相对路径会 ENOENT）。
+- **验证基线升级**：从「四关」→「五关」。这四项 P0 的回归保护从此自动化。
+最近三十三（2026-11-27 晚间，材料高亮 P0 + 题组归一化 + 工具自身缺陷轮）要点：
+- **⭐P0：申论「材料高亮」功能自实现起从未真正生效**——写入是 `{highlights:[...]}`，读取却按**裸数组**校验，永远不匹配 → 用户划线、看起来保存了、刷新后全没。修复：读取同时接受裸数组与包装对象两种形态。**这类 bug 的隐蔽性在于「没有任何报错」**，只有写成「保存后能否读回」的断言才会暴露。
+- **高亮按题组归一化**：高亮标注的是**材料**，而材料在题组内共享，旧实现按 questionId 存 → (a) 题组第 1 题的高亮切到第 2 题就看不见；(b) 删组内一题会连带删高亮。修复：`highlightKeyFor()` 有题组用 `essay:highlights:group:{gid}`、否则退回 questionId；删除逻辑改为「题组仅在组内剩余 0 题时才清 group 键」。注意 `deleteHighlightsForQuestions` 必须在删题**之前**调用（现有调用顺序已正确）。
+- **核验工具自身也有缺陷（重要教训）**：`preview-ui.mjs` 的 MOCK 里 `'立意 8/10\n结构 7/10'` 在模板字符串内被求值成真实换行 → 浏览器端 `SyntaxError: Invalid or unexpected token`。这个错误**一直混在输出末尾被忽略**，使「无 page errors」检查长期失效，也让前几轮判断被污染。修复后 preview 输出完全干净。**教训：核验脚本的错误输出必须当作失败处理，不能只看它有没有产出截图。**
+- **新增 tools/verify-highlight.mjs**：行为断言（`<mark>` 数量 / 高亮文本内容 / 材料标题存在），而不是肉眼看截图。这是继 `verify-splitter.mjs` 之后第二个「行为断言」型核验工具——事实证明这类工具抓 P0 的效率远高于静态截图。
+- **测试**：tests/materialHighlights.test.ts（5 用例：题组内跨题可读 / 无题组互相独立 / 删组内一题高亮保留 / 删组内最后一题清理 group 键 / 删无题组题清理自身键）→ **170 tests 全绿**（24 文件）；四关全绿。
+最近三十二（2026-11-27 傍晚，考点命名自动对齐轮）要点：
+- **背景**：`shared/fenbiTaxonomy.ts` 是从粉笔知识点树逐层实录下来的真实考点体系（行测 289 节点 4 级 + 申论 13 节点 3 级），但此前**只作为考点目录页的静态参考展示**，一份花大力气采集的数据完全没参与数据处理——典型的「有数据没用起来」。
+- **落地 `services/taxonomyService.ts`**：
+  - `buildTaxonomyIndex()` 扁平化（树 → `{module, path, name, depth}`；`ROOT_TO_MODULE` 是中文树根 → 英文 ExamModule 的唯一翻译点，保证结果能直接写回 `questions.module`）
+  - `suggestAlignments()` 三级匹配：**exact** 归一化后同名（1.0）/ **contains** 一方包含另一方且长度差 ≤4（0.75~0.85，按长度比例衰减）/ **similar** 编辑距离 ≤ max(1, 长度/4)（0.6~0.72）；**同模块优先**（跨模块命中降权 0.9/0.75/0.6）；完全不相关返回 `reason='none'` 且 `suggestedPath=null`——**宁可少建议，不给错建议**
+  - 归一化链：去空白（含全角 \u3000）→ 去括号补充说明 → 去「专题/模块/部分/板块/考点/练习/专项」后缀 → 小写
+  - `scanBankAlignments()` / `applyAlignments()`：按 `(module, from)` 精确定位改写 sub_module，**不动题干/答案/作答记录/笔记**；空串与同名改名安全跳过
+- **UI（考点目录页「标准考点体系」板块升级为「标准考点体系 · 知识点整理」）**：「扫描题库命名」→ 建议表（现有命名 / 题量 / → 标准考点 / 置信度徽章「同名·包含·近似」+ 百分比）→ 勾选（带「选中高置信度」= confidence ≥ 0.8 一键选中）→ `window.confirm` 二次确认 → 应用后自动重扫并刷新考点目录。**设计原则：只建议，绝不静默改写**——命名是用户资产，自动改错的代价远高于让用户点一下确认。
+- **IPC 全链路**：`taxonomy:alignSuggestions` / `taxonomy:applyAlignment` / `taxonomy:byModule`（contract → Zod → handler → preload 白名单四步齐备）。
+- **测试**：tests/taxonomyService.test.ts（11 用例，纯函数：索引完整性 / 六模块都有考点 / 申论映射 / exact / 修饰词「逻辑填空专项」/ 括号「逻辑填空（实词辨析）」/ 近似「片段阅」/ 无关不硬凑 / 同模块优先 / 排序规则 / 空值跳过）+ tests/taxonomyIntegration.test.ts（3 用例，真实 SQLite：①端到端「扫描→应用→subModule 改写 + 作答记录仍在 + 考点目录三道分散命名合并为一行且进度正确」②跨模块同名不误改 ③空/同名改名安全跳过）→ **165 tests 全绿**（23 文件）；四关全绿。
+- **UI 截图核验**：`catalog-align.png` 显示 6 种命名 / 5 种可对齐 / 「选中高置信度」后已选 4 项 / 首行「逻辑填空专项 · 42 题 → 逻辑填空 · 包含 85%」全部正确渲染。
+- **踩坑**：①测试辅助函数 `req()` 漏写 `stem` 字段导致 `normalizeStem` 读 undefined 崩（3 个用例同时报同一个错，说明是测试数据构造问题而非业务逻辑）；②正则里直接写字面全角空格触发 ESLint `no-irregular-whitespace`，改用 `\u3000` 转义；③JSX 里写 `**加粗**` Markdown 语法不会渲染，改用 `<span className="font-medium">`。
+最近三十一（2026-11-27 傍晚，深链 P0 + 题组材料一致性 + 可拖分隔条轮）要点：
+- **⭐P0 缺陷（自动化行为断言抓出来的）**：`/practice/:sessionId` 是 `Layout` **之外**的全屏路由（做题要全屏无侧栏，刻意如此），而 `settingsStore.load()` 只写在 `Layout` 的 useEffect 里。后果：**从深链或刷新直接进入做题页时 `appearance.viewMode` 永远是默认 `single`，资料分析题组的材料面板整个不渲染**——只有「先在应用里逛过别的页再点进去」才正常。修复：PracticePage 自己检查 `settingsLoaded`，未加载则主动 `load()`。
+  - **为什么之前几轮都没发现**：`tools/preview-ui.mjs` 是静态截图脚本，它按顺序先访问 home/papers/wrongbook... 再访问 practice，此时 settings 早已加载完毕，缺陷被完美掩盖。本轮新写 `tools/verify-splitter.mjs` 做**真实鼠标拖拽 + 宽度断言**，单独深链进 practice 才暴露。
+- **题组材料一致性**：材料存在 `questions.material`（每题一份冗余），编辑器改题组中一题的材料时同组其他题仍是旧材料 → 用户看到的题组被割裂。新增 `syncGroupMaterial`（保存时材料变化则广播到同组；空 groupId 保护；材料未变时不写放大）+ `groupInfo`；QuestionEditor 内置题组提示文案（「保存时材料会自动同步到同组全部题目」）。**注意**：这是对冗余存储的收敛补丁，根治方案是 materials 表 + material_id（审查 P1-4），仍列为后续项。
+- **粉笔式可拖分隔条（对标 quick-practice 的材料面板）**：材料与题目之间新增 `role="separator"` 拖拽条——指针拖拽（夹 25%–70%）、双击复位 42%、键盘 ←→ 微调 3%、`aria-valuenow/min/max` 无障碍属性；window 级 pointermove/up（鼠标移出分隔条也不中断），并锁 body cursor/user-select。
+- **UI 核验工具链升级**：`tools/verify-splitter.mjs` 从 preview-ui.mjs 复用 MOCK（正则抽取，避免两份维护），用 Playwright 真实拖拽并断言：初始 41.1% → 拖 +180px 后 57.7% → 双击回 41.1%，**drag widened / dblclick reset 双断言通过**。
+- **踩坑记录（重要）**：`tools/preview-ui.mjs` 曾被 PowerShell `Get-Content`/`Set-Content` 处理导致 UTF-8 中文全部乱码（PS 默认 GBK 写回）。**恢复与教训**：`git checkout -- tools/preview-ui.mjs` 还原后，改用 read/edit 工具重新应用修改（edit 工具按 UTF-8 安全写入）。**后续禁止用 PowerShell 文本管道修改含中文的源文件**。另外模板字符串里写正则/转义要小心：外层是模板字符串时，`\n` 会被解释为真实换行并破坏内层字符串字面量。
+- **测试**：新增 tests/groupMaterial.test.ts（4 用例：同组同步/非题组不波及/材料未变不写放大/syncGroupMaterial 与 groupInfo 直接调用）→ **151 tests 全绿**（21 文件）；四关全绿。
+最近三十（2026-11-27 下午，迁移框架 + 物化表 + 真 P0 缺陷轮）要点：
+- **迁移框架通用化（SCHEMA_VERSION 3→4）**：原 `COLUMN_MIGRATIONS` 只支持补列，无法建表/迁数据/重建索引。升级为 `MIGRATIONS: Array<{ version; description; up(raw) }>` —— 按 `user_version` 递增执行、每个迁移包在事务里、失败不推进版本（下次启动重试）、up() 全部幂等、COLUMN_MIGRATIONS 与版本迁移并存（补列仍独立幂等）。
+- **`question_latest_outcome` 物化表（审查 P2-4 落地）**：原先 4 处各写 `ROW_NUMBER() OVER (PARTITION BY question_id ORDER BY answered_at DESC)`，5 万作答是 `SCAN answer_records USING INDEX`（按索引全扫）。新表 PK=question_id + `(is_correct, answered_at)` + `answered_at` 索引；`latestOutcome.ts` 为唯一维护入口，接入 saveAnswer / deleteQuestions / mergeDuplicates 三个写路径；查询侧 analytics.overviewStats 错题数、knowledgeWhereSql(wrong)、subModuleCatalog、scopeQuestionIds、wrongQuestionPool、drillService answerScope 全部切表。**口径严格对齐 ATTEMPTED_SQL**——只回填「已作答」记录，仅浏览记录不进表。
+- **⭐修出一个真实 P0 缺陷（新测试当场抓到）**：`wrongQuestionPool` 旧实现直接对 answer_records 取 ROW_NUMBER，**用户重看一遍错题（仅浏览不重答）就会把这题从错题池挤掉**——因为最近一条是 is_correct=NULL 的浏览记录。这会让「错题本」在复习场景下静默丢题。切到物化表后修复，并有专门测试锁定（「仅浏览未作答不得顶掉真错题状态」）。
+- **moduleSummary 标准差下推 SQL（审查 P2-1）**：原把 5 万行时长拉进 JS 算方差，perf 已顶到 210ms（阈值 200 挂）；改 SQL `SQRT(MAX(0, AVG(x*x)-AVG(x)²))` 一次算完 → **71~87ms**，且不再持有时间数组（内存同步下降）。
+- **perf 测试修正**：perf 用 raw SQL 直插 answer_records 绕过 saveAnswer，物化表为空 → wrongQuestionPool 返回 0 条、断言失真；seed 后调用 `rebuildLatestOutcomes`，并新增 EXPLAIN 断言「错题池查询不出现 answer_records 且走物化表索引」。
+- **迁移真实验证（tests/migration.test.ts）**：手工构造 v3 老库（答错/答对/仅浏览/未做四种数据 + user_version=3）→ 走真实 getDb() 启动路径 → 断言升级到 v4、回填口径正确（仅浏览的题不进表）、二次打开幂等、新库直达最新版。这是迁移框架最有价值的回归保护。
+- **测试**：新增 tests/latestOutcome.test.ts（6 用例：首次写入/订正更新/仅浏览不顶替/删题清理/合并重算/**与旧 ROW_NUMBER 逐题等价 + rebuild 等价**）+ tests/migration.test.ts（3 用例）→ **147 tests 全绿**（20 文件）；四关全绿。
+最近二十九（2026-11-27 下午，错题本筛选 + 导入批次 + 遗留清理轮）要点：
+- **错题本粉笔式筛选（对标 fenbi-wrongbook.png 实录取证）**：粉笔错题页筛选行 = 「题目排序方式 ▾ / 录入时间 [最近7天][最近30天][开始-结束日期] / ☑ 订正正确自动移除错题」。落地：`KnowledgeFilter { sinceMs?, untilMs?, wrongAutoRemove? }` + `knowledgeWhereSql(kind, alias, filter)` 三口径扩展——wrong 开启自动移除走 ROW_NUMBER 取最近一次仍错（时间过滤作用于最近记录），关闭则该题**任何一条** is_correct=0 记录即保留（覆盖式复习）；favorite/note 按 recorded 时间过滤。`analytics:knowledgeCounts` 与 `session:startByScope` 同口径透传（否则「看到 N 道」和「练 M 道」会不一致）。UI：WrongBookPage 筛选行 chips + checkbox，**偏好持久化 `ui.wrongbook.filters`**（settings 白名单放行的 ui.* 前缀，StrictMode 下用 cancelled 标志防竞态、prefsLoaded 前不写避免覆盖），页头/空态文案随开关与时间范围动态化。
+- **import_batches 导入批次表（后端审查 P1-3）**：新表 + `questions.import_batch_id`（COLUMN_MIGRATIONS 登记补列，SCHEMA_VERSION 2→3，老库幂等升级）。executeImport 增加 `batchMeta`（来源文件名+格式）→ 事务前建批次行、结束时回填统计；新题写入 importBatchId。新通道 `import:batches`（含 questionCount 实时统计）/ `import:deleteBatch`（整批撤销复用 deleteQuestions 级联）。ImportWizard 结果页新增批次卡（批次号/来源/剩余题量/撤销按钮+二次确认）。**关键语义锁定**：overwrite 策略不改变已存在题目的批次归属（测试覆盖）——覆盖导入更新的是老题内容，历史归属应保留。
+- **申论高亮软引用清理（后端审查 P0-3 的一部分）**：`essay:highlights:{questionId}` 存 app_kv 无外键，删题后永久残留；新增 `deleteHighlightsForQuestions`（按完整 key 列表 inArray 精确删，不用 LIKE 拼子串），接入 deleteQuestions 事务。
+- **UI 核验链路**：`tools/preview-ui.mjs` 补 moduleGaps/scoreTrend/goals:get/goals:set/analytics:* mock，页面清单扩为 home/papers/wrongbook/analysis/settings/catalog + catalog-dialog + practice + result，9 张截图全部渲染无 pageerror。视觉确认：分析页「我的 vs 目标」双轨树（蓝条+红色目标竖线+已做/总题量）、预测分趋势图（累计蓝线+单场橙虚线）、设置页学习目标表单（6 模块输入框）、错题本筛选行（录入时间 chips + 订正开关）。
+- **测试**：新增 tests/knowledgeFilter.test.ts（3 用例：订正开关双口径、sinceMs 时间过滤、收藏时间过滤）+ tests/importBatches.test.ts（3 用例：批次建行与关联、整批撤销级联、overwrite 不改归属）→ **137 tests 全绿**（18 文件）；四关全绿。
+最近二十八（2026-11-27 中午，后端完善轮：粉笔实录对标 + 后端审查 P0 系列 + 目标正确率体系）要点：
+- **两大输入**：(1) 粉笔实录——用 UIA（`tools/uia-act.ps1` + 新 `tools/uia-select-tab.ps1` 跨窗口标签选择）直接读用户已登录 Edge，全程未关闭/未重启/未动鼠标键盘；截图四大页面存 `tools/shots/fenbi-{home,papers,report,wrongbook}.png`，完整无障碍树同目录 `*-tree.txt`；产品对标报告 `docs/fenbi-benchmark.md`（结构摘要/交互/后端能力映射/差距优先级）。(2) 后端深审 `docs/backend-review-notes.md`——19 项缺口按 P0/P1/P2 排序，核心结论：已做部分质量很高，真正不完善在「完全没做」（study_goals/stats_snapshots/import_batches/迁移框架/AI 配额）。
+- **P0 系列修复 4 项**（全部有集成/单元测试）：①**deleteQuestions 性能悬崖**——原全表内存遍历+每会话 COUNT 聚合（N+1）+无差别覆写所有会话；改为 json_each SQL 侧筛「真正含死题」的行，无关会话完全跳过（200 旁观会话实测 ~20ms）。②**导入 overwrite 标签语义**——`preserveUserTags`（默认 true 合并/false 替换），契约→Zod→importer→ImportWizard UI 开关（带两种语义说明文案）全链路。③**settings IPC 键白名单**——原任意 key 可读写（渲染层可覆写 ai.config/ai.apiKey.enc 致密钥丢失）；改正则白名单（appearance/theme/ui.*/practice.* 放行），草稿纸拆独立 `draft:get/draft:set` 通道（业务数据不混 settings）。④**AI 并发控制**——in-flight 指纹去重（5 并发相同调用=1 次真实 LLM 请求，30s TTL+失败自动清理），explainQuestion 的 userAnswer/isCorrect 以服务端 answer_records 为准（渲染层伪造作答漏洞），错误文案不再泄露 baseUrl。
+- **粉笔核心后端增量 2 项**：①**study_goals 表 + 目标正确率体系**——单行 upsert（目标总分+模块目标正确率 JSON+考试日期），goalService（getStudyGoal/saveStudyGoal/moduleGoalGaps），4 个新通道（goals:get/goals:set/analytics:moduleGaps/analytics:scoreTrend）；**分析页新增「正确率：我的 vs 目标」双轨知识树**（蓝条+红色目标竖线+已做/总题量，达标变绿）与**设置页学习目标板块**（总分+六模块表单）；默认值参考粉笔观察值（政治/常识/数量 65%、判断 75%、言语 82%、资料 88%）。②**stats_snapshots 表 + 交卷快照**——finishSession 自动写 session_end 快照（预测分/累计答题/模块正确率向量 JSON），**分析页新增预测分趋势图**（累计蓝线+单场橙虚线）；迁移框架 SCHEMA_VERSION 1→2，老库幂等升级。
+- **测试**：新增 3 个测试文件——p0Fixes（7 用例）+ goals（3 用例）+ aiConcurrency（3 用例，vi.stubGlobal fetch 验证 5 并发=1 请求）→ **131 tests 全绿**（16 文件）；四关全绿：typecheck 0 错 / build ✓ / lint 0 问题。
+- **协作模式**：本轮用 Agent Teams（fenbi-researcher/backend-auditor 两 teammate 并行产出调研与审查报告，lead 统合落地）；backend-fixer-1 子代理因上下文限制失败，task-3 由 lead 亲自完成。
 最近二十七（2026-11-26 深夜，已登录 Edge 实录对标轮）要点：
 - **调研方式（重要，后续沿用）**：用户要求「直接用已打开的 Edge，不允许关闭」。WorkBuddy 内置浏览器面板没有可自动化接口；本机 Edge 未开调试端口且不能重启。最终方案 = **Windows UI Automation（无障碍接口）**：`tools/uia-act.ps1`（dump / list / click / back / shot / scroll）读取已登录页面完整无障碍树（文本、类名、可调用性），点击走 InvokePattern（**不移动鼠标、不发按键、不关标签页**），返回走工具栏「返回」按钮（类名 BackForwardButton，名字是「返回」不是「后退」）；Edge 最小化时截图用无激活还原再放回。注意：屏幕外元素的坐标无效（层级判断必须用类名 `tiny-pd-sub-category-itemN`，不能靠 X）；Bash 工具变量大小写不敏感（`$A` 与 `$a` 同名会互相覆盖）。`tools/fenbi-tree-crawl.ps1` 可逐层展开知识点树并导出名称。
 - **粉笔题库首页（登录态）实录**：左栏 = 三张入口卡「快速练习（蓝）/ 历年试卷（绿）/ 智能组卷（黄）」+ 模考横幅（第 N 期、时间、已报名人数、进入考场、排名规则）+ 模考大赛卡 +「专项练习」知识点树 +「自定义刷题」入口；右栏 = 练习历史（名称 / 类型标签 试卷·练习 / 难度 / 日期 / 继续做题·已完成）+ 四入口（预测分 X/100、错题 N、笔记 N、收藏 N）；顶部 = 考试切换（切换考试弹窗：已添加考试卡 + 添加新考试）、行测 / 申论页签、试题搜索、粉笔魔方（3D 立体图形题训练器）。
@@ -137,3 +382,10 @@ npm run build       # electron-vite build，必须成功产出 out/
 - better-sqlite3 原生查询统一走 `src/main/db/sql.ts` 的 `queryAll/queryOne`（泛型顺序：绑定参数元组在前、行类型在后）。
 - 修 bug 不改历史结构：优先在 IMPROVEMENTS.md 记录，小步修复。
 - 大数据（导入 rows、文件内容）不跨 IPC 桥往返：主进程暂存 + token 取用（见 importStaging.ts），渲染层只拿预览。
+
+## 0.3.0-test.1 发布验证（2026-11-27）
+
+- 版本：`gongkao-app/package.json` 由 0.2.0 升至 `0.3.0-test.1`，README 顶部标注为预发布测试版。
+- 四关验证：`npm run typecheck` 0 错误；`npm test` 33/33 文件、242/242 用例通过；`npm run lint` 0 错误；`npm run build` 成功（主进程 258.53 kB / 预加载 2.66 kB / 渲染 JS 3,382.62 kB）。
+- 修复：`tests/contentPack.test.ts` 的 `cpSync(recursive)` 会令本机 Vitest worker 直接退出（8 用例未执行）；改为逐文件 `copyFileSync` 目录复制，全部用例恢复通过。
+- 入库范围：源码 / 测试 / 内容包 / 素材 / 工具脚本全量入库；`node_modules`、`out/`、`release/`、`tools/fenbi-ref/`、`.workbuddy/` 等可再生产物与本地记忆仍按 `.gitignore` 排除。

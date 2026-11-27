@@ -47,6 +47,8 @@ export function ComposePage(): JSX.Element {
   const [searchParams] = useSearchParams();
   const preModule = searchParams.get('module');
   const [mode, setMode] = useState<Mode>('module_balance');
+  // 背题模式：只浏览题目与答案，不判分、不记录作答（与粉笔「做题 / 背题」对齐）
+  const [studyMode, setStudyMode] = useState(false);
   const [moduleCounts, setModuleCounts] = useState<Record<string, number>>(
     preModule !== null && preModule !== '' ? { [preModule]: 10 } : { verbal: 10 }
   );
@@ -60,6 +62,8 @@ export function ComposePage(): JSX.Element {
   const [source, setSource] = useState('');
   const [sources, setSources] = useState<string[]>([]);
   const [realExtract, setRealExtract] = useState<'full' | 'byType' | 'byModule'>('full');
+  // 真题卷整卷抽取的题目顺序：默认按卷面模块顺序（粉笔整卷体验），可切随机
+  const [realOrder, setRealOrder] = useState<'module' | 'shuffle'>('module');
   const [typeCounts, setTypeCounts] = useState<Record<string, number>>({});
   const [duration, setDuration] = useState('');
   const [preview, setPreview] = useState<ComposeResult | null>(null);
@@ -110,7 +114,14 @@ export function ComposePage(): JSX.Element {
           seed: seedNum
         };
       case 'real_paper': {
-        const base = { mode, source, excludeRecentDays: Number.isFinite(days) ? days : 0, seed: seedNum };
+        const base = {
+          mode,
+          source,
+          // 整卷抽取按用户选择分节/洗牌；按题型/按模块抽取的顺序由配置本身决定
+          order: realExtract === 'full' ? realOrder : undefined,
+          excludeRecentDays: Number.isFinite(days) ? days : 0,
+          seed: seedNum
+        };
         if (realExtract === 'byType') {
           const byType: Record<string, number> = {};
           for (const [t, c] of Object.entries(typeCounts)) {
@@ -186,14 +197,15 @@ export function ComposePage(): JSX.Element {
     setBusy(true);
     try {
       const config = await buildServerConfig();
-      const minutes = duration === '' ? undefined : Number.parseInt(duration, 10);
+      const minutes = studyMode || duration === '' ? undefined : Number.parseInt(duration, 10);
       const durationSeconds =
         minutes !== undefined && Number.isFinite(minutes) && minutes > 0
           ? minutes * 60
           : undefined;
       const res = await invoke('paper:composeAndStart', {
         ...config,
-        durationSeconds
+        durationSeconds,
+        studyMode
       });
       navigate(`/practice/${res.sessionId}`);
     } catch (e) {
@@ -232,6 +244,34 @@ export function ComposePage(): JSX.Element {
         </div>
 
           <div className="mt-4 space-y-3">
+          {/* 出题模式：做题（默认）/ 背题（直接展示答案与解析，不判分、不计时） */}
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <span className="w-20 shrink-0">出题模式</span>
+            <div className="flex gap-2" role="group" aria-label="出题模式">
+              <button
+                type="button"
+                aria-pressed={!studyMode}
+                className={`chip px-4 py-1.5 ${!studyMode ? 'border-blue-500 bg-blue-50 text-blue-600 dark:bg-blue-900/40' : 'border-slate-300 text-slate-500 dark:border-slate-600'}`}
+                onClick={() => setStudyMode(false)}
+              >
+                做题
+              </button>
+              <button
+                type="button"
+                aria-pressed={studyMode}
+                className={`chip px-4 py-1.5 ${studyMode ? 'border-blue-500 bg-blue-50 text-blue-600 dark:bg-blue-900/40' : 'border-slate-300 text-slate-500 dark:border-slate-600'}`}
+                onClick={() => setStudyMode(true)}
+              >
+                背题
+              </button>
+            </div>
+            <span className="text-xs text-slate-400">
+              {studyMode
+                ? '直接展示正确答案与解析，不判分、不计时、不记录作答'
+                : '按正常做题流程作答、判分并记录统计'}
+            </span>
+          </div>
+
           {/* 出题年份（对标粉笔自定义刷题面板；对按模块 / 难度 / 弱项模式生效） */}
           {(mode === 'module_balance' || mode === 'difficulty_gradient' || mode === 'weakness') && (
             <div className="flex items-center gap-3 text-sm">
@@ -413,6 +453,31 @@ export function ComposePage(): JSX.Element {
                   ))}
                 </div>
               </div>
+              {realExtract === 'full' && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="w-20 shrink-0">题目顺序</span>
+                  <div className="flex gap-2">
+                    {(
+                      [
+                        ['module', '按卷面顺序'],
+                        ['shuffle', '随机顺序']
+                      ] as const
+                    ).map(([v, label]) => (
+                      <button
+                        key={v}
+                        type="button"
+                        className={`chip ${realOrder === v ? 'border-blue-500 text-blue-600' : 'border-slate-300'}`}
+                        onClick={() => setRealOrder(v)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="text-xs text-slate-400">
+                    按卷面顺序：政治理论 → 常识 → 言语 → 数量 → 判断 → 资料（节内随机）
+                  </span>
+                </div>
+              )}
               {realExtract === 'byType' && (
                 <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
                   {QUESTION_TYPES.map((t) => (
@@ -486,16 +551,19 @@ export function ComposePage(): JSX.Element {
                 onChange={(e) => setSeed(e.target.value.replace(/\D/g, ''))}
               />
             </label>
-            <label className="flex items-center gap-2">
-              <span className="text-slate-500">倒计时</span>
-              <input
-                className="input w-24"
-                placeholder="分钟"
-                value={duration}
-                onChange={(e) => setDuration(e.target.value.replace(/\D/g, ''))}
-              />
-              <span className="text-xs text-slate-400">（留空正计时；最低 2 分钟）</span>
-            </label>
+            {!studyMode && (
+              <label className="flex items-center gap-2">
+                <span className="text-slate-500">倒计时</span>
+                <input
+                  className="input w-24"
+                  placeholder="分钟"
+                  value={duration}
+                  onChange={(e) => setDuration(e.target.value.replace(/\D/g, ''))}
+                />
+                <span className="text-xs text-slate-400">（留空正计时；最低 2 分钟）</span>
+              </label>
+            )}
+            {studyMode && <span className="text-xs text-slate-400">背题模式不计时</span>}
           </div>
         </div>
       </div>
@@ -545,7 +613,7 @@ export function ComposePage(): JSX.Element {
           预览组卷
         </button>
         <button type="button" className="btn-primary" disabled={busy} onClick={() => void doStart()}>
-          直接开始练习
+          {studyMode ? '开始背题' : '直接开始练习'}
         </button>
       </div>
     </div>

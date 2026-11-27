@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="公考小究">
+  <defs>
+    <!-- 背景渐变：明亮蓝 → 深邃蓝 -->
+    <linearGradient id="bgGradient" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%"   stop-color="#5C8DFF"/>
+      <stop offset="50%"  stop-color="#2F5CE8"/>
+      <stop offset="100%" stop-color="#1B2FA8"/>
+    </linearGradient>
+
+    <!-- 顶部柔光 -->
+    <radialGradient id="glow" cx="50%" cy="0%" r="78%">
+      <stop offset="0%"   stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- 文字投影，增加层次 -->
+    <filter id="textShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="5" stdDeviation="7" flood-color="#0A1B66" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+
+  <!-- 圆角方形底 -->
+  <rect width="512" height="512" rx="116" ry="116" fill="url(#bgGradient)"/>
+  <rect width="512" height="512" rx="116" ry="116" fill="url(#glow)"/>
+
+  <!-- 四个字：2×2 网格 -->
+  <g filter="url(#textShadow)"
+     fill="#FFFFFF"
+     font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Source Han Sans SC','Noto Sans SC',sans-serif"
+     font-weight="700"
+     font-size="176"
+     text-anchor="middle">
+    <text x="172" y="234">公</text>
+    <text x="340" y="234">考</text>
+    <text x="172" y="410">小</text>
+    <text x="340" y="410">究</text>
+  </g>
+</svg>

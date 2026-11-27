@@ -2,17 +2,49 @@
  * routes/PapersPage.tsx — 历年试卷（对标粉笔题库「历年试卷」）。
  *
  * 按题目来源（source = 年份 + 地区 + 试卷名）聚合成一张张试卷：
- * 行内展示 题量 / 平均难度 / 模块构成 / 做过几次 / 最高分，右侧是「开始练习 / 继续做题 / 查看报告」。
+ * 顶部「推荐 / 国考 / 省考 …」分类胶囊（客户端归类，不改后端），
+ * 行内展示 难度 / 题量 / 做过几次 / 最高分，右侧是状态胶囊与「开始练习 / 继续做题 / 查看报告」。
  * 整卷开练不抽样、不洗牌，按行测模块顺序排列；同卷可反复练习，历史记录保留。
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Play, Search } from 'lucide-react';
 import { invoke } from '@renderer/lib/ipc';
-import type { ExamModule, PaperSourceSummary } from '@shared/types';
+import type { PaperSourceSummary } from '@shared/types';
 import { EXAM_MODULE_LABELS, EXAM_MODULES } from '@shared/types';
 
 const PAGE_SIZE = 10;
+
+/** 粉笔式分类：推荐 = 全部；其余由 source 名称在客户端归类 */
+const CATEGORIES = ['推荐', '国考', '国考模拟', '省考', '省考模拟', '事业单位', '选调', '市考', '其他'] as const;
+type PaperCategory = (typeof CATEGORIES)[number];
+type SourceCategory = Exclude<PaperCategory, '推荐'>;
+
+/**
+ * source 归类规则（按优先级匹配，先判「模拟」再落到具体考试）：
+ * 国考 / 国家公务员 → 国考（含模拟 → 国考模拟）；
+ * 省考 / 联考 → 省考（含模拟 → 省考模拟）；
+ * 事业单位 → 事业单位；选调 → 选调；市考 / 深圳市考 / 广州市考 → 市考；其余 → 其他。
+ */
+function categorize(source: string): SourceCategory {
+  const mock = source.includes('模拟');
+  if (source.includes('国考') || source.includes('国家公务员')) return mock ? '国考模拟' : '国考';
+  if (source.includes('省考') || source.includes('联考')) return mock ? '省考模拟' : '省考';
+  if (source.includes('事业单位')) return '事业单位';
+  if (source.includes('选调')) return '选调';
+  if (source.includes('市考') || source.includes('深圳市考') || source.includes('广州市考')) return '市考';
+  return '其他';
+}
+
+type PaperStatus = 'new' | 'unfinished' | 'done';
+
+const STATUS_META: Readonly<Record<PaperStatus, { label: string; cls: string }>> = {
+  new: { label: '未完成', cls: 'bg-orange-50 text-orange-500 dark:bg-orange-900/30 dark:text-orange-300' },
+  unfinished: { label: '进行中', cls: 'bg-blue-50 text-[#4775FE] dark:bg-blue-900/40 dark:text-blue-300' },
+  done: { label: '已完成', cls: 'bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300' }
+};
+
+const MODULE_ORDER_TEXT = EXAM_MODULES.map((m) => EXAM_MODULE_LABELS[m]).join(' → ');
 
 function yearOf(p: PaperSourceSummary): number | null {
   if (p.year !== null) return p.year;
@@ -25,10 +57,13 @@ export function PapersPage(): JSX.Element {
   const [papers, setPapers] = useState<PaperSourceSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [category, setCategory] = useState<PaperCategory>('推荐');
   const [year, setYear] = useState<number | 'all'>('all');
   const [keyword, setKeyword] = useState('');
   const [page, setPage] = useState(1);
   const [busySource, setBusySource] = useState<string | null>(null);
+  // 背题模式：整卷直接展示答案与解析，不判分、不记录作答
+  const [studyMode, setStudyMode] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -52,23 +87,45 @@ export function PapersPage(): JSX.Element {
     [papers]
   );
 
+  /** 各分类数量（推荐 = 全部）；空分类不展示，避免出现点了没结果的胶囊 */
+  const categoryCounts = useMemo(() => {
+    const map = new Map<PaperCategory, number>();
+    for (const p of papers) {
+      const c = categorize(p.source);
+      map.set(c, (map.get(c) ?? 0) + 1);
+    }
+    map.set('推荐', papers.length);
+    return map;
+  }, [papers]);
+
+  const categories = useMemo(
+    () => CATEGORIES.filter((c) => c === '推荐' || (categoryCounts.get(c) ?? 0) > 0),
+    [categoryCounts]
+  );
+
   const visible = useMemo(() => {
     const k = keyword.trim().toLowerCase();
     return papers.filter((p) => {
+      if (category !== '推荐' && categorize(p.source) !== category) return false;
       if (year !== 'all' && yearOf(p) !== year) return false;
       if (k !== '' && !p.source.toLowerCase().includes(k)) return false;
       return true;
     });
-  }, [papers, year, keyword]);
+  }, [papers, category, year, keyword]);
 
   const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   const pageItems = visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  const selectCategory = (c: PaperCategory): void => {
+    setCategory(c);
+    setPage(1);
+  };
 
   const start = async (source: string): Promise<void> => {
     setError(null);
     setBusySource(source);
     try {
-      const res = await invoke('paper:startSource', { source });
+      const res = await invoke('paper:startSource', { source, studyMode });
       navigate(`/practice/${res.sessionId}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -79,11 +136,35 @@ export function PapersPage(): JSX.Element {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-6">
-      <header>
-        <h1 className="text-2xl font-bold">历年试卷</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          按题目来源整理成卷，整卷练习不抽样；做过几次、最高多少分都会记在这里。
-        </p>
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold" title={`模块顺序：${MODULE_ORDER_TEXT}`}>
+            历年试卷
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            按题目来源整理成卷，整卷练习不抽样；做过几次、最高多少分都会记在这里。
+          </p>
+          {studyMode && (
+            <p className="mt-1 text-xs text-blue-600 dark:text-blue-300">
+              背题模式：整卷直接展示正确答案与解析，不记录作答、不影响正确率与错题本。
+            </p>
+          )}
+        </div>
+        <label
+          className={`flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-sm transition-colors ${
+            studyMode
+              ? 'border-blue-500 bg-blue-50 font-medium text-blue-700 dark:border-blue-500 dark:bg-blue-900/40 dark:text-blue-300'
+              : 'border-slate-300 text-slate-600 dark:border-slate-600 dark:text-slate-300'
+          }`}
+          title="开启后，开始练习将以背题模式打开：直接显示答案与解析，不记录作答"
+        >
+          <input
+            type="checkbox"
+            checked={studyMode}
+            onChange={(e) => setStudyMode(e.target.checked)}
+          />
+          背题模式
+        </label>
       </header>
 
       {error !== null && (
@@ -92,43 +173,57 @@ export function PapersPage(): JSX.Element {
         </div>
       )}
 
-      {/* 年份筛选 + 搜索 */}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            setYear('all');
-            setPage(1);
-          }}
-          className={`chip px-3 py-1.5 ${year === 'all' ? 'border-[#4775FE] bg-blue-50 font-medium text-[#4775FE] dark:bg-blue-900/40' : 'border-slate-300 text-slate-600 dark:border-slate-600 dark:text-slate-300'}`}
-        >
-          全部年份
-        </button>
-        {years.map((y) => (
-          <button
-            key={y}
-            type="button"
-            onClick={() => {
-              setYear(y);
+      {/* 分类胶囊 + 年份 / 搜索 */}
+      <section className="card overflow-hidden">
+        <div className="flex flex-wrap items-center gap-1 px-4 py-3">
+          {categories.map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => selectCategory(c)}
+              className={`rounded-full px-3 py-1 text-sm transition-colors ${
+                category === c
+                  ? 'bg-[#4775FE] font-medium text-white'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'
+              }`}
+            >
+              {c}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-4 py-2.5 dark:border-slate-700/60">
+          <select
+            className="input w-28"
+            aria-label="按年份筛选"
+            value={year === 'all' ? 'all' : String(year)}
+            onChange={(e) => {
+              const v = e.target.value;
+              setYear(v === 'all' ? 'all' : Number(v));
               setPage(1);
             }}
-            className={`chip px-3 py-1.5 ${year === y ? 'border-[#4775FE] bg-blue-50 font-medium text-[#4775FE] dark:bg-blue-900/40' : 'border-slate-300 text-slate-600 dark:border-slate-600 dark:text-slate-300'}`}
           >
-            {y}
-          </button>
-        ))}
-        <input
-          className="input ml-auto w-56"
-          placeholder="搜索试卷名"
-          value={keyword}
-          onChange={(e) => {
-            setKeyword(e.target.value);
-            setPage(1);
-          }}
-        />
-      </div>
-
-      <div className="text-xs text-slate-400">共 {visible.length} 套</div>
+            <option value="all">全部年份</option>
+            {years.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+          <div className="relative ml-auto">
+            <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              className="input w-56 pl-8"
+              placeholder="搜索试卷名"
+              value={keyword}
+              onChange={(e) => {
+                setKeyword(e.target.value);
+                setPage(1);
+              }}
+            />
+          </div>
+          <span className="text-xs text-slate-400">共 {visible.length} 套</span>
+        </div>
+      </section>
 
       {loading ? (
         <p className="py-10 text-center text-sm text-slate-500">加载试卷…</p>
@@ -139,41 +234,71 @@ export function PapersPage(): JSX.Element {
       ) : pageItems.length === 0 ? (
         <div className="card p-10 text-center text-sm text-slate-500">当前筛选条件下没有试卷。</div>
       ) : (
-        <ul className="card divide-y divide-slate-100 dark:divide-slate-700/60">
+        <ul className="card divide-y divide-slate-100 overflow-hidden dark:divide-slate-700/60">
           {pageItems.map((p) => {
-            const done = p.lastSessionId !== null && p.lastFinished;
-            const unfinished = p.lastSessionId !== null && !p.lastFinished;
+            const status: PaperStatus =
+              p.lastSessionId === null ? 'new' : p.lastFinished ? 'done' : 'unfinished';
+            const unfinished = status === 'unfinished';
+            const done = status === 'done';
+            const moduleText = EXAM_MODULES.filter((m) => (p.moduleCounts[m] ?? 0) > 0)
+              .map((m) => `${EXAM_MODULE_LABELS[m]} ${p.moduleCounts[m] ?? 0}`)
+              .join(' · ');
+            const openPaper = (): void => {
+              if (busySource === null) void start(p.source);
+            };
             return (
-              <li key={p.source} className="flex items-center gap-4 px-5 py-4 transition-colors hover:bg-slate-50 dark:hover:bg-slate-700/40">
-                <Play size={16} className="shrink-0 text-[#4775FE]" />
+              <li
+                key={p.source}
+                title="点击整行开始练习"
+                onClick={openPaper}
+                className="flex cursor-pointer items-center gap-4 px-5 py-4 transition-colors hover:bg-slate-50 dark:hover:bg-slate-700/40"
+              >
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-blue-50 text-[#4775FE] dark:bg-blue-900/40 dark:text-blue-300">
+                  <Play size={13} fill="currentColor" />
+                </span>
                 <div className="min-w-0 flex-1">
                   <button
                     type="button"
-                    className="truncate text-left text-sm font-medium text-[#4775FE] hover:underline dark:text-blue-300"
-                    onClick={() => void start(p.source)}
+                    className="block w-full truncate text-left text-sm font-medium text-slate-800 hover:text-[#4775FE] dark:text-slate-100 dark:hover:text-blue-300"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openPaper();
+                    }}
                   >
                     {p.source}
                   </button>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                  <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
                     <span>难度 {p.avgDifficulty.toFixed(1)}</span>
+                    <span className="text-slate-300 dark:text-slate-600">·</span>
                     <span>{p.questionCount} 题</span>
-                    <span className="text-slate-400">
-                      {EXAM_MODULES.filter((m) => (p.moduleCounts[m] ?? 0) > 0)
-                        .map((m) => `${EXAM_MODULE_LABELS[m]} ${p.moduleCounts[m] ?? 0}`)
-                        .join(' · ')}
-                    </span>
+                    {p.attempts > 0 && (
+                      <>
+                        <span className="text-slate-300 dark:text-slate-600">·</span>
+                        <span>做过 {p.attempts} 次</span>
+                      </>
+                    )}
+                    {p.bestScore !== null && (
+                      <>
+                        <span className="text-slate-300 dark:text-slate-600">·</span>
+                        <span>最高 {p.bestScore} 分</span>
+                      </>
+                    )}
                   </div>
+                  {moduleText !== '' && (
+                    <div className="mt-1 truncate text-[11px] text-slate-400" title={moduleText}>
+                      {moduleText}
+                    </div>
+                  )}
                 </div>
-                <div className="shrink-0 text-right text-xs text-slate-500">
-                  {p.attempts > 0 && <div>做过 {p.attempts} 次</div>}
-                  {p.bestScore !== null && <div className="mt-0.5">最高 {p.bestScore} 分</div>}
-                </div>
-                <div className="flex shrink-0 gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                   {unfinished && p.lastSessionId !== null && (
                     <button
                       type="button"
                       className="btn-primary"
-                      onClick={() => navigate(`/practice/${p.lastSessionId ?? ''}`)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(`/practice/${p.lastSessionId ?? ''}`);
+                      }}
                     >
                       继续做题
                     </button>
@@ -182,7 +307,10 @@ export function PapersPage(): JSX.Element {
                     <button
                       type="button"
                       className="btn-ghost"
-                      onClick={() => navigate(`/practice/${p.lastSessionId ?? ''}`)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(`/practice/${p.lastSessionId ?? ''}`);
+                      }}
                     >
                       查看报告
                     </button>
@@ -191,10 +319,35 @@ export function PapersPage(): JSX.Element {
                     type="button"
                     className={unfinished ? 'btn-outline' : 'btn-primary'}
                     disabled={busySource !== null}
-                    onClick={() => void start(p.source)}
+                    title={
+                      studyMode
+                        ? '以背题模式开始：直接查看答案与解析，不记录作答'
+                        : '开始练习（判分并记录作答）'
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void start(p.source);
+                    }}
                   >
-                    {busySource === p.source ? '准备中…' : p.attempts > 0 ? (unfinished ? '重新开始' : '再做一次') : '开始练习'}
+                    {busySource === p.source
+                      ? '准备中…'
+                      : studyMode
+                        ? p.attempts > 0
+                          ? unfinished
+                            ? '重新背题'
+                            : '再背一次'
+                          : '开始背题'
+                        : p.attempts > 0
+                          ? unfinished
+                            ? '重新开始'
+                            : '再做一次'
+                          : '开始练习'}
                   </button>
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-xs ${STATUS_META[status].cls}`}
+                  >
+                    {STATUS_META[status].label}
+                  </span>
                 </div>
               </li>
             );
@@ -225,10 +378,6 @@ export function PapersPage(): JSX.Element {
           </button>
         </div>
       )}
-
-      <p className="text-xs text-slate-400">
-        模块顺序：{EXAM_MODULES.map((m: ExamModule) => EXAM_MODULE_LABELS[m]).join(' → ')}
-      </p>
     </div>
   );
 }

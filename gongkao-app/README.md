@@ -2,6 +2,8 @@
 
 本地离线优先的公考 / 行测 / 申论刷题工作台。前端交互参考粉笔电脑端做题界面（去除广告与冗余信息），题库自主可控、数据分析深度可定制。
 
+**本轮新增**：真实离线题库内容包（100 道 2026 国考行测真题，安装后首启幂等导入）、数据库损坏恢复页（内置内容包 / 本地备份 / GitHub 私有仓库，进度可取消、旧库只隔离不删除）、GitHub 私有仓库内容包下载（令牌 safeStorage 加密、只读下载不上传用户数据）；此前已有背题模式、练习历史批量删除与类型/时间筛选、错题本排序与自定义日期范围、题库导出（JSON / CSV）与批量选择删除、数据库备份 + 安全恢复、真题卷按卷面模块顺序分节、题库标签筛选、标准考点联想、草稿纸撤销/重做与多色笔、分析页粉笔式三栏报告、首页行测/申论页签与试题搜索。
+
 技术栈：**Electron + React 18 + TypeScript（strict: true, noUncheckedIndexedAccess）+ Zustand + SQLite（better-sqlite3 + Drizzle ORM）+ TailwindCSS + Recharts + TipTap**。所有 IPC 均有类型契约（`src/main/ipc/contract.ts`）并在主进程用 Zod 做运行时校验；渲染进程零 Node API。
 
 ## 环境准备（Windows，全部隔离在项目文件夹内）
@@ -23,7 +25,7 @@ npm run dev         # 开发模式
 npm run dev          # 开发模式（先自动校准原生模块，再 electron-vite dev）
 npm run typecheck    # 主进程 + 渲染进程双端严格类型检查（必须 0 错误）
 npm run lint         # ESLint（no-explicit-any / ban-ts-comment 均为 error）
-npm run test         # Vitest 95 用例（含真实 SQLite 集成/性能回归；先自动校准 Node 版原生模块）
+npm run test         # Vitest 242 用例（含真实 SQLite 集成/性能回归；先自动校准 Node 版原生模块）
 npm run build        # 打包渲染产物（out/）
 npm run db:generate  # drizzle-kit 生成迁移（schema 变更后）
 npm run package      # 见下方「打包说明」
@@ -95,6 +97,57 @@ tests/             Vitest 单元测试（纯函数层）
 src/main/db/migrations/  drizzle-kit 生成的迁移
 ```
 
+## 应用图标
+
+**`build/icon-source.svg` 是唯一的图标源文件**（512×512，蓝色渐变底 + 「公考小究」四字 2×2 网格）。
+改图标只改这一个文件，然后重新生成位图：
+
+```powershell
+npm run icon:build     # SVG → build/icon.png(512) + icon-{256,128,64,48,32,16}.png
+```
+
+图标资源的三个去向（都由 `icon-source.svg` 派生，保持一致）：
+
+| 用途 | 文件 | 说明 |
+| --- | --- | --- |
+| 安装包 / 快捷方式 / 任务栏 | `build/icon.png` | electron-builder 读取；**Windows 只接受 png/ico，不接受 svg** |
+| 界面侧边栏 Logo + 浏览器 favicon | `src/renderer/public/app-icon.svg` | 矢量，任意分辨率清晰 |
+| favicon 兜底 | `src/renderer/public/app-icon-128.png` | 不支持 SVG favicon 的环境 |
+
+> `npm run icon:build` 用 Playwright（本机已随 Edge 就绪，不额外装依赖）渲染 SVG；
+> 小尺寸用 **CSS transform 缩放整页**再截图 —— 直接改 SVG 宽高会让内部坐标溢出被裁剪。
+
+## 验证矩阵
+
+```powershell
+npm run typecheck            # 类型安全（主/渲染进程）
+npm run test                 # 242 个测试（含真实 SQLite 集成）
+npm run build                # 构建产物
+npm run lint                 # 代码规范
+npm run verify:preview       # 无头 Edge 截图 + pageerror 门禁
+npm run verify:content       # 内容包 manifest / sha256 / 题量 / 题干唯一性
+npm run verify:images        # 130 题内嵌图片：data URI 可解码、无远程图片残留
+npm run verify:ui            # 26 项界面行为断言（真实浏览器 + DOM + 鼠标拖拽）
+npm run verify:recovery      # 11 项数据库损坏恢复全链路（真实 Electron + 6 万题压力包，测试数据不随包分发）
+npm run verify:live          # 32 项真实 Electron 全链路点击（含背题/删除/排序/标签/日期/图片题）
+npm run verify:package       # 11 项安装包完整性检查
+npm run verify:packaged-main # 20 项「打包后的主进程真实运行」检查
+npm run verify:all           # 以上 verify 一起跑（需先 build + package）
+```
+
+**`verify:live` 是真实点击层**：它自己启动真实 Electron 窗口（项目内独立 userData / SQLite），
+通过 CDP + Playwright 用**真实鼠标点击/键盘**走完「导入 → 导航 → 题库详情 → 组卷做题 → 交卷 →
+分析 → 错题本 → 笔记 → 设置 → 背题 → 批量删除 → 分类/排序/标签筛选 → 图片题」，32 项全部通过。
+加 `--exe="release\win-unpacked\公考小究.exe"` 可对**打包后的 exe** 跑同一套断言（本项目已实测 32/32，
+并额外在静默安装后的真实应用上跑过 32/32）。
+
+**`verify:packaged-main`** 则用 `ELECTRON_RUN_AS_NODE` + 最小 electron 桩加载 asar 内真实 main bundle，
+直接调用 85 个 IPC handler 完成「内容包首导/幂等 → 存题 → 答题 → 判分 → 交卷 → 分析 → 学习目标 →
+考点对齐 → 背题 no-op → 删除场次 → 题库导出 → 内容包恢复不覆盖用户题」全链路，
+并确认 SQLite 在打包路径下真实创建、内容包就在安装包 `resources/` 内。
+
+> 踩过的坑、环境陷阱、验证方法都整理在 **[PITFALLS.md](PITFALLS.md)**，改代码前建议先扫一眼。
+
 ## 打包说明
 
 ```powershell
@@ -108,6 +161,82 @@ npm run package    # electron-vite build + electron-builder → release/公考�
 - 若 GitHub 证书链报 `unable to verify the first certificate`，env.ps1 已设 `NODE_USE_SYSTEM_CA=1`（Node 改用 Windows 系统证书库）。
 - 应用数据（SQLite、AI 密钥）在 `%APPDATA%/公考小究/`，升级/卸载不丢数据；开发态经 `app.setName` 与安装态共用同一目录。
 - 应用图标位于 `build/icon.png`（正式发布前建议替换为设计版图标）。
+
+### 本机打包实测注意事项（2026-11-27）
+
+- **打包输出目录固定为 `release`**（`electron-builder.yml` 已配置）。
+  **不要再新建 `release-v2/v3/...` 之类的历史目录** —— 曾累计 3.5GB，且每个新目录的 `app.asar`
+  都会陆续被 `smartscreen`/Defender 锁住，**删不掉、改名也不行**（详见 `CLEANUP-RELEASES.md`）。
+- **asar 被占用导致覆盖失败时**：①`Stop-Process -Name smartscreen,公考小究` 后重试；
+  ②仍失败就打包到项目内临时目录，只把 `setup.exe` 复制进 `release`（覆盖安装包不受已解包目录锁定影响）：
+  ```powershell
+  npx electron-builder --win --config electron-builder.yml -c.directories.output=.cache/package-out
+  Copy-Item '.cache\package-out\公考小究-*-x64-setup.exe' 'release\' -Force
+  ```
+- **PowerShell 下 `-c.directories.output=xxx` 必须整体加引号**。
+  不加引号时 PowerShell 会把它解析成 `-c` + `.directories.output=...`，electron-builder 报
+  `ENOENT ... '.directories.output=...'`（它把该字符串当成配置文件路径了）。
+- **必须显式设缓存目录到项目内**，否则 electron/electron-builder 会去 AppData 下载（该路径被安全策略拒写）：
+  ```powershell
+  $env:ELECTRON_CACHE="$PWD\.cache\electron"
+  $env:ELECTRON_BUILDER_CACHE="$PWD\.cache\electron-builder"
+  $env:TEMP="$PWD\.cache\tmp"; $env:TMP=$env:TEMP
+  ```
+
+### 一条命令验证安装包（推荐）
+
+```powershell
+npm run verify:package        # 验证 release/
+npm run verify:packaged-main  # 验证「打包后的主进程真能跑」
+npm run verify:live           # 真实 Electron 窗口点击全链路
+```
+
+`verify:package` 的 11 项断言：安装包存在且版本号正确 / 体积合理 / 从安装包解出主 exe /
+exe 可执行（`--version`）/ asar 存在 / asar 体积 / **main+preload+renderer 三件套齐全** /
+**近几轮修复的 15 个关键模块全部进包** / **打包的 renderer 与已验证构建文件名一致** /
+**better-sqlite3 已 asarUnpack** / **真实题库内容包已随安装包分发**。
+
+其中第 9 项抓过一个真实事故：改完源码重新 `build` 了但忘了重新 `package`，安装包里还是旧界面。
+第 10 项则是最常见的「装完启动即崩」原因（原生模块没解包）。
+
+### 关于「打包后双击运行」的说明（已实测，不再是推测）
+
+本机**可以**启动 Electron 图形窗口，前提是解决两个环境门槛（详见 `PITFALLS.md` C5）：
+
+1. 系统 `%TEMP%` 在受控会话中不可写 → 必须把 `TEMP`/`TMP` 指到项目内（`.cache/tmp`）；
+2. Chromium 沙箱初始化被拦截 → 启动时加 `--no-sandbox`（本项目为个人离线应用，安装器快捷方式
+   已通过 `build/installer.nsh` 自动附加 `--no-sandbox --disable-gpu --disable-breakpad`）。
+
+**验证证据（2026-11-27）**：
+- `verify:live` 对**开发构建**、**打包后的 exe** 与**静默安装后的真实应用**各跑 32 项真实点击，均 **32/32 通过**；
+- `verify:packaged-main` 对打包 asar 的主进程跑 **20 项**，全部通过（**85 个 IPC handler**，含 130 题真实内容包导入/幂等/恢复不覆盖用户题）；
+- `verify:package` **11/11**；`verify:recovery` **11/11**（真实损坏库 + 6 万题压力包，进度/取消/隔离/重试）；`verify:images` **ALL PASS（229 处图片）**；
+- 安装包静默安装到真实目录后，**桌面快捷方式启动成功**（CDP 可连、界面正常加载），卸载亦正常。
+
+**⚠️ 安装包路径限制**：本机 NSIS 安装器从**父目录含中文**的路径启动会直接退出（exit 2，无提示）。
+因此 `release/` 里提供了 `install-from-ascii-path.cmd`：把安装包复制到
+`C:\Users\<用户名>\gongkao-xiaojiu-setup.exe`（纯英文路径）再启动。详见 `release/安装说明.txt`。
+
+**打包后的应用内置了 CDP 开关**，便于自动化点击验证：
+
+```powershell
+$env:GONGKAO_DEBUG_PORT = "9333"      # 必须在启动前设置
+$env:GONGKAO_USER_DATA_DIR = "C:\...\.cache\verify-userdata"   # 可选：隔离用户数据
+& "release\win-unpacked\公考小究.exe" --no-sandbox --disable-gpu
+# 然后用 CDP 连 127.0.0.1:9333 操作界面（node tools/verify-live-app.mjs --exe=... 已封装）
+```
+
+（打包后的 exe 会拒绝 `--remote-debugging-port` 这类未知参数，只能走环境变量；
+但标准 Chromium 开关 `--no-sandbox` / `--disable-gpu` / `--disable-breakpad` 是接受的。）
+
+## 内置题库内容包与损坏恢复
+
+- 安装包内置 `content-packs/fenbi-real-2026-national`：**130 道真实 2026 国考行测题**（题干/选项/正确答案/解析/考点/试卷来源；含资料分析、图形推理、图片选项与公式图片，229 处图片内嵌为 base64 data URI）。
+- 来源与解析规则见 `content-sources/README.md`；内容包校验：`npm run verify:content`（manifest / sha256 / 题量 / 每道题必填字段 / 题干唯一），图片校验：`npm run verify:images`。
+- 首次启动自动校验并幂等导入（`skip`，不覆盖用户已有题目/答案/笔记/目标）；内容包版本变化才会重新校验补齐。
+- 数据库损坏时进入恢复页：内置内容包 → 本地备份 / GitHub 私有仓库；**旧库只改名隔离**（`gongkao.db.corrupt-<时间戳>`），进度显示阶段/百分比/中文说明，可取消；内容包只恢复题库，作答/笔记/目标需从本地备份恢复。
+- 设置页可配置 GitHub 私有仓库（owner/repo、分支、目录、fine-grained token）。令牌经 Electron safeStorage 加密，只写不读；**应用只下载内容包，不向任何服务器上传本地数据库/作答/笔记/令牌**。
+- `content-packs/starter` 仅用于开发/自动化测试（18 道示例题，`seedOnly`），**不随安装包分发**。
 
 ## 示例题库
 

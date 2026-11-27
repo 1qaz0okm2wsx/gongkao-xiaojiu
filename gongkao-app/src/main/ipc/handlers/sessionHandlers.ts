@@ -6,9 +6,10 @@ import { and, eq } from 'drizzle-orm';
 import { sql } from 'drizzle-orm';
 import type { IpcContract } from '../contract';
 import type { SessionMode } from '@shared/types';
-import { EXAM_MODULES, EXAM_MODULE_LABELS, KNOWLEDGE_KIND_LABELS } from '@shared/types';
+import { EXAM_MODULE_LABELS, KNOWLEDGE_KIND_LABELS, PAPER_MODULE_ORDER } from '@shared/types';
 import { DEFAULT_EXCLUDE_RECENT_DAYS } from '@shared/constants';
 import {
+  deleteSessions,
   finishSession,
   getSession,
   getSessionSummary,
@@ -23,6 +24,7 @@ import { composePaper } from '@main/services/paperComposer';
 import {
   avgTimeByModule,
   knowledgeWhereSql,
+  orderScopedQuestions,
   paperSources,
   recentlyUsedQuestionIds,
   scopeQuestionIds
@@ -103,7 +105,15 @@ export const sessionHandlers: Partial<{
   },
 
   'session:list': (payload) => {
-    return listSessions(getDb(), payload.page, payload.pageSize);
+    return listSessions(getDb(), payload.page, payload.pageSize, {
+      kind: payload.kind,
+      sinceMs: payload.sinceMs,
+      untilMs: payload.untilMs
+    });
+  },
+
+  'session:delete': (payload) => {
+    return deleteSessions(getDb(), payload.ids);
   },
 
   'paper:compose': (payload) => {
@@ -111,7 +121,7 @@ export const sessionHandlers: Partial<{
   },
 
   'paper:composeAndStart': (payload) => {
-    const { durationSeconds, ...config } = payload;
+    const { durationSeconds, studyMode, ...config } = payload;
     const result = composePaper(buildComposeInput(config));
     if (result.questionIds.length === 0) {
       throw new Error(
@@ -125,7 +135,8 @@ export const sessionHandlers: Partial<{
       composeTitle(config, result.questionIds.length),
       result.questionIds,
       config,
-      durationSeconds
+      durationSeconds,
+      studyMode === true
     );
     return { sessionId: started.sessionId };
   },
@@ -152,7 +163,13 @@ export const sessionHandlers: Partial<{
   // 统计（analytics:knowledgeCounts）与开练共用同一口径 SQL，保证「看到几道就练几道」。
   'session:startByScope': (payload) => {
     const ctx = getDb();
-    const filters = [sql.raw(knowledgeWhereSql(payload.kind, 'questions'))];
+    // 与 analytics:knowledgeCounts 同口径：时间筛选与订正开关一并透传，保证「看到几道就练几道」
+    const knowledgeFilter = {
+      sinceMs: payload.sinceMs,
+      untilMs: payload.untilMs,
+      wrongAutoRemove: payload.wrongAutoRemove
+    };
+    const filters = [sql.raw(knowledgeWhereSql(payload.kind, 'questions', knowledgeFilter))];
     if (payload.module !== undefined) filters.push(eq(questions.module, payload.module));
     if (payload.subModule !== undefined) filters.push(eq(questions.subModule, payload.subModule));
     const rows = ctx.orm
@@ -163,11 +180,11 @@ export const sessionHandlers: Partial<{
     if (rows.length === 0) {
       throw new Error('这个考点下没有符合条件的题目（错题订正答对后会自动移出错题）');
     }
-    const order = new Map<string, number>(EXAM_MODULES.map((m, i) => [m, i]));
-    rows.sort(
-      (a, b) =>
-        (order.get(a.module) ?? 99) - (order.get(b.module) ?? 99) ||
-        a.createdAt - b.createdAt
+    const ordered = orderScopedQuestions(
+      ctx,
+      payload.kind,
+      rows,
+      payload.order ?? 'module'
     );
     const scope =
       payload.module !== undefined
@@ -177,9 +194,10 @@ export const sessionHandlers: Partial<{
       ctx,
       'special_drill',
       `${KNOWLEDGE_KIND_LABELS[payload.kind]}练习 · ${scope}`,
-      rows.map((r) => r.id),
+      ordered.map((r) => r.id),
       undefined,
-      undefined
+      undefined,
+      payload.studyMode === true
     );
     return { sessionId: started.sessionId };
   },
@@ -196,7 +214,7 @@ export const sessionHandlers: Partial<{
     if (rows.length === 0) {
       throw new Error(`未找到来源为「${payload.source}」的题目`);
     }
-    const order = new Map<string, number>(EXAM_MODULES.map((m, i) => [m, i]));
+    const order = new Map<string, number>(PAPER_MODULE_ORDER.map((m, i) => [m, i]));
     rows.sort(
       (a, b) =>
         (order.get(a.module) ?? 99) - (order.get(b.module) ?? 99) ||
@@ -208,7 +226,8 @@ export const sessionHandlers: Partial<{
       `真题卷 · ${payload.source}`,
       rows.map((r) => r.id),
       { mode: 'real_paper', source: payload.source, excludeRecentDays: 0 },
-      undefined
+      undefined,
+      payload.studyMode === true
     );
     return { sessionId: started.sessionId };
   }

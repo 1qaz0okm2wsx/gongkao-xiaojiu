@@ -149,12 +149,12 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
 
   setCurrentIndex: async (index) => {
     const state = get();
-    if (state.reviewMode) {
-      // 复盘模式：允许浏览翻题，但不落盘任何作答（保持原记录不变）
+    if (state.reviewMode || state.session?.studyMode === true) {
+      // 复盘 / 背题模式：允许浏览翻题，但不落盘任何作答（背题会话不产生作答记录）
       set({ index });
       return;
     }
-    if (state.paused || state.reviewMode) return; // 暂停冻结：防键盘穿透导致暂停时长计入用时
+    if (state.paused) return; // 暂停冻结：防键盘穿透导致暂停时长计入用时
     if (state.session === null) return;
     if (index < 0 || index >= state.questions.length) return;
 
@@ -194,7 +194,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
 
   selectOption: (letter) => {
     const state = get();
-    if (state.paused || state.reviewMode) return;
+    if (state.paused || state.reviewMode || state.session?.studyMode === true) return;
     const q = state.questions[state.index];
     if (q === undefined) return;
     const per = state.perQuestion[q.id] ?? emptyQuestionState();
@@ -204,7 +204,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
 
   toggleMultiOption: (letter) => {
     const state = get();
-    if (state.paused || state.reviewMode) return;
+    if (state.paused || state.reviewMode || state.session?.studyMode === true) return;
     const q = state.questions[state.index];
     if (q === undefined) return;
     const per = state.perQuestion[q.id] ?? emptyQuestionState();
@@ -218,7 +218,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
 
   setTextAnswer: (text) => {
     const state = get();
-    if (state.paused || state.reviewMode) return;
+    if (state.paused || state.reviewMode || state.session?.studyMode === true) return;
     const q = state.questions[state.index];
     if (q === undefined) return;
     const per = state.perQuestion[q.id] ?? emptyQuestionState();
@@ -227,7 +227,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
 
   submitCurrent: async () => {
     const state = get();
-    if (state.paused || state.reviewMode) return false;
+    if (state.paused || state.reviewMode || state.session?.studyMode === true) return false;
     const q = state.questions[state.index];
     const session = state.session;
     if (q === undefined || session === null) return false;
@@ -283,7 +283,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
 
   toggleUncertain: async () => {
     const state = get();
-    if (state.paused || state.reviewMode) return;
+    if (state.paused || state.reviewMode || state.session?.studyMode === true) return;
     const q = state.questions[state.index];
     const session = state.session;
     if (q === undefined || session === null) return;
@@ -307,7 +307,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
 
   toggleFavorite: async () => {
     const state = get();
-    if (state.paused || state.reviewMode) return;
+    if (state.paused || state.reviewMode || state.session?.studyMode === true) return;
     const q = state.questions[state.index];
     const session = state.session;
     if (q === undefined || session === null) return;
@@ -331,7 +331,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
 
   setErrorReason: async (tag) => {
     const state = get();
-    if (state.paused || state.reviewMode) return;
+    if (state.paused || state.reviewMode || state.session?.studyMode === true) return;
     const q = state.questions[state.index];
     const session = state.session;
     if (q === undefined || session === null) return;
@@ -386,8 +386,9 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
   },
 
   pauseSession: () => {
-    const { paused, pausedAtMs, reviewMode } = get();
-    if (reviewMode) return; // 复盘模式：会话已交卷，无暂停语义
+    const { paused, pausedAtMs, reviewMode, session } = get();
+    // 复盘 / 背题模式：会话不可暂停（背题不计时）
+    if (reviewMode || session?.studyMode === true) return;
     if (paused || pausedAtMs !== null) return;
     set({ paused: true, pausedAtMs: Date.now() });
   },

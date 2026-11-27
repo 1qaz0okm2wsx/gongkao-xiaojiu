@@ -9,11 +9,12 @@
  */
 import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const MNEMO = 'C:/Users/lmh12/.dsh/our-free-model/magpie/config/magpie/mcp-npm/1b491aa4633d80d1/node_modules/playwright';
-const require = createRequire(import.meta.url);
-const { chromium } = require(MNEMO);
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const requireApp = createRequire(join(resolve(__dirname, '..'), 'gongkao-app', 'package.json'));
+const { chromium } = requireApp('playwright-core');
 
 const url = process.argv[2];
 const outPrefix = process.argv[3] ?? 'tools/shots/capture';

@@ -135,6 +135,10 @@
   border: 1px solid #cbd5e1;
   padding: 0.3em 0.6em;
 }
+.markdown-body img {
+  max-width: 100%;
+  height: auto;
+}
 .markdown-body code {
   background: rgba(148, 163, 184, 0.2);
   border-radius: 3px;

@@ -18,6 +18,7 @@
 - UI：TailwindCSS + shadcn/ui 或 Radix Primitives。图表使用 Recharts 或 ECharts。
 - Markdown / 富文本：笔记区域使用 TipTap 或 Milkdown，支持 Markdown 与富文本切换。
 - 打包：electron-builder，目标 Windows x64 NSIS 安装包。
+- 本项目是纯本地学习软件，**不需要 Electron 沙箱**（`sandbox: false`）；安全边界由 contextIsolation、preload 窄接口、IPC 主进程代理与 safeStorage 承担。
 
 【严格模式附加约束】
 - 主进程 tsconfig 的 lib 只包含 ES2022 + Node 类型；渲染进程 tsconfig 的 lib 包含 DOM + ES2022。两者分开，禁止混用。

@@ -10,6 +10,11 @@ $env:electron_config_cache   = Join-Path $ProjectRoot '.cache\electron'
 $env:ELECTRON_CACHE          = Join-Path $ProjectRoot '.cache\electron'
 $env:ELECTRON_BUILDER_CACHE  = Join-Path $ProjectRoot '.cache\electron-builder'
 
+# 临时目录也指向项目内：系统 %TEMP% 在受控会话中可能不可写，
+# 会导致 esbuild 构建失败、Electron crashpad 初始化失败（进程 0x80000003 退出）。
+$env:TEMP                    = Join-Path $ProjectRoot '.cache\tmp'
+$env:TMP                     = $env:TEMP
+
 # node-gyp 仅在需要从源码编译原生模块时使用（找不到预编译包时）：
 # 指向 AutoClaw 自带的 Python，不依赖系统 Python。
 $localAppData = $env:LOCALAPPDATA

@@ -6,11 +6,14 @@
  * 模块首题前展示「模块引导卡」；解析面板默认收起、提交后展开（信息条 + 解析 + 考点 + 来源 + 笔记，无广告）。
  * 键盘：← → 翻题；A/B/C/D 或 1-4 选；Enter 提交当前题；Ctrl+Enter 交卷。
  * 多题模式：同一 groupId 的题组共享材料分屏展示。
+ * 背题模式（session.studyMode）：直接展示答案与解析，隐藏计时/交卷，选项与标记全部只读；
+ * 界面与 store 双重拦截 session:saveAnswer，确保不污染错题本、正确率与统计。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   FileText,
@@ -21,6 +24,7 @@ import {
   Pencil,
   Play,
   Send,
+  Sparkles,
   Star,
   Sun
 } from 'lucide-react';
@@ -272,11 +276,34 @@ function formatAnswerText(answer: string | readonly string[] | null | undefined,
   return answer.join('、');
 }
 
+/** 判断题正确答案归一化为「对 / 错」：兼容 对/错、正确/错误、A/B 以及自定义选项文本 */
+function normalizeTrueFalseAnswer(
+  answer: string | readonly string[] | null | undefined,
+  options: Question['options']
+): '对' | '错' | null {
+  if (answer === null || answer === undefined) return null;
+  const raw = (Array.isArray(answer) ? (answer[0] ?? '') : answer).trim();
+  const lower = raw.toLowerCase();
+  if (['对', '正确', 'true', 't', '√', '是', 'y', 'yes'].includes(lower)) return '对';
+  if (['错', '错误', 'false', 'f', '×', '否', 'n', 'no'].includes(lower)) return '错';
+  // 字母答案必须先经选项文本解析（选项可能是 A=错误 / B=正确），再退回通行约定 A=对 / B=错
+  const upper = raw.toUpperCase();
+  if (/^[A-H]$/.test(upper)) {
+    const optionText = (options?.[upper] ?? '').trim().toLowerCase();
+    if (['对', '正确', 'true', 't', '√', '是', 'y', 'yes'].includes(optionText)) return '对';
+    if (['错', '错误', 'false', 'f', '×', '否', 'n', 'no'].includes(optionText)) return '错';
+    if (upper === 'A') return '对';
+    if (upper === 'B') return '错';
+  }
+  return null;
+}
+
 function ExplanationPanel({ onOpenNote }: { onOpenNote: () => void }): JSX.Element | null {
   const questions = useSessionStore((s) => s.questions);
   const index = useSessionStore((s) => s.index);
   const perQuestion = useSessionStore((s) => s.perQuestion);
   const setErrorReason = useSessionStore((s) => s.setErrorReason);
+  const studyMode = useSessionStore((s) => s.session?.studyMode === true);
 
   const q = questions[index];
   const per = q !== undefined ? perQuestion[q.id] : undefined;
@@ -285,7 +312,48 @@ function ExplanationPanel({ onOpenNote }: { onOpenNote: () => void }): JSX.Eleme
   const [history, setHistory] = useState<QuestionHistory | null>(null);
   // 解析区可收起：收起后只保留信息条，把可视高度让给题目区（粉笔连续滚动风格）
   const [collapsed, setCollapsed] = useState(false);
+  // 背题模式默认收起完整解析：正确答案仍由选项高亮 + 信息条直接揭示，
+  // 完整解析按需展开。否则解析面板常驻 52vh，会把题目区压到只剩一条缝。
+  useEffect(() => {
+    if (studyMode) setCollapsed(true);
+  }, [studyMode]);
+  // AI 错题讲解（ai:explainQuestion）
+  const [aiExplain, setAiExplain] = useState<string | null>(null);
+  const [aiModel, setAiModel] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiMessage, setAiMessage] = useState<string | null>(null);
   const qid = q?.id;
+
+  /** 调用 AI 生成错题讲解；切换题目时清空（避免串到别的题） */
+  const generateAiExplain = useCallback(async (): Promise<void> => {
+    if (q === undefined || per === undefined) return;
+    setAiBusy(true);
+    setAiMessage(null);
+    try {
+      const res = await invoke('ai:explainQuestion', {
+        questionId: q.id,
+        userAnswer: per.userAnswer ?? null,
+        isCorrect: per.isCorrect
+      });
+      if (res.ok) {
+        setAiExplain(res.markdown);
+        setAiModel(res.modelUsed);
+      } else {
+        setAiMessage(res.error ?? 'AI 讲解失败（未配置模型或服务不可用）');
+      }
+    } catch (e) {
+      setAiMessage(`AI 讲解失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setAiBusy(false);
+    }
+  }, [q, per]);
+
+  // 切题时清空上一题的 AI 讲解（避免内容与当前题不符）
+  useEffect(() => {
+    setAiExplain(null);
+    setAiModel('');
+    setAiMessage(null);
+  }, [qid]);
   useEffect(() => {
     if (qid === undefined) {
       setHistory(null);
@@ -304,12 +372,20 @@ function ExplanationPanel({ onOpenNote }: { onOpenNote: () => void }): JSX.Eleme
     };
   }, [qid]);
 
-  if (q === undefined || per === undefined || !per.submitted) return null;
+  // 背题模式：即使没有提交记录，也默认展示正确答案与完整解析（只读，不产生作答）
+  if (q === undefined || per === undefined || (!per.submitted && !studyMode)) return null;
 
-  const correctText = formatAnswerText(per.correctAnswer ?? q.correctAnswer, q);
+  const correctAnswer = per.correctAnswer ?? q.correctAnswer;
+  const correctText = formatAnswerText(correctAnswer, q);
   const userText = formatAnswerText(per.userAnswer, q);
-  // 客观题有判分（isCorrect 非空）；主观题/申论不判分
-  const isObjective = per.isCorrect !== null;
+  // 客观题有判分（isCorrect 非空）；主观题/申论不判分；背题模式按题型展示历史正确率
+  const isObjective =
+    per.isCorrect !== null ||
+    (studyMode &&
+      (q.type === 'single_choice' ||
+        q.type === 'multiple_choice' ||
+        q.type === 'true_false' ||
+        q.type === 'fill_blank'));
   const attempts = history?.attempts ?? 0;
   const historyText =
     attempts === 0
@@ -325,14 +401,18 @@ function ExplanationPanel({ onOpenNote }: { onOpenNote: () => void }): JSX.Eleme
       <div className="flex items-center gap-3 bg-slate-50 px-6 py-3 dark:bg-slate-800/60">
         <div className="min-w-0 flex-1">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          <InfoStat value={correctText} label="正确答案" tone={isObjective ? 'green' : 'default'} />
-          <InfoStat
-            value={isObjective ? userText : userText === '未作答' ? '未作答' : '已作答'}
-            label={isObjective ? '你的答案' : '主观题'}
-            tone={isObjective ? (per.isCorrect === true ? 'green' : 'red') : 'default'}
-          />
+          <InfoStat value={correctText} label="正确答案" tone={studyMode || isObjective ? 'green' : 'default'} />
+          {studyMode ? (
+            <InfoStat value="背题" label="模式（不记录作答）" tone="blue" />
+          ) : (
+            <InfoStat
+              value={isObjective ? userText : userText === '未作答' ? '未作答' : '已作答'}
+              label={isObjective ? '你的答案' : '主观题'}
+              tone={isObjective ? (per.isCorrect === true ? 'green' : 'red') : 'default'}
+            />
+          )}
           <InfoStat value={historyText} label={isObjective ? '历史正确率' : '历史作答'} />
-          <InfoStat value={formatSpent(per.timeSpentSeconds)} label="本题用时" tone="blue" />
+          {!studyMode && <InfoStat value={formatSpent(per.timeSpentSeconds)} label="本题用时" tone="blue" />}
           <InfoStat value={DIFFICULTY_LABELS[q.difficulty] ?? '—'} label="难度" />
           {history !== null &&
             history.topWrong !== null &&
@@ -394,6 +474,42 @@ function ExplanationPanel({ onOpenNote }: { onOpenNote: () => void }): JSX.Eleme
             </>
           )}
 
+          {/* AI 错题讲解：解析面板内直达（此前 ai:explainQuestion 通道完全没被界面调用，功能空转） */}
+          <SectionTitle>AI 讲解</SectionTitle>
+          <div className="mt-2">
+            {aiExplain === null && !aiBusy && (
+              <button
+                type="button"
+                className="w-full rounded-lg border border-dashed border-blue-300 bg-blue-50/40 px-4 py-3 text-left text-sm text-blue-600 transition-colors hover:border-blue-400 hover:bg-blue-50 dark:border-blue-700 dark:bg-blue-900/20 dark:text-blue-300 dark:hover:bg-blue-900/30"
+                onClick={() => void generateAiExplain()}
+              >
+                <Sparkles size={14} className="mr-1.5 inline" />
+                生成 AI 讲解（为什么易错 + 正确思路拆解 + 同类题注意点）
+              </button>
+            )}
+            {aiBusy && (
+              <p className="px-1 py-2 text-sm text-slate-400">AI 正在生成讲解…（最长 30 秒）</p>
+            )}
+            {aiExplain !== null && (
+              <div className="rounded-lg border border-blue-100 bg-blue-50/30 p-3 dark:border-blue-900/50 dark:bg-blue-900/10">
+                <div className="mb-1.5 flex items-center justify-between text-xs text-slate-400">
+                  <span>模型：{aiModel !== '' ? aiModel : '—'}</span>
+                  <button
+                    type="button"
+                    className="text-blue-600 hover:underline dark:text-blue-400"
+                    onClick={() => void generateAiExplain()}
+                  >
+                    重新生成
+                  </button>
+                </div>
+                <MarkdownView content={aiExplain} className="text-[15px]" />
+              </div>
+            )}
+            {aiMessage !== null && (
+              <p className="mt-1.5 px-1 text-xs text-amber-600 dark:text-amber-400">{aiMessage}</p>
+            )}
+          </div>
+
           <SectionTitle>笔记</SectionTitle>
           <button
             type="button"
@@ -404,8 +520,8 @@ function ExplanationPanel({ onOpenNote }: { onOpenNote: () => void }): JSX.Eleme
             添加笔记
           </button>
 
-          {/* 错因标记：仅答错的客观题展示 */}
-          {per.isCorrect === false && (
+          {/* 错因标记：仅普通做题模式下答错的客观题展示（背题模式不产生作答，禁用） */}
+          {!studyMode && per.isCorrect === false && (
             <>
               <SectionTitle>错因标记</SectionTitle>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -527,10 +643,17 @@ function QuestionCard({
   const toggleUncertain = useSessionStore((s) => s.toggleUncertain);
   const toggleFavorite = useSessionStore((s) => s.toggleFavorite);
   const index = useSessionStore((s) => s.index);
+  const studyMode = useSessionStore((s) => s.session?.studyMode === true);
 
   const per = perQuestion[q.id];
   const submitted = per?.submitted ?? false;
+  // 背题模式：题目默认以“已揭示”状态展示正确答案与解析，但不产生任何选中/判分/落库
+  const reveal = submitted || studyMode;
   const selected = per?.userAnswer;
+  const correctAnswer = per?.correctAnswer ?? q.correctAnswer;
+  // 已提交、复盘或背题模式下，作答交互全部锁定（背题模式另有 store 层硬防线）
+  const locked = submitted || readonly || studyMode;
+  const trueFalseCorrect = studyMode ? normalizeTrueFalseAnswer(q.correctAnswer, q.options) : null;
 
   const optionLetters = q.options !== null ? Object.keys(q.options) : [];
 
@@ -549,7 +672,7 @@ function QuestionCard({
         </span>
         {active && (
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            <IconAction active={uncertain} disabled={readonly} title="不确定标记（?）" onClick={() => void toggleUncertain()}>
+            <IconAction active={uncertain} disabled={readonly || studyMode} title="不确定标记（?）" onClick={() => void toggleUncertain()}>
               <HelpCircle size={16} />
             </IconAction>
             {onOpenNote !== undefined && (
@@ -557,7 +680,7 @@ function QuestionCard({
                 <NotebookPen size={16} />
               </IconAction>
             )}
-            <IconAction active={favorite} disabled={readonly} title="收藏（星标）" onClick={() => void toggleFavorite()}>
+            <IconAction active={favorite} disabled={readonly || studyMode} title="收藏（星标）" onClick={() => void toggleFavorite()}>
               <Star size={16} className={favorite ? 'fill-amber-400' : ''} />
             </IconAction>
           </div>
@@ -575,12 +698,12 @@ function QuestionCard({
             {optionLetters.map((letter) => {
               const text = q.options?.[letter] ?? '';
               const isSelected =
-                Array.isArray(selected) ? selected.includes(letter) : selected === letter;
-              const isCorrect = Array.isArray(per?.correctAnswer)
-                ? per.correctAnswer.includes(letter)
-                : per?.correctAnswer === letter;
-              const isWrongPicked = submitted && isSelected && per?.isCorrect === false;
-              const showCorrect = submitted && isCorrect;
+                !studyMode && (Array.isArray(selected) ? selected.includes(letter) : selected === letter);
+              const isCorrect = Array.isArray(correctAnswer)
+                ? correctAnswer.includes(letter)
+                : correctAnswer === letter;
+              const isWrongPicked = !studyMode && submitted && isSelected && per?.isCorrect === false;
+              const showCorrect = reveal && isCorrect;
               // 字母徽标：默认浅边圆圈；选中填充蓝；提交后正确项绿边、错选项填充红（粉笔样式）
               const badge = isWrongPicked
                 ? 'border-red-500 bg-red-500 text-white'
@@ -595,12 +718,16 @@ function QuestionCard({
                   ? 'bg-emerald-50/70 dark:bg-emerald-900/25'
                   : isSelected
                     ? 'bg-blue-50/70 dark:bg-blue-900/30'
-                    : 'hover:bg-slate-50 dark:hover:bg-slate-700/40';
+                    : studyMode
+                      ? 'cursor-default'
+                      : 'hover:bg-slate-50 dark:hover:bg-slate-700/40';
               return (
                 <li key={letter}>
                   <button
                     type="button"
-                    disabled={submitted || readonly}
+                    disabled={locked}
+                    aria-disabled={locked}
+                    title={studyMode ? '背题模式：直接展示答案，不记录作答' : undefined}
                     onClick={() => {
                       if (q.type === 'single_choice') {
                         selectOption(letter);
@@ -638,12 +765,19 @@ function QuestionCard({
                   : '作答区'
             }
             value={typeof selected === 'string' ? selected : ''}
-            disabled={submitted || readonly}
+            disabled={locked}
             onChange={(e) => setTextAnswer(e.target.value)}
           />
         )}
 
-        {(q.type === 'fill_blank' || q.type === 'subjective' || q.type === 'essay') && !submitted && !readonly && (
+        {(q.type === 'fill_blank' || q.type === 'subjective' || q.type === 'essay') && studyMode && (
+          <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-sm dark:border-emerald-800/60 dark:bg-emerald-900/20">
+            <span className="font-medium text-emerald-700 dark:text-emerald-300">参考答案：</span>
+            <span className="text-slate-700 dark:text-slate-200">{formatAnswerText(correctAnswer, q)}</span>
+          </div>
+        )}
+
+        {(q.type === 'fill_blank' || q.type === 'subjective' || q.type === 'essay') && !locked && (
           <div className="mt-4">
             <button type="button" className="btn-primary" onClick={() => void submitCurrent()}>
               {q.type === 'fill_blank' ? '提交答案' : '保存作答'}
@@ -660,17 +794,21 @@ function QuestionCard({
               <button
                 key={opt}
                 type="button"
-                disabled={submitted || readonly}
+                disabled={locked}
+                aria-disabled={locked}
+                title={studyMode ? '背题模式：直接展示答案，不记录作答' : undefined}
                 onClick={() => {
                   selectOption(opt);
                   void submitCurrent();
                 }}
                 className={`flex items-center gap-2 rounded-lg border px-5 py-2 text-base transition-colors disabled:opacity-80 ${
-                  selected === opt
-                    ? per?.isCorrect === false
-                      ? 'border-red-500 bg-red-50 text-red-500 dark:bg-red-900/30'
-                      : 'border-[#4775FE] bg-blue-50 text-[#4775FE] dark:bg-blue-900/30'
-                    : 'border-[#E9EEF7] bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200'
+                  studyMode && trueFalseCorrect === opt
+                    ? 'border-emerald-500 bg-emerald-50 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300'
+                    : selected === opt
+                      ? per?.isCorrect === false
+                        ? 'border-red-500 bg-red-50 text-red-500 dark:bg-red-900/30'
+                        : 'border-[#4775FE] bg-blue-50 text-[#4775FE] dark:bg-blue-900/30'
+                      : 'border-[#E9EEF7] bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200'
                 }`}
               >
                 <span className="font-semibold">{opt}</span>
@@ -679,7 +817,7 @@ function QuestionCard({
           </div>
         )}
 
-        {q.type === 'multiple_choice' && !submitted && !readonly && (
+        {q.type === 'multiple_choice' && !locked && (
           <div className="mt-4">
             <button type="button" className="btn-primary" onClick={() => void submitCurrent()}>
               确认答案（Enter）
@@ -972,6 +1110,7 @@ export function PracticePage(): JSX.Element {
   const loadSession = useSessionStore((s) => s.loadSession);
   const reset = useSessionStore((s) => s.reset);
   const session = useSessionStore((s) => s.session);
+  const studyMode = session?.studyMode === true;
   const questions = useSessionStore((s) => s.questions);
   const index = useSessionStore((s) => s.index);
   const setCurrentIndex = useSessionStore((s) => s.setCurrentIndex);
@@ -991,6 +1130,50 @@ export function PracticePage(): JSX.Element {
   const [noteOpen, setNoteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
+  // 背题模式结束流程：防止重复调用 session:finish，并在失败时给出页内提示
+  const [studyEnding, setStudyEnding] = useState(false);
+  const [studyError, setStudyError] = useState<string | null>(null);
+  // 材料面板宽度百分比（粉笔资料分析：材料与题目之间可拖拽分隔条）
+  const [materialWidth, setMaterialWidth] = useState(42);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+
+  /** 拖拽分隔条：按容器宽度把鼠标 X 换算成材料面板百分比，并夹在 25%–70% 之间 */
+  const onSplitMove = useCallback((clientX: number): void => {
+    const el = splitContainerRef.current;
+    if (el === null) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const pct = ((clientX - rect.left) / rect.width) * 100;
+    setMaterialWidth(Math.min(70, Math.max(25, pct)));
+  }, []);
+
+  // 拖拽期间的全局指针监听（放在 window 上，鼠标移出分隔条也不会中断拖动）
+  useEffect(() => {
+    const onMove = (e: PointerEvent): void => {
+      if (!draggingRef.current) return;
+      e.preventDefault();
+      onSplitMove(e.clientX);
+    };
+    const onUp = (): void => {
+      if (!draggingRef.current) return;
+      draggingRef.current = false;
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [onSplitMove]);
+
+  const startDragSplit = useCallback((): void => {
+    draggingRef.current = true;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+  }, []);
   const submittedRef = useRef(false);
 
   useEffect(() => {
@@ -999,6 +1182,15 @@ export function PracticePage(): JSX.Element {
     }
     return () => reset();
   }, [sessionId, loadSession, reset]);
+
+  // 做题页是 Layout 之外的独立全屏路由，Layout 里的 settingsStore.load() 不会执行。
+  // 深链直接进入（或刷新）做题页时必须自己确保外观/浏览模式已加载，
+  // 否则 viewMode 停留在默认 single，多题材料分屏永远不生效。
+  const settingsLoaded = useSettingsStore((s) => s.loaded);
+  const loadSettings = useSettingsStore((s) => s.load);
+  useEffect(() => {
+    if (!settingsLoaded) void loadSettings();
+  }, [settingsLoaded, loadSettings]);
 
   const currentQuestion = questions[index];
   const currentPer =
@@ -1035,7 +1227,9 @@ export function PracticePage(): JSX.Element {
   // 键盘快捷键（提示词 4）；输入框聚焦时不拦截字母/数字；暂停时全部冻结（store 层另有硬防线）
   useEffect(() => {
     const handler = (e: KeyboardEvent): void => {
-      if (useSessionStore.getState().paused) return;
+      const st = useSessionStore.getState();
+      if (st.paused) return;
+      const study = st.session?.studyMode === true;
       const target = e.target;
       const typing =
         target instanceof HTMLTextAreaElement ||
@@ -1043,8 +1237,10 @@ export function PracticePage(): JSX.Element {
         (target instanceof HTMLElement && target.isContentEditable);
       if (e.ctrlKey && e.key === 'Enter') {
         e.preventDefault();
+        // 背题模式：没有交卷语义，Ctrl+Enter 不打开交卷确认
+        if (study) return;
         // 复盘模式：会话已交卷，Ctrl+Enter 直接看成绩
-        if (useSessionStore.getState().reviewMode) {
+        if (st.reviewMode) {
           openResult();
           return;
         }
@@ -1062,6 +1258,8 @@ export function PracticePage(): JSX.Element {
         return;
       }
       if (typing) return;
+      // 背题模式：A-H / 1-8 / Enter / ? 均不得选择、提交或标记（作答写入有 store 层硬防线）
+      if (study) return;
       const letter = e.key.toUpperCase();
       if (/^[A-H]$/.test(letter) || /^[1-8]$/.test(e.key)) {
         const q = useSessionStore.getState().questions[useSessionStore.getState().index];
@@ -1124,6 +1322,30 @@ export function PracticePage(): JSX.Element {
     setSheetOpen(false);
   }, [finish, openResult, reviewMode]);
 
+  /**
+   * 结束背题：背题会话没有作答数据，session:finish 在主进程会跳过统计快照，
+   * 因此无论是点「结束背题」还是直接返回，都先安全收尾，避免留下“进行中”的假象。
+   * 普通做题模式不会走到这里（按钮/返回逻辑按 studyMode 分流）。
+   */
+  const endStudy = useCallback(
+    async (destination: '/home' | '/history'): Promise<void> => {
+      if (studyEnding) return;
+      setStudyError(null);
+      const alreadyFinished = useSessionStore.getState().session?.finishedAt !== null;
+      if (!alreadyFinished) {
+        setStudyEnding(true);
+        const res = await finish();
+        if (res === null) {
+          setStudyEnding(false);
+          setStudyError('结束背题失败，请重试。已浏览的题目不会产生作答记录。');
+          return;
+        }
+      }
+      navigate(destination, { replace: true });
+    },
+    [finish, navigate, studyEnding]
+  );
+
   // 多题模式（题组材料分屏）：当前题所属 groupId
   const materialHtml = useMemo(() => currentQuestion?.material ?? null, [currentQuestion]);
   // 题组聚合：当前题有 groupId 且组内题数 > 1 时，材料固定 + 组内题目列表滚动
@@ -1143,6 +1365,10 @@ export function PracticePage(): JSX.Element {
   }
 
   if (finished !== null) {
+    // 背题模式结束后不回成绩页（没有作答与统计），直接等待返回列表
+    if (session?.studyMode === true) {
+      return <div className="p-8 text-sm text-slate-500">背题已结束，正在返回历史记录…</div>;
+    }
     return <ResultView onExit={() => navigate('/home')} onAnalysis={() => navigate('/analysis')} />;
   }
 
@@ -1166,20 +1392,38 @@ export function PracticePage(): JSX.Element {
       )}
       {/* 顶部栏 */}
       <header className="flex shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 py-2.5 dark:border-slate-700 dark:bg-slate-800">
-        <button type="button" className="btn-ghost" onClick={() => navigate('/home')}>
+        <button
+          type="button"
+          className="btn-ghost"
+          title={studyMode ? '结束背题并返回首页' : '返回首页'}
+          onClick={() => {
+            if (studyMode) void endStudy('/home');
+            else navigate('/home');
+          }}
+        >
           <ArrowLeft size={16} />
         </button>
         <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{session.title}</h1>
-        {reviewMode && (
-          <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
-            复盘模式
+        {studyMode ? (
+          <span className="flex shrink-0 items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/50 dark:text-blue-300">
+            <BookOpen size={12} /> 背题模式
           </span>
+        ) : (
+          reviewMode && (
+            <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+              复盘模式
+            </span>
+          )
         )}
         {/* 计时器走 flex 流式布局：小窗口下只挤压标题，不与两侧按钮重叠 */}
         <div className="shrink-0 px-1">
-          <Timer />
+          {studyMode ? (
+            <span className="text-sm font-medium text-blue-600 dark:text-blue-300">背题中</span>
+          ) : (
+            <Timer />
+          )}
         </div>
-        {finished === null && !reviewMode && (
+        {!studyMode && finished === null && !reviewMode && (
           <button
             type="button"
             className="btn-ghost"
@@ -1238,7 +1482,17 @@ export function PracticePage(): JSX.Element {
             </div>
           )}
         </div>
-        {reviewMode ? (
+        {studyMode ? (
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={studyEnding}
+            title="结束背题（不记录作答，不影响正确率与错题本）"
+            onClick={() => void endStudy('/history')}
+          >
+            <Send size={14} /> {studyEnding ? '结束中…' : '结束背题'}
+          </button>
+        ) : reviewMode ? (
           <button
             type="button"
             className="btn-primary"
@@ -1256,6 +1510,21 @@ export function PracticePage(): JSX.Element {
         )}
       </header>
 
+      {/* 背题模式说明：让用户放心浏览，不会产生任何作答记录 */}
+      {studyMode && (
+        <div className="shrink-0 border-b border-blue-100 bg-blue-50/70 px-4 py-2 text-xs text-blue-700 dark:border-blue-900/50 dark:bg-blue-900/20 dark:text-blue-300">
+          背题模式：题目已直接展示正确答案与解析；浏览不会产生作答记录，不影响正确率、错题本与学习统计。
+        </div>
+      )}
+      {studyError !== null && (
+        <div
+          role="alert"
+          className="shrink-0 border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300"
+        >
+          {studyError}
+        </div>
+      )}
+
       {/* 主体：答题卡 + 题目区 + 解析 */}
       <div className="flex min-h-0 flex-1">
         <AnswerSheet
@@ -1265,14 +1534,42 @@ export function PracticePage(): JSX.Element {
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex min-h-0 flex-1 gap-3 p-3">
+          <div ref={splitContainerRef} className="flex min-h-0 flex-1 gap-3 p-3">
             {showMaterialPane && (
-              <div className="w-[42%] shrink-0 overflow-auto rounded-lg border border-amber-100 bg-amber-50/70 px-5 py-4 dark:border-slate-700 dark:bg-slate-800/60">
-                <div className="mb-1 text-xs font-semibold text-slate-400">
-                  材料{showGroupView ? '（题组共享，随组内题目滚动保持固定）' : ''}
+              <>
+                <div
+                  className="shrink-0 overflow-auto rounded-lg border border-amber-100 bg-amber-50/70 px-5 py-4 dark:border-slate-700 dark:bg-slate-800/60"
+                  style={{ width: `${materialWidth}%` }}
+                >
+                  <div className="mb-1 text-xs font-semibold text-slate-400">
+                    材料{showGroupView ? '（题组共享，随组内题目滚动保持固定）' : ''}
+                  </div>
+                  <MarkdownView content={materialHtml ?? ''} className="material-highlight text-sm" />
                 </div>
-                <MarkdownView content={materialHtml ?? ''} className="material-highlight text-sm" />
-              </div>
+                {/* 可拖拽分隔条（粉笔资料分析样式）：拖动调整材料/题目宽度比例 */}
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="拖动调整材料与题目宽度"
+                  aria-valuenow={Math.round(materialWidth)}
+                  aria-valuemin={25}
+                  aria-valuemax={70}
+                  tabIndex={0}
+                  title="拖动调整材料与题目宽度（键盘 ← → 也可微调）"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    startDragSplit();
+                  }}
+                  onDoubleClick={() => setMaterialWidth(42)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowLeft') setMaterialWidth((w) => Math.max(25, w - 3));
+                    if (e.key === 'ArrowRight') setMaterialWidth((w) => Math.min(70, w + 3));
+                  }}
+                  className="group relative w-1.5 shrink-0 cursor-col-resize rounded-full bg-slate-200 transition-colors hover:bg-blue-400 dark:bg-slate-600 dark:hover:bg-blue-500"
+                >
+                  <span className="absolute left-1/2 top-1/2 h-8 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-400 group-hover:bg-white dark:bg-slate-500" />
+                </div>
+              </>
             )}
             {/* 题目卡：白色圆角卡片，解析面板属于卡片的一部分 */}
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-white shadow-sm dark:bg-slate-800">
@@ -1291,7 +1588,9 @@ export function PracticePage(): JSX.Element {
               <ChevronLeft size={14} /> 上一题
             </button>
             <span className="text-xs text-slate-400">
-              ← → 翻题 · Enter 提交 · Ctrl+Enter 交卷 · A/B/C/D 选择
+              {studyMode
+                ? '← → 翻题 · 背题模式不记录作答、不影响正确率与错题本'
+                : '← → 翻题 · Enter 提交 · Ctrl+Enter 交卷 · A/B/C/D 选择'}
             </span>
             <button
               type="button"
@@ -1316,7 +1615,7 @@ export function PracticePage(): JSX.Element {
           onClose={() => setNoteOpen(false)}
         />
       )}
-      {confirmSubmit && (
+      {confirmSubmit && !studyMode && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40" onClick={() => setConfirmSubmit(false)}>
           <div className="card w-96 p-6 text-center" onClick={(e) => e.stopPropagation()}>
             <h3 className="text-lg font-semibold">确认交卷？</h3>

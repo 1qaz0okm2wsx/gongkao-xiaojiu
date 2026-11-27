@@ -384,6 +384,41 @@ describe('真题卷组卷', () => {
     expect(result.questionIds.length).toBe(2);
     expect(result.meta.warnings.length).toBeGreaterThan(0);
   });
+
+  it('整卷抽取可按卷面模块顺序分节（政治→常识→言语→数量→判断→资料）', () => {
+    const pool = [
+      q('d1', 'data_analysis', 'S1', 3, 'single_choice', '2024 省考'),
+      q('j1', 'judgment', 'S1', 3, 'single_choice', '2024 省考'),
+      q('v1', 'verbal', 'S1', 3, 'single_choice', '2024 省考'),
+      q('p1', 'political_theory', 'S1', 3, 'single_choice', '2024 省考'),
+      q('k1', 'common_knowledge', 'S1', 3, 'single_choice', '2024 省考'),
+      q('q1', 'quantitative', 'S1', 3, 'single_choice', '2024 省考')
+    ];
+    const result = composePaper({
+      config: { mode: 'real_paper', source: '2024 省考', order: 'module', seed: 9 },
+      pool,
+      recentlyUsedIds: []
+    });
+    const moduleOf: Record<string, string> = {
+      d1: 'data_analysis',
+      j1: 'judgment',
+      v1: 'verbal',
+      p1: 'political_theory',
+      k1: 'common_knowledge',
+      q1: 'quantitative'
+    };
+    const ranks: Record<string, number> = {
+      political_theory: 0,
+      common_knowledge: 1,
+      verbal: 2,
+      quantitative: 3,
+      judgment: 4,
+      data_analysis: 5
+    };
+    const got = result.questionIds.map((id) => ranks[moduleOf[id] ?? ''] ?? 99);
+    expect(got).toEqual([...got].sort((a, b) => a - b));
+    expect(result.questionIds.length).toBe(6);
+  });
 });
 
 describe('避重', () => {

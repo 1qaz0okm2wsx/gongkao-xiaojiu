@@ -4,7 +4,7 @@
  * 组合筛选、题目详情抽屉、编辑表单、全库查重。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Virtuoso } from 'react-virtuoso';
 import { invoke } from '@renderer/lib/ipc';
 import {
@@ -16,9 +16,10 @@ import {
 import type {
   DedupeGroup,
   Question,
-  QuestionSummary
+  QuestionSummary,
+  Tag
 } from '@shared/types';
-import type { QuestionDetailRes } from '@main/ipc/contract';
+import type { ListQuestionsReq, QuestionDetailRes } from '@main/ipc/contract';
 import { QuestionEditor } from '@renderer/routes/QuestionEditor';
 import { ImportWizard } from '@renderer/routes/ImportWizard';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
@@ -30,6 +31,7 @@ interface Filters {
   type: string;
   difficulty: string;
   keyword: string;
+  tagId: string;
   favoriteOnly: boolean;
   wrongOnly: boolean;
   hasNote: boolean;
@@ -41,60 +43,94 @@ const EMPTY_FILTERS: Filters = {
   type: '',
   difficulty: '',
   keyword: '',
+  tagId: '',
   favoriteOnly: false,
   wrongOnly: false,
   hasNote: false
 };
 
 const PAGE_SIZE = 50;
+/** 与主进程 deleteQuestionsReqSchema 的上限保持一致：单次最多删 500 题 */
+const MAX_BATCH_DELETE = 500;
+
+/** UI 筛选状态 -> IPC 筛选条件（列表与导出共用，保证「导出当前筛选」与列表同口径） */
+function toListFilters(filters: Filters): ListQuestionsReq['filters'] {
+  return {
+    modules: filters.module !== '' ? [filters.module] : undefined,
+    subModule: filters.subModule !== '' ? filters.subModule : undefined,
+    types: filters.type !== '' ? [filters.type] : undefined,
+    difficultyMin:
+      filters.difficulty !== '' ? Number.parseInt(filters.difficulty, 10) : undefined,
+    keyword: filters.keyword !== '' ? filters.keyword : undefined,
+    tagIds: filters.tagId !== '' ? [filters.tagId] : undefined,
+    favoriteOnly: filters.favoriteOnly || undefined,
+    wrongOnly: filters.wrongOnly || undefined,
+    hasNote: filters.hasNote || undefined
+  };
+}
 
 export function QuestionBankPage(): JSX.Element {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<QuestionSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   // 虚拟滚动 endReached 可能连发：ref 防重入（state 只供 Footer 文案）
   const loadingRef = useRef(false);
-  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+  // 请求序号：筛选快速切换时丢弃过期响应，保证最后一次筛选生效
+  const requestSeqRef = useRef(0);
+  // 首页搜索直达：挂载时读取 URL 的 keyword 预填一次，之后完全由用户输入接管
+  const [filters, setFilters] = useState<Filters>(() => {
+    const keyword = searchParams.get('keyword');
+    return keyword !== null && keyword !== '' ? { ...EMPTY_FILTERS, keyword } : EMPTY_FILTERS;
+  });
+  const [tags, setTags] = useState<Tag[]>([]);
+  const [tagError, setTagError] = useState<string | null>(null);
   const [detail, setDetail] = useState<QuestionDetailRes | null>(null);
   const [editing, setEditing] = useState<Question | null>(null);
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
   const [dedupeGroups, setDedupeGroups] = useState<DedupeGroup[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+  // 批量选择：跨无限滚动页保留；重置加载 / 筛选变化 / 删除成功后清空
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [batchDeleting, setBatchDeleting] = useState(false);
 
   /** append=false 重置列表（筛选变化/删除后刷新）；true=无限加载追加下一页 */
   const load = useCallback(
     async (targetPage: number, append = false): Promise<void> => {
-      if (loadingRef.current) return;
+      // 追加加载防重入；重置加载必须放行（筛选快速切换时以最后一次为准）
+      if (append && loadingRef.current) return;
+      const seq = requestSeqRef.current + 1;
+      requestSeqRef.current = seq;
+      // 重置加载（筛选变化 / 删除后刷新）清空选择；追加加载保留已有选择
+      if (!append) setSelectedIds(new Set());
       loadingRef.current = true;
       setLoadingMore(true);
       try {
-        setError(null);
         const res = await invoke('question:list', {
           page: targetPage,
           pageSize: PAGE_SIZE,
-          filters: {
-            modules: filters.module !== '' ? [filters.module] : undefined,
-            subModule: filters.subModule !== '' ? filters.subModule : undefined,
-            types: filters.type !== '' ? [filters.type] : undefined,
-            difficultyMin:
-              filters.difficulty !== '' ? Number.parseInt(filters.difficulty, 10) : undefined,
-            keyword: filters.keyword !== '' ? filters.keyword : undefined,
-            favoriteOnly: filters.favoriteOnly || undefined,
-            wrongOnly: filters.wrongOnly || undefined,
-            hasNote: filters.hasNote || undefined
-          }
+          filters: toListFilters(filters)
         });
+        // 过期响应（筛选已再次变化）直接丢弃
+        if (seq !== requestSeqRef.current) return;
+        setError(null);
         setTotal(res.total);
         setItems((prev) => (append ? [...prev, ...res.items] : res.items));
         setPage(targetPage);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (seq === requestSeqRef.current) {
+          setError(e instanceof Error ? e.message : String(e));
+        }
       } finally {
-        loadingRef.current = false;
-        setLoadingMore(false);
+        if (seq === requestSeqRef.current) {
+          loadingRef.current = false;
+          setLoadingMore(false);
+        }
       }
     },
     [filters]
@@ -103,6 +139,25 @@ export function QuestionBankPage(): JSX.Element {
   useEffect(() => {
     void load(1);
   }, [load]);
+
+  // 标签字典（供筛选下拉；失败不阻塞题目列表，仅提示）
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await invoke('tag:list', {});
+        if (!cancelled) {
+          setTags(res.tags);
+          setTagError(null);
+        }
+      } catch (e) {
+        if (!cancelled) setTagError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // 滚动到底自动加载下一页
   const handleEndReached = useCallback(() => {
@@ -127,20 +182,105 @@ export function QuestionBankPage(): JSX.Element {
   );
 
   const openDetail = async (id: string): Promise<void> => {
-    const res = await invoke('question:detail', { id });
-    setDetail(res);
+    try {
+      const res = await invoke('question:detail', { id });
+      setDetail(res);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
   };
 
   const removeQuestion = async (id: string): Promise<void> => {
-    await invoke('question:delete', { ids: [id] });
-    setDetail(null);
-    // 从第 1 页重置重载（累积列表在筛选/删除后页码语义失效）
-    await load(1);
+    try {
+      await invoke('question:delete', { ids: [id] });
+      setDetail(null);
+      // 从第 1 页重置重载（累积列表在筛选/删除后页码语义失效）
+      await load(1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const toggleSelected = useCallback((id: string): void => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  /** 批量删除：一次 IPC 调用；成功后清空选择并从第 1 页重置重载 */
+  const deleteSelected = async (): Promise<void> => {
+    if (batchDeleting || selectedIds.size === 0) return;
+    const ids = [...selectedIds];
+    if (ids.length > MAX_BATCH_DELETE) {
+      setError(`单次最多删除 ${MAX_BATCH_DELETE} 题（当前已选 ${ids.length} 题），请分批操作。`);
+      return;
+    }
+    const confirmed = window.confirm(
+      `确定删除选中的 ${ids.length} 题吗？\n\n` +
+        '题目删除会级联删除作答记录、笔记、申论草稿、材料高亮与标签关联，并从专题 / 练习会话中剔除。\n\n' +
+        '此操作不可恢复。'
+    );
+    if (!confirmed) return;
+    setBatchDeleting(true);
+    setError(null);
+    try {
+      await invoke('question:delete', { ids });
+      setSelectedIds(new Set());
+      // 累积列表在删除后页码语义失效，统一重置到第 1 页
+      await load(1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBatchDeleting(false);
+    }
   };
 
   const scanDedupe = async (): Promise<void> => {
-    const res = await invoke('question:dedupeScan', {});
-    setDedupeGroups(res.groups);
+    try {
+      const res = await invoke('question:dedupeScan', {});
+      setDedupeGroups(res.groups);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const hasFilters =
+    filters.module !== '' ||
+    filters.subModule !== '' ||
+    filters.type !== '' ||
+    filters.difficulty !== '' ||
+    filters.keyword !== '' ||
+    filters.tagId !== '' ||
+    filters.favoriteOnly ||
+    filters.wrongOnly ||
+    filters.hasNote;
+
+  /** 导出题库：all=全库；filtered=当前筛选（与列表同口径）。savedPath=null 表示用户取消。 */
+  const exportQuestions = async (
+    format: 'json' | 'csv',
+    scope: 'all' | 'filtered'
+  ): Promise<void> => {
+    if (exporting) return;
+    setExporting(true);
+    setExportNotice(null);
+    setError(null);
+    try {
+      const res = await invoke('question:export', {
+        format,
+        scope,
+        ...(scope === 'filtered' ? { filters: toListFilters(filters) } : {})
+      });
+      setExportNotice(
+        res.savedPath === null ? '已取消导出' : `已导出 ${res.count} 题到 ${res.savedPath}`
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
@@ -217,6 +357,19 @@ export function QuestionBankPage(): JSX.Element {
                 </option>
               ))}
             </select>
+            <select
+              className="input w-32"
+              aria-label="按标签筛选"
+              value={filters.tagId}
+              onChange={(e) => setFilters((f) => ({ ...f, tagId: e.target.value }))}
+            >
+              <option value="">全部标签</option>
+              {tags.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.category !== '' ? `${t.category} · ${t.name}` : t.name}
+                </option>
+              ))}
+            </select>
             {(
               [
                 ['favoriteOnly', '只看收藏'],
@@ -234,6 +387,35 @@ export function QuestionBankPage(): JSX.Element {
               </label>
             ))}
             <div className="ml-auto flex gap-2">
+              <select
+                className="input w-36"
+                aria-label="导出题库"
+                defaultValue=""
+                disabled={exporting}
+                onChange={(e) => {
+                  const value = e.currentTarget.value;
+                  // 触发后复位，保证同一项可以连续选择（导出中由 disabled 防重复）
+                  e.currentTarget.value = '';
+                  if (value === '') return;
+                  const [format, scope] = value.split(':');
+                  if (
+                    (format === 'json' || format === 'csv') &&
+                    (scope === 'all' || scope === 'filtered')
+                  ) {
+                    void exportQuestions(format, scope);
+                  }
+                }}
+              >
+                <option value="">{exporting ? '导出中…' : '导出题库'}</option>
+                <option value="json:all">导出全库 JSON</option>
+                <option value="json:filtered" disabled={!hasFilters}>
+                  导出当前筛选 JSON
+                </option>
+                <option value="csv:all">导出全库 CSV</option>
+                <option value="csv:filtered" disabled={!hasFilters}>
+                  导出当前筛选 CSV
+                </option>
+              </select>
               <button type="button" className="btn-outline" onClick={() => setImporting(true)}>
                 导入题目
               </button>
@@ -249,31 +431,77 @@ export function QuestionBankPage(): JSX.Element {
               </button>
             </div>
           </div>
-          <div className="text-xs text-slate-500">
-            共 {total} 题{items.length < total ? ` · 已加载 ${items.length} 题，滚动到底自动加载` : ''}
+          {tagError !== null && (
+            <div className="text-xs text-red-600 dark:text-red-400">标签加载失败：{tagError}</div>
+          )}
+          {exportNotice !== null && (
+            <div className="break-all text-xs text-green-600 dark:text-green-400">{exportNotice}</div>
+          )}
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+            <span>
+              共 {total} 题
+              {items.length < total ? ` · 已加载 ${items.length} 题，滚动到底自动加载` : ''}
+            </span>
+            <button
+              type="button"
+              className="btn-ghost shrink-0 px-2 py-0.5 text-xs"
+              disabled={!hasFilters}
+              onClick={() => setFilters({ ...EMPTY_FILTERS })}
+            >
+              清空筛选
+            </button>
           </div>
         </div>
+
+        {selectedIds.size > 0 && (
+          <div className="flex flex-wrap items-center gap-3 border-b border-red-200 bg-red-50 px-3 py-2 text-sm dark:border-red-900/60 dark:bg-red-950/30">
+            <span className="font-medium text-slate-700 dark:text-slate-200">
+              已选 {selectedIds.size} 题
+            </span>
+            <button
+              type="button"
+              className="btn bg-red-600 text-white hover:bg-red-700"
+              disabled={batchDeleting}
+              onClick={() => void deleteSelected()}
+            >
+              <Trash2 size={14} /> {batchDeleting ? '删除中…' : '批量删除'}
+            </button>
+            <button
+              type="button"
+              className="btn-ghost"
+              disabled={batchDeleting}
+              onClick={() => setSelectedIds(new Set())}
+            >
+              取消选择
+            </button>
+          </div>
+        )}
 
         {error !== null && <div className="p-3 text-sm text-red-600">{error}</div>}
 
         <div className="min-h-0 flex-1">
           {items.length === 0 ? (
             <p className="py-10 text-center text-sm text-slate-500">
-              没有符合条件的题目。试试「导入题目」批量导入 JSON / CSV 题库。
+              {filters.tagId !== ''
+                ? '当前标签下没有题目。试试切换标签或清空筛选。'
+                : '没有符合条件的题目。试试「导入题目」批量导入 JSON / CSV 题库。'}
             </p>
           ) : (
             <Virtuoso
               className="h-full"
               data={items}
+              context={selectedIds}
               endReached={handleEndReached}
               increaseViewportBy={{ top: 200, bottom: 600 }}
               components={virtuosoComponents}
-              itemContent={(_idx, q) => (
-                <div className="px-3 pb-2">
+              itemContent={(_idx, q, selected) => (
+                <div className="relative px-3 pb-2">
                   <button
                     type="button"
                     onClick={() => void openDetail(q.id)}
-                    className="card w-full p-3 text-left hover:border-blue-400"
+                    className={`card w-full py-3 pl-10 pr-3 text-left hover:border-blue-400 ${
+                      selected.has(q.id) ? 'border-blue-400' : ''
+                    }`}
                   >
                     <div className="flex items-center gap-2 text-xs text-slate-500">
                       <span className="rounded bg-blue-50 px-1.5 py-0.5 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
@@ -289,6 +517,21 @@ export function QuestionBankPage(): JSX.Element {
                     </div>
                     <div className="mt-1.5 line-clamp-2 text-sm">{q.stem}</div>
                   </button>
+                  {/* 覆盖在行首的复选框：点击不得触发详情（按钮为兄弟节点 + 显式阻断冒泡） */}
+                  <label
+                    className="absolute left-3 top-3.5 z-10 flex cursor-pointer items-center p-1"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 cursor-pointer accent-blue-600"
+                      aria-label={`选择题目：${q.stem}`}
+                      checked={selected.has(q.id)}
+                      disabled={batchDeleting}
+                      onChange={() => toggleSelected(q.id)}
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                  </label>
                 </div>
               )}
             />
@@ -345,9 +588,9 @@ export function QuestionBankPage(): JSX.Element {
             {detail.question.options !== null && (
               <ul className="mt-2 space-y-1 text-sm">
                 {Object.entries(detail.question.options).map(([letter, text]) => (
-                  <li key={letter}>
+                  <li key={letter} className="flex gap-2">
                     <span className="font-medium">{letter}. </span>
-                    {text}
+                    <MarkdownView content={text} className="option-text min-w-0 flex-1" />
                   </li>
                 ))}
               </ul>
@@ -365,12 +608,15 @@ export function QuestionBankPage(): JSX.Element {
               </div>
             )}
             {detail.question.tags.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-1">
-                {detail.question.tags.map((t) => (
-                  <span key={t} className="chip border-slate-300 text-slate-600">
-                    {t}
-                  </span>
-                ))}
+              <div className="mt-3">
+                <div className="text-xs font-semibold text-slate-500">标签</div>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {detail.question.tags.map((t) => (
+                    <span key={t} className="chip border-slate-300 text-slate-600">
+                      {t}
+                    </span>
+                  ))}
+                </div>
               </div>
             )}
             <div className="mt-4">
@@ -463,13 +709,17 @@ export function QuestionBankPage(): JSX.Element {
                     type="button"
                     className="btn-outline mt-2"
                     onClick={async () => {
-                      const [keep, ...rest] = g.questionIds;
-                      if (keep !== undefined && rest.length > 0) {
-                        await invoke('question:mergeDuplicates', { keepId: keep, removeIds: rest });
+                      try {
+                        const [keep, ...rest] = g.questionIds;
+                        if (keep !== undefined && rest.length > 0) {
+                          await invoke('question:mergeDuplicates', { keepId: keep, removeIds: rest });
+                        }
+                        const res = await invoke('question:dedupeScan', {});
+                        setDedupeGroups(res.groups);
+                        await load(1);
+                      } catch (e) {
+                        setError(e instanceof Error ? e.message : String(e));
                       }
-                      const res = await invoke('question:dedupeScan', {});
-                      setDedupeGroups(res.groups);
-                      await load(1);
                     }}
                   >
                     合并：保留第一条，删除其余

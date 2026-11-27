@@ -3,13 +3,27 @@
  * 支持笔记内题目链接语法 [[question:id]]：渲染为可点击链接，点击回调 onQuestionLink。
  */
 import { memo } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
+import type { UrlTransform } from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 
 /** 笔记内题目链接协议：[[question:id]] → [查看题目](gongkao-question://id) */
 const QUESTION_LINK_RE = /\[\[question:([a-zA-Z0-9-]+)\]\]/g;
 const QUESTION_HREF_RE = /^gongkao-question:\/\/(.+)$/;
+
+/**
+ * 本地离线题库的图片以 base64 data URI 内嵌。默认 urlTransform 会丢弃 data:，
+ * 这里仅对 <img src> 放行常见位图格式，不放行 SVG 或任意 data: 链接。
+ */
+const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/]+=*$/i;
+
+const urlTransform: UrlTransform = (url, key, node) => {
+  if (key === 'src' && node.tagName === 'img' && SAFE_IMAGE_DATA_URL_RE.test(url)) {
+    return url;
+  }
+  return defaultUrlTransform(url);
+};
 
 export const MarkdownView = memo(function MarkdownView({
   content,
@@ -27,6 +41,7 @@ export const MarkdownView = memo(function MarkdownView({
       <ReactMarkdown
         remarkPlugins={[remarkMath]}
         rehypePlugins={[rehypeKatex]}
+        urlTransform={urlTransform}
         components={{
           a: ({ href, children }) => {
             const match = href !== undefined ? QUESTION_HREF_RE.exec(href) : null;

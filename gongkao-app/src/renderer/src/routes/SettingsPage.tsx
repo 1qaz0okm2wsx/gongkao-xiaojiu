@@ -5,9 +5,12 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '@renderer/lib/ipc';
 import { AI_DEFAULT_BASE_URLS, AI_PROVIDER_LABELS } from '@shared/constants';
-import type { AiConfigView, AiProvider } from '@shared/types';
+import type { AiConfigView, AiProvider, ExamModule } from '@shared/types';
+import { EXAM_MODULES, EXAM_MODULE_LABELS } from '@shared/types';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
-import { HardDriveDownload, Save, FolderOpen } from 'lucide-react';
+import { ContentPackPanel } from '@renderer/components/content/ContentPackPanel';
+import { ContentRepoPanel } from '@renderer/components/content/ContentRepoPanel';
+import { HardDriveDownload, Save, FolderOpen, RotateCcw } from 'lucide-react';
 import type { AppInfo } from '@shared/types';
 
 export function SettingsPage(): JSX.Element {
@@ -23,6 +26,7 @@ export function SettingsPage(): JSX.Element {
   const [savedTip, setSavedTip] = useState(false);
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
   const [dataDirMsg, setDataDirMsg] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
 
   const backupDb = async (): Promise<void> => {
     try {
@@ -30,6 +34,26 @@ export function SettingsPage(): JSX.Element {
       setBackupMsg(res.savedPath !== null ? `已备份到 ${res.savedPath}` : '已取消备份');
     } catch (err) {
       setBackupMsg(`备份失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const restoreDb = async (): Promise<void> => {
+    const confirmed = window.confirm(
+      '从备份恢复会覆盖当前全部题库、作答、笔记与学习目标。\n恢复前会自动把当前数据库复制一份安全副本，但仍建议先点击「备份数据库」。\n\n确定继续吗？'
+    );
+    if (!confirmed) return;
+
+    setError(null);
+    setRestoring(true);
+    try {
+      const res = await invoke('db:restore', {});
+      if (!res.restored) return; // 用户在文件选择对话框中取消：不提示
+      window.alert('恢复成功，应用将重新加载');
+      window.location.reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -42,25 +66,49 @@ export function SettingsPage(): JSX.Element {
     }
   };
   const [error, setError] = useState<string | null>(null);
+  // 学习目标（粉笔「我的 vs 目标」体系）
+  const [goalScore, setGoalScore] = useState(70);
+  const [moduleTargets, setModuleTargets] = useState<Partial<Record<ExamModule, number>>>({});
+  const [goalSavedTip, setGoalSavedTip] = useState(false);
 
   useEffect(() => {
     const load = async (): Promise<void> => {
       try {
-        const [cfgRes, infoRes] = await Promise.all([
+        const [cfgRes, infoRes, goalRes] = await Promise.all([
           invoke('ai:getConfig', {}),
-          invoke('app:info', {})
+          invoke('app:info', {}),
+          invoke('goals:get', {})
         ]);
         setConfig(cfgRes.config);
         setProvider(cfgRes.config.provider);
         setBaseUrl(cfgRes.config.baseUrl);
         setModel(cfgRes.config.model);
         setInfo(infoRes.info);
+        setGoalScore(goalRes.goal.targetScore);
+        setModuleTargets(goalRes.goal.moduleTargets);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       }
     };
     void load();
   }, []);
+
+  const saveGoal = async (): Promise<void> => {
+    setError(null);
+    try {
+      const res = await invoke('goals:set', {
+        targetScore: goalScore,
+        moduleTargets,
+        examDate: null
+      });
+      setGoalScore(res.goal.targetScore);
+      setModuleTargets(res.goal.moduleTargets);
+      setGoalSavedTip(true);
+      setTimeout(() => setGoalSavedTip(false), 1500);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const saveAi = async (): Promise<void> => {
     setError(null);
@@ -79,6 +127,72 @@ export function SettingsPage(): JSX.Element {
   return (
     <div className="mx-auto max-w-2xl space-y-6 p-6">
       <h1 className="text-xl font-bold">设置</h1>
+
+      {/* 学习目标（粉笔「我的 vs 目标」体系） */}
+      <section className="card p-4">
+        <h2 className="mb-1 text-sm font-semibold">学习目标</h2>
+        <p className="mb-3 text-xs text-slate-400">
+          用于分析页「正确率：我的 vs 目标」知识树。默认值参考粉笔（政治/常识/数量 65%、判断 75%、言语 82%、资料 88%）。
+        </p>
+        <div className="space-y-3 text-sm">
+          <label className="flex items-center gap-3">
+            <span className="w-24 shrink-0 text-slate-500">目标总分</span>
+            <input
+              className="input w-28"
+              type="number"
+              min={1}
+              max={100}
+              value={goalScore}
+              onChange={(e) => setGoalScore(Math.max(1, Math.min(100, Math.round(Number(e.target.value) || 70))))}
+            />
+            <span className="text-xs text-slate-400">/ 100</span>
+          </label>
+          <div>
+            <div className="mb-2 text-xs font-semibold text-slate-500">各模块目标正确率（%）</div>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-2 md:grid-cols-3">
+              {EXAM_MODULES.filter((m) => !m.startsWith('shenlun')).map((m) => {
+                const val = moduleTargets[m];
+                const pct = val !== undefined ? Math.round(val * 100) : '';
+                return (
+                  <label key={m} className="flex items-center gap-2 text-xs">
+                    <span className="w-20 shrink-0 truncate text-slate-600 dark:text-slate-300">
+                      {EXAM_MODULE_LABELS[m]}
+                    </span>
+                    <input
+                      className="input w-16 py-1 text-center"
+                      type="number"
+                      min={0}
+                      max={100}
+                      placeholder="65"
+                      value={pct}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setModuleTargets((prev) => {
+                          const next = { ...prev };
+                          if (raw === '') {
+                            delete next[m];
+                          } else {
+                            const num = Math.max(0, Math.min(100, Number(raw) || 0));
+                            next[m] = num / 100;
+                          }
+                          return next;
+                        });
+                      }}
+                    />
+                    <span className="text-slate-400">%</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <button type="button" className="btn-primary" onClick={() => void saveGoal()}>
+              <Save size={14} /> 保存学习目标
+            </button>
+            <span className="text-xs text-green-600">{goalSavedTip ? '已保存 ✓' : ''}</span>
+          </div>
+        </div>
+      </section>
 
       {/* AI 配置 */}
       <section className="card p-4">
@@ -171,6 +285,10 @@ export function SettingsPage(): JSX.Element {
         </div>
       </section>
 
+      {/* 题库内容包 / GitHub 私有仓库留档 */}
+      <ContentPackPanel />
+      <ContentRepoPanel />
+
       {/* 应用信息 */}
       <section className="card p-4 text-sm">
         <h2 className="mb-3 text-sm font-semibold">应用信息</h2>
@@ -186,6 +304,14 @@ export function SettingsPage(): JSX.Element {
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <button type="button" className="btn-ghost py-1 text-xs" onClick={() => void backupDb()}>
             <HardDriveDownload size={13} /> 备份数据库
+          </button>
+          <button
+            type="button"
+            className="btn-ghost py-1 text-xs"
+            disabled={restoring}
+            onClick={() => void restoreDb()}
+          >
+            <RotateCcw size={13} /> {restoring ? '恢复中…' : '从备份恢复'}
           </button>
           <button type="button" className="btn-ghost py-1 text-xs" onClick={() => void openDataDir()}>
             <FolderOpen size={13} /> 打开数据文件夹

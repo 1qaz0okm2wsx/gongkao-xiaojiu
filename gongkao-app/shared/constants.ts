@@ -56,6 +56,15 @@ export const KV_KEY_DRAFT_PREFIX = 'draft:';
 /** 申论材料高亮键前缀（essay:highlights:{questionId}） */
 export const KV_KEY_HIGHLIGHT_PREFIX = 'essay:highlights:';
 
+/** 题库内容包：仓库配置 / 加密令牌 / 已导入版本状态键 */
+export const KV_KEY_CONTENT_REPO_CONFIG = 'content.repo.config';
+export const KV_KEY_CONTENT_REPO_TOKEN_ENC = 'content.repo.token.enc';
+export const KV_KEY_CONTENT_PACK_PREFIX = 'content.pack.';
+/** 仓库配置独立小文件（放在 userData，数据库损坏时仍可读取以从私有仓库恢复） */
+export const CONTENT_REPO_CONFIG_FILE = 'content-repo.json';
+/** 内置内容包目录名（安装包 resources/content-packs） */
+export const CONTENT_PACK_DIR_NAME = 'content-packs';
+
 /** 选项字母序列 */
 export const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const;
 
@@ -83,11 +92,14 @@ export {
   WEAK_PRIORITIES,
   IMPORT_STRATEGIES,
   DRILL_STATUSES,
+  SCOPE_ORDERS,
+  PAPER_MODULE_ORDER,
   QUESTION_TYPE_LABELS,
   EXAM_MODULE_LABELS,
   EXAM_MODULE_DESCRIPTIONS,
   COGNITIVE_LEVEL_LABELS,
   SESSION_MODE_LABELS,
   COMPOSE_MODE_LABELS,
-  AI_PROVIDER_LABELS
+  AI_PROVIDER_LABELS,
+  SCOPE_ORDER_LABELS
 } from './types';

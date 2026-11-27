@@ -86,7 +86,7 @@ export function QuestionPreviewDialog({
                   .map(([label, text]) => (
                     <li key={label} className="flex gap-2">
                       <span className="font-semibold">{label}.</span>
-                      <span>{text}</span>
+                      <MarkdownView content={text} className="option-text min-w-0 flex-1" />
                     </li>
                   ))}
               </ul>

@@ -3,6 +3,8 @@ appId: com.gongkao.xiaojiu
 productName: 公考小究
 copyright: Copyright © 2026 公考小究
 directories:
+  # 统一输出目录：**不要再建 release-v2/v3 之类的历史目录**（曾累计 3.5GB 且被锁文件无法删除，
+  # 见 CLEANUP-RELEASES.md）。asar 被占用导致覆盖失败时，先结束 smartscreen/公考小究 进程再重试。
   output: release
   buildResources: build
 
@@ -11,6 +13,12 @@ files:
   - package.json
   # better-sqlite3 的 Node ABI 副本只给 Vitest 用（见 scripts/native-setup.mjs），应用内不需要
   - "!node_modules/better-sqlite3/build/Release/node/**"
+
+# 题库内容包随安装包分发（安装后首次启动自动校验并导入）
+extraResources:
+  # 只分发真实题库内容包；content-packs/starter 仅用于开发/测试，不进安装包。
+  - from: content-packs/fenbi-real-2026-national
+    to: content-packs/fenbi-real-2026-national
 
 asar: true
 
@@ -35,6 +43,8 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: 公考小究
+  # 自定义快捷方式参数：个人应用不使用 Chromium 沙箱（部分受控环境下沙箱初始化失败会导致 exe 直接退出）
+  include: build/installer.nsh
   artifactName: 公考小究-${version}-${arch}-setup.${ext}
   # 卸载/升级不触碰用户数据（数据库、AI 密钥在 userData 目录）
   deleteAppDataOnUninstall: false

@@ -58,6 +58,8 @@ export const questions = sqliteTable(
     material: text('material'),
     groupId: text('group_id'),
     fingerprint: text('fingerprint').notNull(),
+    /** 导入批次 id（手工录入为 null；导入的题目关联到 import_batches） */
+    importBatchId: text('import_batch_id'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull()
   },
@@ -124,7 +126,9 @@ export const practiceSessions = sqliteTable(
     correctCount: integer('correct_count').notNull().default(0),
     totalTimeSeconds: integer('total_time_seconds').notNull().default(0),
     /** 倒计时总时长；null = 正计时 */
-    durationSeconds: integer('duration_seconds')
+    durationSeconds: integer('duration_seconds'),
+    /** 背题模式（只浏览题目与答案，不判分、不写作答记录） */
+    studyMode: integer('study_mode', { mode: 'boolean' }).notNull().default(false)
   },
   (t) => ({
     startedIdx: index('practice_sessions_started_idx').on(t.startedAt)
@@ -272,6 +276,111 @@ export const appKv = sqliteTable('app_kv', {
   updatedAt: integer('updated_at').notNull()
 });
 
+/* ============================== study_goals（学习目标：粉笔「我的 vs 目标」体系） ============================== */
+
+/**
+ * 学习目标单行表（全表最多一行，id 固定为 'default'）：
+ * - targetScore：目标总分（如 75）
+ * - moduleTargets：各模块目标正确率 JSON（{ verbal: 0.82, data_analysis: 0.88, ... }）
+ * - examDate：考试日期（毫秒时间戳，可空）
+ * 对标粉笔用户报告页右侧「正确率：我的 vs 目标」知识树（政治 65% / 常识 65% / 言语 82% / 数量 65% / 判断 75% / 资料 88%）。
+ */
+export const studyGoals = sqliteTable('study_goals', {
+  id: text('id').primaryKey(),
+  targetScore: integer('target_score').notNull().default(70),
+  /** JSON：{ [module]: 0~1 目标正确率 } */
+  moduleTargets: text('module_targets', { mode: 'json' })
+    .$type<Record<string, number>>()
+    .notNull()
+    .default({}),
+  examDate: integer('exam_date'),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull()
+});
+
+/* ============================== import_batches（导入批次：可追溯 / 可审计） ============================== */
+
+/**
+ * 导入批次表：每次 executeImport 创建一行，记录来源文件、策略与最终统计。
+ * questions.import_batch_id 关联到批次——用户可回答「哪些是上次那批进来的」，
+ * 并为「按批次删除 / 按批次重打标签」等粉笔式题库管理铺路。
+ */
+export const importBatches = sqliteTable(
+  'import_batches',
+  {
+    id: text('id').primaryKey(),
+    /** 来源文件名（不含路径，避免泄露本地目录结构） */
+    sourceFile: text('source_file').notNull().default(''),
+    strategy: text('strategy').notNull(),
+    format: text('format').notNull().default('json'),
+    totalRows: integer('total_rows').notNull().default(0),
+    imported: integer('imported').notNull().default(0),
+    skipped: integer('skipped').notNull().default(0),
+    overwritten: integer('overwritten').notNull().default(0),
+    kept: integer('kept').notNull().default(0),
+    failedCount: integer('failed_count').notNull().default(0),
+    startedAt: integer('started_at').notNull(),
+    finishedAt: integer('finished_at')
+  },
+  (t) => ({
+    startedIdx: index('import_batches_started_idx').on(t.startedAt)
+  })
+);
+
+/**
+ * 统计快照表：每次交卷时写入一行，记录当时的全局统计画像。
+ * 预测分趋势图、学习曲线直接从本表读时间序列，不再每次现算 answer_records 全表。
+ */
+export const statsSnapshots = sqliteTable(
+  'stats_snapshots',
+  {
+    id: text('id').primaryKey(),
+    /** 快照类型：session_end=交卷快照（预留 daily/manual 等） */
+    kind: text('kind').notNull(),
+    /** 预测分（正确率×100，与 ScoreGauge 同口径） */
+    scoreEstimate: integer('score_estimate').notNull().default(0),
+    /** 累计已判分作答数 / 累计答对数 */
+    totalAnswers: integer('total_answers').notNull().default(0),
+    totalCorrect: integer('total_correct').notNull().default(0),
+    /** 关联会话（session_end 快照） */
+    sessionId: text('session_id'),
+    /** 本次会话得分（正确率×100） */
+    sessionScore: integer('session_score'),
+    /** JSON：各模块正确率向量 { [module]: { accuracy, answered, correct } }，用于趋势与对比 */
+    moduleVector: text('module_vector', { mode: 'json' })
+      .$type<Record<string, { accuracy: number; answered: number; correct: number }>>()
+      .notNull()
+      .default({}),
+    capturedAt: integer('captured_at').notNull()
+  },
+  (t) => ({
+    capturedIdx: index('stats_snapshots_captured_idx').on(t.capturedAt),
+    kindIdx: index('stats_snapshots_kind_idx').on(t.kind, t.capturedAt)
+  })
+);
+
+/* ============================== question_latest_outcome（每题最近一次作答，物化） ============================== */
+
+/**
+ * 物化表：每题最近一次作答的快照，替代 analytics / session / drill 服务里反复出现的
+ * `ROW_NUMBER() OVER (PARTITION BY question_id ORDER BY answered_at DESC)` 窗口扫描。
+ * 由 sessionService.saveAnswer 与 questionService.deleteQuestions 维护（同事务）。
+ * 索引：(is_correct, answered_at) 支撑错题池；answered_at 支撑时间筛选。
+ */
+export const questionLatestOutcome = sqliteTable(
+  'question_latest_outcome',
+  {
+    questionId: text('question_id').primaryKey(),
+    isCorrect: integer('is_correct', { mode: 'boolean' }),
+    answeredAt: integer('answered_at').notNull(),
+    answeredCount: integer('answered_count').notNull().default(0)
+  },
+  (t) => ({
+    correctIdx: index('question_latest_outcome_correct_idx').on(t.isCorrect, t.answeredAt),
+    answeredIdx: index('question_latest_outcome_answered_idx').on(t.answeredAt)
+  })
+);
+
 /* ============================== relations ============================== */
 
 export const questionsRelations = relations(questions, ({ many }) => ({
@@ -335,3 +444,6 @@ export type EssayDraftRow = typeof essayDrafts.$inferSelect;
 export type AiAnalysisRow = typeof aiAnalyses.$inferSelect;
 export type SpecialDrillRow = typeof specialDrills.$inferSelect;
 export type AppKvRow = typeof appKv.$inferSelect;
+export type StudyGoalRow = typeof studyGoals.$inferSelect;
+export type StatsSnapshotRow = typeof statsSnapshots.$inferSelect;
+export type QuestionLatestOutcomeRow = typeof questionLatestOutcome.$inferSelect;

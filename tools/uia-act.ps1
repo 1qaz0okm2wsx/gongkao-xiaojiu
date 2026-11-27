@@ -1,4 +1,4 @@
-﻿# tools/uia-act.ps1 - Drive the USER'S already-open Edge window through Windows UI Automation.
+# tools/uia-act.ps1 - Drive the USER'S already-open Edge window through Windows UI Automation.
 # HARD RULES: NEVER closes / restarts Edge, NEVER closes tabs, NEVER moves the mouse, NEVER sends keystrokes.
 # Clicks are performed via UIA InvokePattern (accessibility default action); going back uses the toolbar Back button.
 # Usage:
@@ -62,6 +62,9 @@ function Get-TopElement($proc) {
 
 function Get-ActiveDocument($top) {
   $docs = $top.FindAll($TS::Descendants, (New-PropCond $A::ControlTypeProperty $CT::Document))
+  # Active tab = the visible document. Hidden (background) tabs are kept offscreen by Edge:
+  # pick the document that is NOT offscreen when possible; fall back to first non-zero height.
+  foreach ($d in $docs) { if (-not $d.Current.IsOffscreen -and $d.Current.BoundingRectangle.Height -gt 0) { return $d } }
   foreach ($d in $docs) { if ($d.Current.BoundingRectangle.Height -gt 0) { return $d } }
   if ($docs.Count -gt 0) { return $docs[0] }
   return $null
@@ -167,11 +170,11 @@ switch ($Action) {
         foreach ($k in $kids) { if ($k.Current.Name -ne '') { $parts += $k.Current.Name } }
         if ($parts.Count -gt 0) { $label = ($label + ' ' + ($parts -join ' ')).Trim() }
       }
-      $okName = ($Arg1 -eq '') -or ($label -like ('*' + $Arg1 + '*'))
+      $okName = ($Arg1 -eq '' -or $Arg1 -eq ' ') -or ($label -like ('*' + $Arg1 + '*'))
       $okCls = ($Cls -eq '') -or ($c.ClassName -like ('*' + $Cls + '*'))
       if ($okName -and $okCls) { $matches.Add([pscustomobject]@{ Index = $i; El = $e; Type = $c.ControlType.ProgrammaticName.Replace('ControlType.', ''); Name = $label }) }
     }
-    if ($matches.Count -eq 0) { Write-Host ("[uia] NO MATCH for '" + $Arg1 + "'"); exit 2 }
+    if ($matches.Count -eq 0) { Write-Host ("[uia] NO MATCH for '" + $Arg1 + "' cls='" + $Cls + "'"); exit 2 }
     if ($N -gt $matches.Count) { Write-Host ("[uia] only " + $matches.Count + " matches for '" + $Arg1 + "'"); exit 2 }
     $target = $matches[$N - 1]
     $sip = $null

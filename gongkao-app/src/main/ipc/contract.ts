@@ -16,6 +16,9 @@ import type {
   AppInfo,
   ComposeConfig,
   ComposeResult,
+  ContentImportResult,
+  ContentProgress,
+  ContentRepoConfigView,
   DedupeGroup,
   ErrorDistScope,
   ErrorDistributionItem,
@@ -24,10 +27,12 @@ import type {
   ImportParseResult,
   ImportProgress,
   ExamModule,
+  ImportBatchView,
   ImportStrategy,
   ImportSummary,
   KnowledgeCountRow,
   KnowledgeKind,
+  ModuleGoalGap,
   ModuleSummary,
   Note,
   NoteSummary,
@@ -42,19 +47,43 @@ import type {
   Question,
   QuestionHistory,
   QuestionSummary,
+  RecoveryStatus,
   SaveAiConfigReq,
   SaveAnswerReq,
+  SaveContentRepoConfigReq,
   SaveAnswerRes,
+  SaveStudyGoalReq,
   ScoreDistribution,
+  ScoreTrendPoint,
+  ScopeOrder,
   SessionFinishRes,
   SessionMode,
   SpecialDrill,
+  StudyGoal,
   SubModuleHeatRow,
   SubModuleCatalogRow,
   Tag
 } from '@shared/types';
 
 /* ============================== 请求类型 ============================== */
+
+/** 考点对齐建议视图（与 services/taxonomyService 的 AlignmentSuggestion 同形） */
+export interface AlignmentSuggestion {
+  current: string;
+  questionCount: number;
+  suggestedPath: string[] | null;
+  suggestedModule: ExamModule | null;
+  confidence: number;
+  reason: 'exact' | 'contains' | 'similar' | 'none';
+}
+
+/** 标准考点视图（扁平化行，供 UI 选择器） */
+export interface TaxonomyEntryView {
+  module: ExamModule;
+  path: string[];
+  name: string;
+  depth: number;
+}
 
 export interface ListQuestionsReq extends PageReq {
   filters: {
@@ -85,6 +114,19 @@ export interface QuestionDetailRes {
   notes: NoteSummary[];
 }
 
+/** 题库导出请求：scope=all 导出全库；scope=filtered 按 filters 导出当前筛选结果（与 question:list 同口径） */
+export interface ExportQuestionsReq {
+  format: 'json' | 'csv';
+  scope?: 'all' | 'filtered' | undefined;
+  filters?: ListQuestionsReq['filters'] | undefined;
+}
+
+export interface ExportQuestionsRes {
+  /** null 表示用户在保存对话框中取消（不是错误） */
+  savedPath: string | null;
+  count: number;
+}
+
 export interface SaveQuestionReq {
   id?: string | undefined;
   type: Question['type'];
@@ -103,12 +145,21 @@ export interface SaveQuestionReq {
   tags: string[];
 }
 
+/** 练习历史筛选：kind=全部/练习/试卷/背题；时间按开始时间过滤 */
+export interface SessionListReq extends PageReq {
+  kind?: 'all' | 'practice' | 'paper' | 'study' | undefined;
+  sinceMs?: number | undefined;
+  untilMs?: number | undefined;
+}
+
 export interface SessionStartReq {
   mode: SessionMode;
   title: string;
   questionIds: string[];
   durationSeconds?: number | undefined;
   paperConfig?: ComposeConfig | undefined;
+  /** 背题模式：只浏览题目与答案，不判分、不写作答记录 */
+  studyMode?: boolean | undefined;
 }
 
 export interface SessionGetRes {
@@ -196,6 +247,12 @@ export interface ImportExecuteReq {
   strategy: ImportStrategy;
   /** CSV 导入必填：最终列映射（execute 时主进程现场按映射解析） */
   mapping?: Record<string, string> | undefined;
+  /**
+   * overwrite 策略的标签语义（仅 overwrite 时生效）：
+   * - true（默认）：保留用户手工挂的标签，叠加导入文件中的标签（合并）
+   * - false：清空旧标签，以导入文件中的标签为准（替换，与编辑器保存语义一致）
+   */
+  preserveUserTags?: boolean | undefined;
 }
 
 export interface ImportRemapCsvReq {
@@ -216,9 +273,11 @@ export interface GenerateDrillReq {
 
 export interface IpcEventContract {
   'import:progress': ImportProgress;
+  /** 内容包校验 / 下载 / 导入进度（恢复页与设置页共用） */
+  'content:progress': ContentProgress;
 }
 
-export const IPC_EVENT_CHANNELS = ['import:progress'] as const;
+export const IPC_EVENT_CHANNELS = ['import:progress', 'content:progress'] as const;
 export type IpcEventChannel = (typeof IPC_EVENT_CHANNELS)[number];
 
 /* ============================== 契约总表 ============================== */
@@ -232,6 +291,8 @@ export interface IpcContract {
   'question:dedupeScan': { req: Record<string, never>; res: { groups: DedupeGroup[] } };
   'question:mergeDuplicates': { req: { keepId: string; removeIds: string[] }; res: OkRes };
   'question:history': { req: { id: string }; res: QuestionHistory };
+  /** 题库导出（JSON / CSV；JSON 可直接被 import:parseFile 重新导入） */
+  'question:export': { req: ExportQuestionsReq; res: ExportQuestionsRes };
   'tag:list': { req: Record<string, never>; res: { tags: Tag[] } };
   'tag:create': { req: { name: string; category: string }; res: { tag: Tag } };
 
@@ -239,6 +300,10 @@ export interface IpcContract {
   'import:parseFile': { req: { path: string }; res: ImportParseResult };
   'import:remapCsv': { req: ImportRemapCsvReq; res: ImportParseResult };
   'import:execute': { req: ImportExecuteReq; res: ImportSummary };
+  /** 导入批次列表（可追溯/审计） */
+  'import:batches': { req: { limit?: number | undefined }; res: { batches: ImportBatchView[] } };
+  /** 按批次删除题目（撤销一批错误导入；走级联清洗） */
+  'import:deleteBatch': { req: { batchId: string }; res: { deleted: number } };
 
   /* 练习会话 */
   'session:start': { req: SessionStartReq; res: { sessionId: string; startedAt: number } };
@@ -246,12 +311,14 @@ export interface IpcContract {
   'session:finish': { req: { sessionId: string }; res: SessionFinishRes };
   'session:get': { req: { id: string }; res: SessionGetRes };
   'session:summary': { req: { id: string }; res: SessionSummaryRes };
-  'session:list': { req: PageReq; res: PageRes<PracticeSessionSummary> };
+  'session:list': { req: SessionListReq; res: PageRes<PracticeSessionSummary> };
+  /** 批量删除练习场次（级联清理作答记录，并重算受影响题目的「最近一次作答」） */
+  'session:delete': { req: { ids: string[] }; res: { deleted: number } };
 
   /* 组卷 */
   'paper:compose': { req: ComposeConfig; res: ComposeResult };
   'paper:composeAndStart': {
-    req: ComposeConfig & { durationSeconds?: number | undefined };
+    req: ComposeConfig & { durationSeconds?: number | undefined; studyMode?: boolean | undefined };
     res: { sessionId: string };
   };
   'paper:wrongPool': { req: { limit: number }; res: { questionIds: string[] } };
@@ -259,18 +326,37 @@ export interface IpcContract {
   /** 历年试卷列表（按 source 聚合：题量 / 平均难度 / 做过次数 / 最高得分 / 最近练习状态） */
   'paper:listSources': { req: Record<string, never>; res: { papers: PaperSourceSummary[] } };
   /** 整卷开练：按模块顺序排列该 source 下的全部题目并创建会话 */
-  'paper:startSource': { req: { source: string }; res: { sessionId: string } };
+  'paper:startSource': { req: { source: string; studyMode?: boolean | undefined }; res: { sessionId: string } };
 
   /* 分析 */
   'analytics:moduleSummary': { req: { days?: number | undefined }; res: { summaries: ModuleSummary[] } };
   'analytics:errorDistribution': { req: { days?: number | undefined; scope?: ErrorDistScope | undefined }; res: { items: ErrorDistributionItem[] } };
   'analytics:subModuleHeatmap': { req: { days?: number | undefined }; res: { rows: SubModuleHeatRow[] } };
   'analytics:subModuleCatalog': { req: Record<string, never>; res: { rows: SubModuleCatalogRow[] } };
-  /** 错题 / 收藏 / 笔记按知识点计数（对标粉笔「我的错题」知识树） */
-  'analytics:knowledgeCounts': { req: { kind: KnowledgeKind }; res: { rows: KnowledgeCountRow[] } };
-  /** 按集合开练：错题 / 收藏 / 笔记，可限定模块或知识点 */
+  /** 错题 / 收藏 / 笔记按知识点计数（对标粉笔「我的错题」知识树；支持时间筛选与订正开关） */
+  'analytics:knowledgeCounts': {
+    req: {
+      kind: KnowledgeKind;
+      sinceMs?: number | undefined;
+      untilMs?: number | undefined;
+      wrongAutoRemove?: boolean | undefined;
+    };
+    res: { rows: KnowledgeCountRow[] };
+  };
+  /** 按集合开练：错题 / 收藏 / 笔记，可限定模块或知识点（与计数同口径） */
   'session:startByScope': {
-    req: { kind: KnowledgeKind; module?: ExamModule | undefined; subModule?: string | undefined };
+    req: {
+      kind: KnowledgeKind;
+      module?: ExamModule | undefined;
+      subModule?: string | undefined;
+      sinceMs?: number | undefined;
+      untilMs?: number | undefined;
+      wrongAutoRemove?: boolean | undefined;
+      /** 出题顺序（错题本「题目排序方式」） */
+      order?: ScopeOrder | undefined;
+      /** 背题模式：只浏览题目与答案，不判分、不写作答记录 */
+      studyMode?: boolean | undefined;
+    };
     res: { sessionId: string };
   };
   'analytics:scoreDistribution': {
@@ -279,6 +365,25 @@ export interface IpcContract {
   };
   'analytics:radar': { req: { days?: number | undefined }; res: { dimensions: Array<{ label: string; value: number }> } };
   'analytics:overview': { req: Record<string, never>; res: { stats: OverviewStats } };
+  /** 我的 vs 目标 达成分析（粉笔用户报告页右侧知识树数据源） */
+  'analytics:moduleGaps': { req: Record<string, never>; res: { rows: ModuleGoalGap[] } };
+  /** 预测分趋势（stats_snapshots 时间序列） */
+  'analytics:scoreTrend': { req: { limit?: number | undefined }; res: { points: ScoreTrendPoint[] } };
+
+  /* 学习目标 */
+  'goals:get': { req: Record<string, never>; res: { goal: StudyGoal } };
+  'goals:set': { req: SaveStudyGoalReq; res: { goal: StudyGoal } };
+
+  /* 考点体系（命名对齐 / 自动归类） */
+  /** 扫描题库现有 subModule，给出「对齐到标准考点」的建议（只建议，不改数据） */
+  'taxonomy:alignSuggestions': { req: Record<string, never>; res: { suggestions: AlignmentSuggestion[] } };
+  /** 批量把指定 subModule 改写为标准考点名（用户确认后执行） */
+  'taxonomy:applyAlignment': {
+    req: { renames: Array<{ from: string; to: string; module: ExamModule }> };
+    res: { updated: number };
+  };
+  /** 某模块的标准考点清单（含层级，供选择器/参考展示） */
+  'taxonomy:byModule': { req: { module: ExamModule }; res: { entries: TaxonomyEntryView[] } };
 
   /* AI */
   'ai:getConfig': { req: Record<string, never>; res: { config: AiConfigView } };
@@ -296,7 +401,7 @@ export interface IpcContract {
   'drill:get': { req: { id: string }; res: { drill: SpecialDrill; questions: QuestionSummary[] } };
   'drill:updateStatus': { req: { id: string; status: SpecialDrill['status'] }; res: OkRes };
   'drill:delete': { req: { id: string }; res: OkRes };
-  'drill:start': { req: { id: string }; res: { sessionId: string } };
+  'drill:start': { req: { id: string; studyMode?: boolean | undefined }; res: { sessionId: string } };
 
   /* 笔记 */
   'notes:list': { req: NotesListReq; res: PageRes<NoteSummary> };
@@ -314,13 +419,38 @@ export interface IpcContract {
   'essay:getHighlights': { req: GetHighlightsReq; res: { highlights: MaterialHighlight[] } };
   'essay:saveHighlights': { req: SaveHighlightsReq; res: OkRes };
 
+  /* 草稿纸笔迹（专用通道：业务数据不走通用 settings 白名单） */
+  'draft:get': { req: { sessionId: string }; res: { value: string | null } };
+  'draft:set': { req: { sessionId: string; value: string }; res: OkRes };
+
   /* 设置 / 通用 */
   'settings:get': { req: KvGetReq; res: KvGetRes };
   'settings:set': { req: KvSetReq; res: OkRes };
   'db:backup': { req: Record<string, never>; res: { savedPath: string | null } };
+  /** 从备份恢复：restored=false 表示用户在打开对话框时取消（正常返回，不是错误） */
+  'db:restore': { req: Record<string, never>; res: { restored: boolean; dbPath: string | null } };
   'app:openDataDir': { req: Record<string, never>; res: OkRes };
   'dialog:openFile': { req: OpenFileReq; res: OpenFileRes };
   'app:info': { req: Record<string, never>; res: { info: AppInfo } };
+
+  /* 题库内容包 / 数据库恢复 */
+  /** 启动门禁：数据库健康状态 + 内置内容包/仓库配置概览 */
+  'content:status': { req: Record<string, never>; res: { status: RecoveryStatus } };
+  /** 校验并导入内置内容包（幂等；已导入的版本会跳过） */
+  'content:ensureBundled': { req: Record<string, never>; res: { result: ContentImportResult | null } };
+  /** 选择一个内容包目录（manifest.json 所在目录）并导入 */
+  'content:pickPack': { req: Record<string, never>; res: { result: ContentImportResult | null } };
+  /** 恢复：数据库不可用时隔离旧库并用内置内容包重建题库；健康时仅补齐缺失题目 */
+  'content:restoreFromBundle': { req: Record<string, never>; res: { result: ContentImportResult } };
+  /** GitHub 私有仓库配置（令牌加密、只写不读） */
+  'content:repoConfigGet': { req: Record<string, never>; res: { config: ContentRepoConfigView } };
+  'content:repoConfigSet': { req: SaveContentRepoConfigReq; res: { config: ContentRepoConfigView } };
+  /** 从私有仓库下载内容包 → 校验 → 导入（健康时补齐；不健康时重建题库） */
+  'content:repoImport': { req: Record<string, never>; res: { result: ContentImportResult } };
+  /** 取消正在进行的校验/下载/导入 */
+  'content:cancel': { req: Record<string, never>; res: OkRes };
+  /** 恢复页专用：不依赖当前数据库连接，从本地备份文件恢复 */
+  'recovery:restoreBackup': { req: Record<string, never>; res: { restored: boolean; dbPath: string | null } };
 }
 
 export type IpcChannel = keyof IpcContract;

@@ -28,6 +28,8 @@ import {
   type QuestionRow
 } from '@main/db/schema';
 import { computeFingerprint } from './fingerprint';
+import { deleteHighlightsForQuestions } from './essayService';
+import { dropLatestOutcomes, refreshLatestOutcome } from './latestOutcome';
 import { normalizeChoiceAnswer } from './grade';
 import { queryAll, queryOne, type SqlParam } from '@main/db/sql';
 import type { SaveQuestionReq, ListQuestionsReq } from '@main/ipc/contract';
@@ -101,7 +103,8 @@ interface ListRow {
   wrong: number;
 }
 
-function buildListFilters(filters: ListQuestionsReq['filters']): { whereSql: string; params: SqlParam[] } {
+/** 题库列表筛选 SQL 构造（question:list 与 question:export 共用，保证「当前筛选」导出口径一致） */
+export function buildListFilters(filters: ListQuestionsReq['filters']): { whereSql: string; params: SqlParam[] } {
   const clauses: string[] = [];
   const params: SqlParam[] = [];
 
@@ -168,6 +171,41 @@ const SORTS: Record<NonNullable<ListQuestionsReq['sort']>, string> = {
   difficulty_desc: 'ORDER BY q.difficulty DESC, q.created_at DESC'
 };
 
+function questionSummary(items: ListRow[]): QuestionSummary[] {
+  return items.map((r) => ({
+    id: r.id,
+    type: r.type,
+    // 题库列表只展示题干预览：把内嵌图片压缩成占位符，避免把 base64 当文本渲染。
+    stem: summarizeStem(r.stem),
+    module: r.module,
+    subModule: r.sub_module,
+    difficulty: r.difficulty,
+    source: r.source,
+    year: r.year,
+    hasNote: r.has_note === 1,
+    favorite: r.favorite === 1,
+    wrong: r.wrong === 1,
+    createdAt: r.created_at
+  }));
+}
+
+const DATA_IMAGE_MARKDOWN_RE = /!\[[^\]]*\]\(data:image\/[^)]*\)/g;
+
+/** 列表/摘要中的题干预览：保留文字，把 data URI 图片替换为 [图片]。 */
+export function summarizeStem(stem: string): string {
+  const textOnly = stem
+    .replace(DATA_IMAGE_MARKDOWN_RE, ' ')
+    .replace(/<img\b[^>]*>/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (textOnly === '') return '[图片题]';
+  return stem
+    .replace(DATA_IMAGE_MARKDOWN_RE, '[图片]')
+    .replace(/<img\b[^>]*>/gi, '[图片]')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function listQuestions(ctx: DbContext, req: ListQuestionsReq): PageRes<QuestionSummary> {
   const { whereSql, params } = buildListFilters(req.filters);
   const orderSql = req.sort !== undefined ? SORTS[req.sort] : SORTS['created_desc'];
@@ -191,20 +229,7 @@ export function listQuestions(ctx: DbContext, req: ListQuestionsReq): PageRes<Qu
     [...params, req.pageSize, (req.page - 1) * req.pageSize]
   );
 
-  const items: QuestionSummary[] = rows.map((r) => ({
-    id: r.id,
-    type: r.type,
-    stem: r.stem,
-    module: r.module,
-    subModule: r.sub_module,
-    difficulty: r.difficulty,
-    source: r.source,
-    year: r.year,
-    hasNote: r.has_note === 1,
-    favorite: r.favorite === 1,
-    wrong: r.wrong === 1,
-    createdAt: r.created_at
-  }));
+  const items = questionSummary(rows);
 
   return {
     items,
@@ -306,6 +331,46 @@ function replaceTags(ctx: DbContext, questionId: string, names: readonly string[
   }
 }
 
+/**
+ * 同步题组材料到同组全部题目。
+ *
+ * 背景：材料当前存在 `questions.material`（每题一份冗余）。这带来一个真实的一致性缺陷：
+ * 在编辑器里修改题组中某一题的材料时，同组其他题仍显示旧材料，用户看到的题组被割裂。
+ * 这里以「最后一次编辑为准」把材料广播到同组（含 groupId 为空的保护）。
+ *
+ * 注意：这是对「冗余存储」的收敛补丁，不是根治。彻底方案是 materials 表 + questions.material_id
+ * （见 docs/backend-review-notes.md P1-4），但那需要大规模数据迁移，留待专门一轮。
+ */
+export function syncGroupMaterial(
+  ctx: DbContext,
+  groupId: string,
+  material: string | null,
+  now: number = Date.now()
+): number {
+  if (groupId === '') return 0;
+  const result = ctx.orm
+    .update(questions)
+    .set({ material, updatedAt: now })
+    .where(eq(questions.groupId, groupId))
+    .run();
+  return result.changes;
+}
+
+/** 题组信息（编辑器用：展示该题所在题组的题目数，提示材料会同步） */
+export function groupInfo(
+  ctx: DbContext,
+  groupId: string
+): { questionCount: number; material: string | null } | null {
+  if (groupId === '') return null;
+  const rows = queryAll<{ id: string; material: string | null }>(
+    ctx.raw,
+    'SELECT id, material FROM questions WHERE group_id = ?',
+    [groupId]
+  );
+  if (rows.length === 0) return null;
+  return { questionCount: rows.length, material: rows[0]?.material ?? null };
+}
+
 /** 保存（新建或更新）。指纹变化导致的唯一冲突返回 null 由调用方提示。 */
 export function saveQuestion(ctx: DbContext, req: SaveQuestionReq): { id: string } | 'duplicate' {
   const fingerprint = computeFingerprint(req.stem);
@@ -348,6 +413,12 @@ export function saveQuestion(ctx: DbContext, req: SaveQuestionReq): { id: string
       })
       .where(eq(questions.id, req.id))
       .run();
+    // 题组一致性：材料在每题各存一份（分布式冗余），编辑其中一题的材料必须同步到同组其他题，
+    // 否则同一题组会出现「不同题目显示不同材料」的数据不一致。
+    // 仅在「该题属于某题组」且「材料确实变化」时同步，避免无谓写放大。
+    if (req.groupId !== null && req.groupId !== '' && row.material !== req.material) {
+      syncGroupMaterial(ctx, req.groupId, req.material, now);
+    }
     replaceTags(ctx, req.id, req.tags);
     return { id: req.id };
   }
@@ -389,6 +460,8 @@ export function saveQuestion(ctx: DbContext, req: SaveQuestionReq): { id: string
 export function deleteQuestions(ctx: DbContext, ids: string[]): number {
   if (ids.length === 0) return 0;
   const idSet = new Set(ids);
+  // ids 已在 IPC 层被 Zod 限制为 ≤500 条；这里只拼占位符，值一律走绑定参数，无注入面。
+  const placeholders = ids.map(() => '?').join(',');
   ctx.orm.transaction(() => {
     // 外键级联（PRAGMA foreign_keys=ON）自动清理：answer_records / essay_drafts / question_tags。
     // 软引用与 JSON 数组字段需手工清洗：
@@ -397,13 +470,38 @@ export function deleteQuestions(ctx: DbContext, ids: string[]): number {
       .delete(notes)
       .where(and(eq(notes.targetType, 'question'), inArray(notes.targetId, ids)))
       .run();
+    // 1b) 申论材料高亮键（app_kv: essay:highlights:{questionId}）同样是软引用，一并清理
+    deleteHighlightsForQuestions(ctx, ids);
+    // 1c) 「每题最近一次作答」物化表无外键，显式清理死题行
+    dropLatestOutcomes(ctx, ids);
     // 2) 删除题目本体（先删以触发外键级联清理作答记录，后续计数重算才准确）
     ctx.orm.delete(questions).where(inArray(questions.id, ids)).run();
-    // 3) specialDrills.questionIds JSON 数组 → 剔除死题；题目清空的专题连带删除
-    const drills = ctx.orm.select().from(specialDrills).all();
-    for (const d of drills) {
-      const kept = d.questionIds.filter((id) => !idSet.has(id));
-      if (kept.length === d.questionIds.length) continue;
+
+    // 3) specialDrills.questionIds JSON 数组 → 剔除死题；题目清空的专题连带删除。
+    //    关键修复（P0-2）：先用 json_each 在 SQL 侧筛出「真正含死题」的行，
+    //    而不是把整张表拉到内存逐行解析。
+    const affectedDrills = queryAll<{ id: string; question_ids: string }>(
+      ctx.raw,
+      `SELECT id, question_ids FROM special_drills
+       WHERE CASE WHEN json_valid(special_drills.question_ids)
+         THEN EXISTS (
+           SELECT 1 FROM json_each(special_drills.question_ids) je
+           WHERE je.value IN (${placeholders})
+         )
+         ELSE 0 END`,
+      [...ids]
+    );
+    for (const d of affectedDrills) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(d.question_ids);
+      } catch {
+        continue; // 脏数据跳过，不让一行格式错误中断整个删除事务
+      }
+      if (!Array.isArray(parsed)) continue;
+      const kept = (parsed as unknown[]).filter(
+        (x): x is string => typeof x === 'string' && !idSet.has(x)
+      );
       if (kept.length === 0) {
         ctx.orm.delete(specialDrills).where(eq(specialDrills.id, d.id)).run();
       } else {
@@ -414,11 +512,32 @@ export function deleteQuestions(ctx: DbContext, ids: string[]): number {
           .run();
       }
     }
-    // 4) practice_sessions.questionIds JSON 数组 → 剔除死题并重算物化计数
-    const sessions = ctx.orm.select().from(practiceSessions).all();
-    for (const s of sessions) {
-      const kept = s.questionIds.filter((id) => !idSet.has(id));
-      if (kept.length === s.questionIds.length) continue;
+
+    // 4) practice_sessions.questionIds JSON 数组 → 剔除死题并重算物化计数。
+    //    关键修复（P0-2）：只对「真正含死题」的会话重算计数并 UPDATE；
+    //    不含死题的历史会话完全跳过，避免 N+1 全表扫描与无差别覆写。
+    const affectedSessions = queryAll<{ id: string; question_ids: string }>(
+      ctx.raw,
+      `SELECT id, question_ids FROM practice_sessions
+       WHERE CASE WHEN json_valid(practice_sessions.question_ids)
+         THEN EXISTS (
+           SELECT 1 FROM json_each(practice_sessions.question_ids) je
+           WHERE je.value IN (${placeholders})
+         )
+         ELSE 0 END`,
+      [...ids]
+    );
+    for (const s of affectedSessions) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(s.question_ids);
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(parsed)) continue;
+      const kept = (parsed as unknown[]).filter(
+        (x): x is string => typeof x === 'string' && !idSet.has(x)
+      );
       const agg = queryOne<{ answered: number; correct: number }>(
         ctx.raw,
         `SELECT COUNT(*) AS answered, COALESCE(SUM(is_correct), 0) AS correct
@@ -479,6 +598,9 @@ export function mergeDuplicates(ctx: DbContext, keepId: string, removeIds: strin
       .set({ targetId: keepId })
       .where(and(eq(notes.targetType, 'question'), inArray(notes.targetId, removeIds)))
       .run();
+    // 记录迁移完毕后重算保留题的最近一次作答（迁移可能带入更新的记录），并清掉被删题的物化行
+    refreshLatestOutcome(ctx, keepId);
+    dropLatestOutcomes(ctx, removeIds);
     ctx.orm.delete(questions).where(inArray(questions.id, removeIds)).run();
   });
 }

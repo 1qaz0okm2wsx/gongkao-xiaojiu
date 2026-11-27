@@ -1,0 +1,385 @@
+# 踩坑记录（PITFALLS）— 公考小究
+
+> **这是本项目的「不要再犯」清单。** 每一条都是**真实踩过**的坑，不是假想。
+> 新增条目时请按「现象 → 根因 → 正确做法 → 验证方式」四段写，并注明日期。
+>
+> 分三类：①环境/工具链 ②Electron/打包 ③业务逻辑与数据。
+> 按「踩坑次数」排序——反复踩的排前面。
+
+---
+
+## 一、最贵的坑（反复踩过，务必先读）
+
+### P1. 「写入 → 读取」序列化形态不一致 → 功能静默失效
+**现象**：功能看起来正常（保存无报错），但刷新后数据全没了。无任何错误日志。
+**真实案例**：申论材料高亮 —— `saveHighlights` 写的是 `{ highlights: [...] }`，
+`getHighlights` 却用 `isHighlightArray(parsed)` 按**裸数组**校验，永远不匹配 → **该功能自实现起就没生效过**。
+**根因**：读写两端对「存储形态」的假设不同，且 TypeScript 无法在运行时发现（都标注了同一类型）。
+**正确做法**：
+- 读写必须共用同一个「形态定义」，读取侧对**历史/兼容形态**做宽松兼容；
+- 每个有 save/get 配对的领域都要有**往返测试**（写入 → 读回 → 逐字段比对）。
+**验证方式**：`tests/roundTripAudit.test.ts`（11 用例，覆盖题目/笔记/草稿/高亮/目标/作答/专题/批次/AI 配置）。
+
+### P2. 「仅浏览未作答」污染所有基于「最近一次作答」的统计
+**现象**：用户**重看一遍错题**（只浏览不重答），该题就从错题池消失；模块正确率、薄弱诊断随之失真。
+**根因**：`answer_records` 里「切题落盘」会写入一条 `is_correct = NULL` 的浏览记录，
+而错题池用 `ROW_NUMBER() ... ORDER BY answered_at DESC` 取「最近一次」——
+取到的是这条浏览记录，`is_correct = 0` 不成立，题就"消失"了。
+**正确做法**：
+- 全局统一「已作答」口径 = `ATTEMPTED_SQL`（`is_correct IS NOT NULL OR 主观题答案非空`）；
+- 所以「最近一次作答」的查询都必须先按该口径过滤，再取最新；
+- 现在统一走 `question_latest_outcome` 物化表（该表**只回填已作答记录**）。
+**验证方式**：`tests/latestOutcome.test.ts` 的「仅浏览未作答不得顶掉真错题状态」。
+
+### P3. 改了源码 `build` 了但忘了 `package` → 安装包里是旧界面
+**现象**：源码已改、`npm run build` 成功、`verify:ui` 全过，但装出来的应用功能还是旧的。
+**真实案例**：图标接入后重新 build 了，`release-v5` 里的 renderer 仍是上一版的 `index-BdAOLH6E.js`。
+**根因**：`build`（生成 out/）与 `package`（把 out/ 装进 asar）是两步，容易只做第一步。
+**正确做法**：每次改完源码 → `build` → `package` → **跑 `npm run verify:package`**，
+它会比对 asar 里的 `index-*.js` 文件名与 `out/renderer/assets` 是否一致，不一致直接 FAIL。
+**验证方式**：`tools/verify-package.mjs` 第 9 项。
+
+### P4. `ELECTRON_RUN_AS_NODE=1` 让 Electron 跑成纯 Node（误判为代码 bug）
+**现象**：启动打包后的 exe 或 `electron .` 立刻崩溃：
+`TypeError: Cannot read properties of undefined (reading 'setName')`，指向 `electron.app.setName(...)`。
+**根因**：当前环境（DeepSeek Harness 自身需要）带有 `ELECTRON_RUN_AS_NODE=1`，会**继承给子进程**，
+Electron 于是以「纯 Node 模式」运行 `require('electron')` 返回空对象，`app` 为 undefined。
+**错误归因（我当时的误判）**：一度以为是 electron-vite 打包配置坏了 / electron 模块没被正确外部化。
+**正确做法**：启动任何 Electron 进程前先清掉：
+```powershell
+Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+# 或
+cmd /c "set ELECTRON_RUN_AS_NODE=&& <你的命令>"
+```
+**识别技巧**：报错堆栈末尾显示 `Node.js v20.18.3`（而非 Electron）＝几乎一定是这个原因。
+
+---
+
+## 二、环境与工具链
+
+### E1. PowerShell 文本管道会破坏 UTF-8 中文源文件
+**现象**：用 `Get-Content` + `Set-Content`（或 `-replace` 后写回）修改含中文的文件后，
+文件里中文全变成 `鍏冪礌` 这类乱码，且**文件结构也可能损坏**。
+**根因**：Windows PowerShell 5.1 的 `Get-Content`/`Set-Content` 默认用系统 ANSI（GBK）编解码。
+**正确做法**：
+- **禁止**用 PowerShell 文本管道修改含中文的源码文件；
+- 一律用 `read` / `edit` / `write` 工具（按 UTF-8 安全读写）；
+- 若已损坏：`git checkout -- <file>` 恢复，再用 edit 工具重新应用改动。
+**代价**：曾把 `tools/preview-ui.mjs` 整份中文注释+字符串写坏，只能从 git 恢复并重做改动。
+
+### E2. PowerShell 控制台显示中文乱码 ≠ 文件坏了
+**现象**：`Get-Content package.json` 输出中文乱码，容易误判文件已损坏。
+**根因**：控制台代码页（chcp 936/65001）与文件编码不一致，只是**显示**问题。
+**正确做法**：用 `read` 工具读文件确认真实内容，不要凭控制台输出判断文件是否损坏。
+
+### E3. 打包参数被 PowerShell 解析错
+**现象**：`npx electron-builder --win -c.directories.output=release-v4` 报
+`ENOENT ... '.directories.output=release-v4'`（它把这个字符串当配置文件路径了）。
+**根因**：PowerShell 把 `-c.directories.output=xxx` 拆成 `-c` + 一段路径。
+**正确做法**：**整体加引号**：`'-c.directories.output=release-v4'`。
+
+### E4. 打包缓存/临时目录必须指向项目内
+**现象**：打包时报 `Access is denied`（esbuild / Electron 下载失败）。
+**根因**：系统 `%TEMP%` 与 AppData 下载路径被安全策略限制写入。
+**正确做法**：打包前显式设置：
+```powershell
+$env:TEMP="$PWD\.cache\tmp"; $env:TMP=$env:TEMP
+$env:ELECTRON_CACHE="$PWD\.cache\electron"
+$env:ELECTRON_BUILDER_CACHE="$PWD\.cache\electron-builder"
+```
+
+### E5. `release/win-unpacked/resources/app.asar` 会被外部进程长期占用
+**现象**：`npm run package` 在删除阶段 EBUSY 失败；`Remove-Item -Recurse` 报「文件 app.asar 正由另一进程使用」；
+**重命名目录也不行**；`MoveFileEx(..., MOVEFILE_DELAY_UNTIL_REBOOT)` 也失败。
+**根因**：`smartscreen` / Defender 实时扫描持有文件句柄，普通权限无法释放（该进程可由用户停止，但句柄未必随之释放）。
+**正确做法**：
+- **不要每次打包新建 `release-v2/v3/...` 目录**（曾累计 3.5GB，且新目录的 asar 也会陆续被锁，删都删不掉）；
+- 配置里把 `directories.output` 固定为 **`release-final`**，每次覆盖同一个目录；
+- 若覆盖失败：①先 `Stop-Process -Name smartscreen,公考小究`；②仍失败时打包到临时 `dist`，只把 `setup.exe`
+  复制进 `release-final`（覆盖安装包不受已解包目录锁定影响）；
+- 已产生的残留目录：重启电脑后执行 `CLEANUP-RELEASES.md` 里的脚本清理（重启是唯一可靠解法）。
+**教训**：**打包目录只留一个**。多目录隔离看似能绕开占用，实际会让磁盘堆积一堆永远删不掉的 77MB asar。
+
+### E6. 模板字符串里写 `\n` 会破坏内层 JS 字符串字面量
+**现象**：核验脚本注入的 mock 在浏览器端报 `SyntaxError: Invalid or unexpected token`。
+**根因**：mock 本身是一段模板字符串，里面写 `'立意 8/10\n结构 7/10'` 时，
+`\n` 被**外层模板字符串**先求值成真实换行，导致内层字符串字面量断行。
+**正确做法**：要么用双反斜杠 `\\n`，要么干脆避免在 mock 里写转义序列。
+**衍生教训**：这个 SyntaxError 混在输出末尾被忽略了好几轮，让「无 page errors」检查长期失效。
+**规则**：**核验脚本的错误输出必须当作失败处理**，不能只看它有没有产出截图。
+
+> **2026-11-27 复发记录**：`preview-ui.mjs` 的 AI mock 文本（AI 诊断/错题讲解/历史记录）仍有 4 处
+> `\n`，同时 preview 只打印 page errors 却 exit 0，导致 `verify:ui` 的 E1「无 pageerror」被污染。
+> 修复：① 用一个**字符状态机**把「内层字符串里的真实换行」改写为 `\\n`（不能无脑全局替换，
+> 代码换行必须保留）；② `preview-ui.mjs` 结束时若有 pageerror 直接 `process.exit(1)`；
+> ③ `verify-behaviors` 也以 pageerror 作为失败。建议未来给 MOCK 加一条「求值后再 `new Function`
+> 编译」的自检（当前修复脚本已做）。
+
+### E7. `addInitScript` 传字符串 = 函数体，不是表达式
+**现象**：把 `(() => {...})()` 形式的 mock 传给 `page.addInitScript(str)` 后，`window.api` 不存在。
+**正确做法**：确认 mock 是**可执行语句**（IIFE 可以），或改用 `page.addInitScript({ content })` / 函数形式。
+
+### E8. 核验脚本不要依赖某个会话里的绝对路径
+**现象**：`tools/preview-ui.mjs` 曾 `require('C:/Users/lmh12/.dsh/our-free-model/.../playwright')`，
+换会话 / 换机器 / 清理缓存后脚本直接崩。
+**正确做法**：把 `playwright-core` 装进项目 `devDependencies`，tools 脚本用
+`createRequire(join(APP_ROOT, 'package.json'))` 加载；不依赖 harness 内部路径，也不往系统全局装。
+
+### E9. 含中文路径的 `.ps1` 脚本会因无 BOM 被 PowerShell 5.1 按 ANSI 读坏
+**现象**：`Start-Process -FilePath 'C:\...\公考小究\...\electron.exe'` 报「系统找不到指定的文件」，
+但路径明明存在。
+**根因**：`.ps1` 文件以 UTF-8 无 BOM 保存时，Windows PowerShell 5.1 按系统 ANSI(GBK) 解码，
+脚本里的中文路径变成乱码。
+**正确做法**：
+- 优先用 **Node 启动器**（UTF-8 无编码问题）；
+- 或在 `.ps1` 内使用相对路径（`$PSScriptRoot`）避免中文字面量；
+- 或写 `.ps1` 时加 UTF-8 BOM；不要用 PowerShell 文本管道改写含中文的脚本（见 E1）。
+
+### E10. ⭐NSIS 安装包从「父目录含中文」的路径启动会直接退出（exit 2）
+**现象**：双击 `...\Desktop\公考小究\gongkao-app\release\公考小究-0.2.0-x64-setup.exe`，
+无任何窗口、无日志，进程立即以 **exit 2** 退出；换成
+`C:\Users\lmh12\gongkao-test\公考小究-...setup.exe`（父目录纯英文）则**正常安装**。
+**根因**：本机环境下 NSIS/7z SFX 安装器不支持从非 ASCII 父目录启动（与文件名是否中文无关；
+`C:\Users\lmh12\Desktop\公考小究\gongkao-setup.exe` 仍失败，`C:\Users\lmh12\gongkao-test\公考小究-...exe` 正常）。
+**正确做法**：
+- 交付目录里放 `install-from-ascii-path.cmd`：把 setup 复制到 `%USERPROFILE%\gongkao-xiaojiu-setup.exe`
+  再启动；`release/安装说明.txt` 写明这一限制；
+- 自动化安装/验证时，先把安装包复制到纯英文路径再执行；
+- 不要误判为「安装包坏了」——用 7-Zip 能正常列出归档，win-unpacked 也能正常运行。
+
+---
+
+## 三、Electron / 打包 / 图标
+
+### C1. Windows 图标只接受 png/ico，不接受 svg
+**正确做法**：用 `npm run icon:build`（`tools/svg-to-icon.mjs`）把 `build/icon-source.svg`
+渲染成 `build/icon.png`(512) + 各小尺寸；**electron-builder 的 `win.icon` 指向 png**。
+
+### C2. SVG 生成小尺寸图标不能改宽高
+**现象**：把 SVG 的 `width/height` 从 512 改成 64 后截图，得到的是一块被裁掉的圆角（只剩一个角）。
+**根因**：改 `width/height` 只改视口大小，`viewBox` 内部坐标不缩放 → 内容溢出被裁剪。
+**正确做法**：保持 512 画布，用 CSS `transform: scale(size/512)` + `transform-origin: top left` 缩放整页再截图。
+
+### C3. 打包后的 exe 会把命令行未知参数当「坏选项」；标准 Chromium 开关是例外
+**现象**：`公考小究.exe --remote-debugging-port=9333` → `bad option: --remote-debugging-port=9333`。
+**正确做法**：调试端口用**环境变量开关**（主进程内置）：
+```powershell
+$env:GONGKAO_DEBUG_PORT="9333"
+& "release\win-unpacked\公考小究.exe"
+```
+（`app.commandLine.appendSwitch` 必须在 `app.whenReady()` 之前调用才生效。）
+
+**2026-11-27 补充（重要）**：实测打包 exe **接受**标准 Chromium 开关：
+`--no-sandbox` / `--disable-gpu` / `--disable-breakpad` 均可用（`--remote-debugging-port` 仍被拒绝）。
+因此安装器的桌面/开始菜单快捷方式通过 `build/installer.nsh` 附加了这三个开关；
+直接双击 exe 在受控环境下可能因沙箱初始化失败而闪退，快捷方式不受影响。
+
+### C4. 主进程顶层访问 `electron.app` 前必须确认不是 Node 模式
+见 P4。另外：`app.setName` / `app.getPath` 这类调用放在模块顶层，
+一旦环境异常就会让整个应用在 `require` 阶段崩溃，且**没有任何窗口提示**。
+
+### C5. ⭐「本机无法启动 Electron」的旧结论是错的：真正门槛是 TEMP 不可写 + 沙箱被拦
+**现象**：Electron 启动即退出，退出码 `0x80000003`（STATUS_BREAKPOINT），连
+`electron.exe --version` 也失败；stderr 只有 `crashpad_client_win.cc(868)] not connected`。
+最小 Electron 示例程序同样失败 → **与业务代码无关**。
+
+**根因（两个叠加）**：
+1. 当前受控会话的系统 `%TEMP%` 不可写（与 PITFALLS E4 同源），Chromium 的 crashpad 初始化失败后
+   进程直接 breakpoint 退出；
+2. Chromium 进程沙箱初始化也被环境拦截，需要 `--no-sandbox`。
+
+**正确做法（实测可开窗口 + CDP）**：
+```powershell
+$env:TEMP = "C:\...\gongkao-app\.cache\tmp"; $env:TMP = $env:TEMP
+$env:GONGKAO_DEBUG_PORT = "9333"
+$env:GONGKAO_DB_PATH   = "C:\...\gongkao-app\.cache\live-verify\live.db"
+& ".\node_modules\electron\dist\electron.exe" "." `
+    --no-sandbox --disable-gpu --disable-breakpad --no-crashpad `
+    --user-data-dir="C:\...\gongkao-app\.cache\live-verify\userdata"
+# 然后 http://127.0.0.1:9333/json/list 可访问，Playwright connectOverCDP 可直接点击真实界面
+```
+- 本项目是**个人离线应用**，已按用户要求在主进程 `app.commandLine.appendSwitch('no-sandbox')`
+  并保持 `webPreferences.sandbox: false`；安全边界由 contextIsolation + preload 窄接口 + 导航拦截保证。
+- `--disable-breakpad --no-crashpad` 用于规避本环境 crashpad 不可用；普通用户桌面双击不需要这些参数。
+- **启动后一定要真正去点**：`node tools/verify-live-app.mjs`（真实 Electron + 真实 SQLite + CDP 点击全链路）。
+
+**教训**：上一轮把「环境导致的启动失败」误判为「本机永远无法开窗口」，从而长期放弃最有效的验证手段。
+遇到 GUI 起不来时，先**用最小 Electron 示例 + `--version` 二分**，再检查 TEMP / 沙箱 / crashpad，
+不要直接归因于业务代码。
+
+> 历史补充（仍有效）：若环境带 `ELECTRON_RUN_AS_NODE=1`，Electron 会跑成纯 Node，
+> 表现为 `app` undefined。启动前清除该变量。
+
+---
+
+## 四、业务逻辑与数据
+
+### B1. 题组材料与高亮的作用域必须是「题组」而不是「题目」
+**现象**：资料分析题组里第 1 题划的材料高亮，切到第 2 题就看不见；删组内一题会连带删掉高亮。
+**根因**：材料是**题组共享**的，但高亮原本按 `questionId` 存。
+**正确做法**：有 `groupId` 时高亮键用 `essay:highlights:group:{gid}`，无题组才退回 `questionId`；
+删题时只有「组内最后一题被删」才清 group 键。**且清理必须在删题之前执行**（否则查不到 group 归属）。
+
+### B2. 编辑题组中一题的材料必须同步到全组
+**现象**：改题组里某一题的材料后，同组其他题仍显示旧材料，用户看到被割裂的题组。
+**根因**：`questions.material` 每题存一份（冗余），没有同步逻辑。
+**正确做法**：`saveQuestion` 中若 `groupId` 非空且材料**确实变化**，调用 `syncGroupMaterial` 广播到同组；
+材料未变时不写（避免写放大）。
+
+### B3. 路由不在 Layout 内就不会执行 Layout 的副作用
+**现象**：深链/刷新直接进做题页时，「多题/材料分屏」完全不生效；从应用内点进去却正常。
+**根因**：`/practice/:sessionId` 是 `Layout` 之外的全屏路由（刻意如此），
+而 `settingsStore.load()` 只写在 `Layout` 的 `useEffect` 里 → 深链进入时 `viewMode` 永远是默认 `single`。
+**正确做法**：任何「Layout 之外」的路由都要自己确保所需 store 已加载（检查 `loaded` 后主动 `load()`）。
+**为什么久未发现**：静态截图脚本按顺序先访问了其它页面，settings 早已加载，掩盖了问题。
+→ **教训：验证要「单独深链」进每个页面，不要总从首页点进去。**
+
+### B4. 后端实现了但界面没入口 = 功能白做
+**真实案例**：`ai:diagnose` / `ai:explainQuestion` / `ai:analysisHistory` 三个 AI 能力后端完整、
+渲染层从未调用；分析页只有一句「去设置配置」的静态文案。此前还有一个「申论页孤岛路由」。
+**正确做法**：定期跑孤立通道排查（比对 `contract.ts` 的通道 vs 渲染层实际 `invoke`），
+对每个「已实现但无入口」的能力补 UI，或明确删除。
+
+### B5. 组卷/统计口径必须「看到几道就练几道」
+**现象**：错题本显示 N 道，点「开始练习」却练了 M 道（M ≠ N）。
+**根因**：统计与开练各写一份 SQL，口径漂移。
+**正确做法**：共用同一个 `knowledgeWhereSql(kind, alias, filter)`，参数（时间筛选/订正开关）一并透传。
+**验证**：`tests/knowledgeFilter.test.ts`。
+
+### B6. 性能阈值定太紧会产生假失败
+**现象**：同一份代码 `moduleSummary` 实测 73ms~210ms 波动，200ms 阈值偶尔变红。
+**正确做法**：性能断言只防**数量级劣化**，用宽阈值（当前统一 `PERF_BUDGET_MS = 600`），
+并配 EXPLAIN QUERY PLAN 做确定性断言（防索引丢失），两者互补。
+
+### B7. ⭐页面崩溃会把整个界面（含侧边栏）换成错误页，用户被困死
+**现象**：点开「专题练习」后整个界面变成「页面出错了」，**连左侧导航都没了**，
+用户无法切到别的页面，只能点「重新加载应用」或重启。
+**根因**：
+1. `DrillsPage` 的 `load()` 没有 try/catch，`setDrills(res.drills)` 在 IPC 返回异常结构时
+   把 `undefined` 塞进 state → 渲染时 `drills.map(...)` 抛错；
+2. 当时**只有根级 ErrorBoundary**（挂在 main.tsx 最外层），它一捕获就替换整个 `<div class="h-screen">`
+   → 侧边栏一起消失。
+**正确做法（两层都要）**：
+1. **所有 `setState(data.xxx)` 都要防御**：`Array.isArray(res?.drills) ? res.drills : []`，
+   并用 try/catch 把错误落到页面内的 error 提示；
+2. **错误边界要分两级**：根级（全屏兜底，防白屏）+ **页面级**（`App.tsx` 里包住 `<Outlet />`，
+   `compact` 模式）——单页崩溃只替换内容区，**保留侧边栏**，用户能导航离开。
+**验证**：`verify:ui` 的 K1「专题页正常渲染（不崩、侧边栏在）」+ H1「10 个导航按钮逐一可点」。
+
+### B8. 侧边栏导航要用 href 精确匹配，别用文字包含
+**现象**：`verify:ui` 用 `a:has-text("分析诊断")` 定位失败，报「无链接」。
+**根因**：侧边栏高度有限，靠后的导航项在可视区外；且 `has-text` 对滚动容器内的元素不稳定。
+**正确做法**：用 `aside a[href="#/analysis"]` 精确匹配，并用 `page.evaluate(el => el.click())`
+直接触发点击（不依赖可见性/滚动位置）。同时断言路由 hash 与页面非空。
+
+### B9. hash 路由切换不会真正重载文档，检查会读到上一页状态
+**现象**：`verify:ui` 里 `goto('#/practice/s9')` 后读到的还是上一页内容；申论页偶发「材料区=false」。
+**根因**：`#/xxx` 只是 hash 变化，不会触发文档重新加载；`networkidle` 立即返回。
+**正确做法**：核验脚本里先回 `index.html`（无 hash）再 goto 目标 hash，强制一次干净挂载；
+**并且**用 `waitForSelector(目标元素)` 等真实渲染，而不是只 `waitForTimeout`。
+
+### B10. 断言依赖异步 store 时，固定 sleep 一定会偶发失败
+**现象**：`verify:ui` 的 A1（材料分屏）时好时坏；有时 D1（考点目录扫描按钮）也 missing。
+**根因**：这些界面依赖 `settingsStore.load()` / 页面数据聚合等**异步流程**，
+首次进入（全新浏览器上下文）时最慢；`waitForTimeout(2200)` 在负载波动时不够。
+**正确做法**：
+- 一律 `waitForSelector('目标元素', { timeout: 10000 })`，**等元素出现**而不是等时间；
+- 关键断言再加**一次重试**（若首次未出现，重新进入页面再等一轮）；
+- 这样连跑两次都稳定 16/16（已实测）。
+
+---
+
+## 五、真实题库 / 内容包 / 恢复（2026-11-27）
+
+### C1. UIA 报告页拿不到图片，缺图的题不能入库
+**现象**：粉笔报告页的题干/选项/答案/解析文本很完整，但资料分析图表、图形推理图、图片选项
+只留下 `￼` 占位符；若直接打包，用户会看到无法作答的残题。
+**正确做法**：`tools/fenbi-report-to-json.mjs` 对题干/选项中的占位符、纯图片选项、资料分析整类
+直接跳过并输出原因；不要用 AI 或文字猜图。**答案是页面「正确答案」上一行，且必须与解析结尾
+「故正确答案为X」交叉校验；不一致就丢弃。**
+
+### C2. source 必须是「试卷名」，不能带「第N题」
+**现象**：把来源整行写进 `source` 后，历年试卷页把每道题都当成一张独立单题卷（100 题 = 100 套）。
+**正确做法**：解析时去掉末尾 `第\d+题`，同一份卷子的题目共享 source；年份单独提取。
+**回归**：`verify-content-pack` 断言题干唯一；真实包 100 题全部唯一，避免 manifest 题量 > 实际入库量。
+
+### C3. better-sqlite3 同步导入会饿死取消 IPC
+**现象**：内容包导入循环不 await，主进程连续跑完所有分片；用户点「取消」的 IPC 只能排到导入结束后，
+取消按钮形同虚设。
+**正确做法**：分片之间 `await new Promise(setImmediate)`，再检查 `cancelRequested`；进度事件也会随让出
+事件循环真正渲染。`verify-recovery` 用 6 万题测试包真实点击取消验证。
+
+### C4. 首启内容包 / 恢复路径必须保护用户数据
+- 内容包导入固定 `skip`；恢复健康库时 skip，不覆盖用户新题。
+- 损坏库恢复前先 `closeDb` + 改名隔离（`db`/`-wal`/`-shm` 全部改名，绝不删除），失败回滚原文件名。
+- 取消发生在隔离之后时，旧库隔离文件仍保留，已完成分片保留；重新检测会自动补齐。
+- 内容包只恢复题库，UI 必须明确告知作答/笔记/目标不在包内。
+
+### C5. 登录态浏览器数据：只用用户已开的同一个 Edge 窗口
+**本轮教训**：为读取报告 API 曾新开 Edge 窗口/用无登录 headless 实例，用户明确要求「直接用已经打开的直接用我打开的，不要自己单独打开一个浏览器」。
+**正确做法**：使用 `tools/uia-window.ps1`（按窗口标题匹配，只读文本/点击）操作**用户已经打开的窗口**；
+不要关闭/重启/新开 Edge，不要复制用户浏览器配置或读取 Cookie。用完把自己临时打开的窗口关掉（本次已关）。
+
+---
+
+## 六、打包缓存与验证环境（2026-11-27）
+
+### G1. 系统 electron-builder 缓存不可写时，全部用项目内缓存
+**现象**：`%LOCALAPPDATA%\electron-builder\Cache` 的 `winCodeSign/nsis` 创建目录被拒（Access denied），
+系统 TEMP 也有写保护；打包失败看起来像代码问题，实际是环境。
+**正确做法**：
+```powershell
+$env:ELECTRON_CACHE="$PWD\.cache\electron-cache"
+$env:ELECTRON_BUILDER_CACHE="$PWD\.cache\electron-builder"  # 内含完整 winCodeSign-2.6.0 + nsis
+$env:TEMP="$PWD\.cache\tmp"; $env:TMP=$env:TEMP
+npm run package
+```
+不要为了绕过而手动设置 `win.signAndEditExecutable=false`：那会保留 Electron 默认 exe 图标/版本。
+若 `winCodeSign` 解压卡在 darwin 符号链接权限，直接复用已有的完整 `.cache/electron-builder` 目录。
+
+### G2. verify-package / verify-packaged-main 必须带项目内 TEMP
+这两个脚本用 `mkdtempSync(tmpdir())` 解包；系统 TEMP 不可写时会报「解包失败」，不是安装包坏了。
+运行前设置 `TEMP/TMP` 到 `.cache/tmp`。
+
+### G3. 源码改了主进程后，恢复验证必须重新 build
+**本轮实例**：给内容包服务加 `GONGKAO_CONTENT_PACK_ROOT` 后直接跑 verify-recovery，Electron 加载的是
+旧 `out/main`，测试包路径未生效，恢复用了 starter 18 题。先 `npm run build` 再跑。
+同理，`verify:live` / `verify:recovery` 读的是 `out/`，不是 TypeScript 源码。
+
+---
+
+## 七、给下一次的快速自检清单
+
+- [ ] 改完源码：`npm run typecheck && npm run test && npm run build && npm run lint`
+- [ ] 界面改动：`npm run verify:ui`（须先 build）
+- [ ] 要出安装包：`npm run build` → `package`（新输出目录）→ `npm run verify:package`
+- [ ] **要验证「打包后能用」：`npm run verify:packaged-main`**（不开窗口跑真实 main bundle + IPC 端到端）
+- [ ] 一键全验证：`npm run verify:all`
+- [ ] 新增 save/get 配对：补一条往返测试
+- [ ] 新增 IPC 通道：contract → Zod → handler → preload 白名单，四步缺一不可，且**确认渲染层真的调用了**
+- [ ] 新增「Layout 之外」的路由：自己加载所需 store
+- [ ] 启动 Electron 前：`Remove-Item Env:\ELECTRON_RUN_AS_NODE`
+- [ ] 不要用 PowerShell 文本管道改含中文的文件
+
+---
+
+## 八、验证体系总览（当前 10 层）
+
+| 命令 | 覆盖什么 | 用例数 |
+| --- | --- | --- |
+| `npm run typecheck` | 主/渲染进程类型安全 | 0 错误 |
+| `npm run test` | 业务逻辑 + 真实 SQLite 集成 | 239 |
+| `npm run build` | 构建产物可生成 | — |
+| `npm run lint` | 代码规范 | 0 问题 |
+| `npm run verify:preview` | 静态截图 + pageerror 门禁（无头 Edge） | 14 页 |
+| `npm run verify:content` | 内容包 manifest / sha256 / 题量 / 题干唯一 | 2 包 |
+| `npm run verify:ui` | **界面真实渲染 + 交互行为断言**（浏览器 DOM + 真实鼠标点击/拖拽） | 26 |
+| `npm run verify:recovery` | **真实损坏 SQLite + 6 万题测试包**恢复成功/进度/取消/隔离（测试数据不随包） | 11 |
+| `npm run verify:live` | **真实 Electron 窗口 + 真实 SQLite 全链路点击**（含真实内容包首导） | 31 |
+| `npm run verify:package` | **安装包完整性**（版本/三件套/关键模块/原生模块/内容包） | 11 |
+| `npm run verify:packaged-main` | **打包后的主进程真实运行**（85 IPC + 内容包 + 端到端业务链路） | 20 |
+
+> `verify:live` 用 `--exe=<打包后的 exe>` 还能对**安装包解包产物**跑同一套 31 项真实点击，
+> 这是「打包后实际运行验证」的直接证据。安装器快捷方式通过 `build/installer.nsh` 附加
+> `--no-sandbox --disable-gpu --disable-breakpad`，已实测桌面快捷方式可正常启动。
+

@@ -6,10 +6,11 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, CircleDashed, Play, RefreshCw, Search, Target } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleDashed, Play, RefreshCw, Search, Target, Wand2 } from 'lucide-react';
 import { invoke } from '@renderer/lib/ipc';
 import { EXAM_MODULE_LABELS, type ExamModule, type SubModuleCatalogRow, type SubModuleStatus } from '@shared/types';
 import { SHENLUN_TAXONOMY, XINGCE_TAXONOMY, type TaxonomyNode } from '@shared/fenbiTaxonomy';
+import type { AlignmentSuggestion } from '@main/ipc/contract';
 
 const STATUS_META: Record<
   SubModuleStatus,
@@ -206,6 +207,26 @@ export function CatalogPage(): JSX.Element {
   const [dialogRow, setDialogRow] = useState<SubModuleCatalogRow | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [taxonomyTab, setTaxonomyTab] = useState<'行测' | '申论'>('行测');
+  // 知识点整理：扫描题库命名 → 建议对齐到标准考点（用户勾选后才改写）
+  const [alignSuggestions, setAlignSuggestions] = useState<AlignmentSuggestion[] | null>(null);
+  const [selectedRenames, setSelectedRenames] = useState<ReadonlySet<number>>(new Set());
+  const [alignLoading, setAlignLoading] = useState(false);
+  const [alignApplying, setAlignApplying] = useState(false);
+  const [alignMessage, setAlignMessage] = useState<string | null>(null);
+
+  const scanAlignments = useCallback(async (): Promise<void> => {
+    setAlignLoading(true);
+    setAlignMessage(null);
+    try {
+      const res = await invoke('taxonomy:alignSuggestions', {});
+      setAlignSuggestions(res.suggestions);
+      setSelectedRenames(new Set());
+    } catch (e) {
+      setAlignMessage(`扫描失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setAlignLoading(false);
+    }
+  }, []);
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -223,6 +244,42 @@ export function CatalogPage(): JSX.Element {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /** 应用勾选的对齐：把题库里的知识点名改写为标准考点名（需用户确认） */
+  const applySelected = useCallback(async (): Promise<void> => {
+    if (alignSuggestions === null || selectedRenames.size === 0) return;
+    const renames = [...selectedRenames]
+      .map((i) => alignSuggestions[i])
+      .filter((s): s is AlignmentSuggestion => s !== undefined && s.suggestedPath !== null)
+      .map((s) => ({
+        from: s.current,
+        // 题库只存叶子名，层级信息保留在标准考点树里
+        to: s.suggestedPath?.[s.suggestedPath.length - 1] ?? s.current,
+        module: s.suggestedModule ?? 'verbal'
+      }));
+    if (renames.length === 0) return;
+    if (
+      !window.confirm(
+        `将把 ${renames.length} 种知识点命名改写为标准考点名。\n\n只改「知识点」字段，不动题干 / 答案 / 作答记录 / 笔记，是否继续？`
+      )
+    ) {
+      return;
+    }
+    setAlignApplying(true);
+    setAlignMessage(null);
+    try {
+      const res = await invoke('taxonomy:applyAlignment', { renames });
+      setAlignMessage(`已对齐 ${res.updated} 道题的知识点命名。`);
+      const fresh = await invoke('taxonomy:alignSuggestions', {});
+      setAlignSuggestions(fresh.suggestions);
+      setSelectedRenames(new Set());
+      await load();
+    } catch (e) {
+      setAlignMessage(`对齐失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setAlignApplying(false);
+    }
+  }, [alignSuggestions, selectedRenames, load]);
 
   /** 按模块分组（保持后端给出的模块顺序），组内按掌握状态排序，薄弱优先 */
   const byModule = useMemo(() => {
@@ -471,11 +528,11 @@ export function CatalogPage(): JSX.Element {
         </div>
       )}
 
-      {/* 标准考点体系（参考）：对齐自建题库的知识点命名 */}
+      {/* 标准考点体系 + 知识点整理（把参考树变成可执行的对齐工具） */}
       <section className="card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold">标准考点体系（参考）</h2>
-          <div className="flex gap-2">
+          <h2 className="text-sm font-semibold">标准考点体系 · 知识点整理</h2>
+          <div className="flex items-center gap-2">
             {(['行测', '申论'] as const).map((t) => (
               <button
                 key={t}
@@ -486,12 +543,141 @@ export function CatalogPage(): JSX.Element {
                 {t}
               </button>
             ))}
+            <button
+              type="button"
+              className="btn-outline px-3 py-1 text-xs"
+              disabled={alignLoading}
+              onClick={() => void scanAlignments()}
+            >
+              <Wand2 size={13} className="mr-1 inline" />
+              {alignLoading ? '扫描中…' : '扫描题库命名'}
+            </button>
           </div>
         </div>
         <p className="mt-1 text-xs text-slate-500">
-          通行公考考点层级（{taxonomyTab === '行测' ? '六大模块，四级' : '三种能力，三级'}），点节点名展开。导入题目时把「知识点」命名对齐到这里，
-          考点目录与专项练习就能按标准层级统计。
+          通行公考考点层级（{taxonomyTab === '行测' ? '六大模块，四级' : '三种能力，三级'}），点节点名展开。
+          下方可扫描你题库里现有的「知识点」命名，建议如何对齐到标准考点——
+          <span className="font-medium text-amber-600 dark:text-amber-400">只建议，需你勾选确认后才改写</span>。
         </p>
+
+        {/* 对齐建议表 */}
+        {alignSuggestions !== null && (
+          <div className="mt-3 rounded-lg border border-slate-200 dark:border-slate-600">
+            {alignSuggestions.length === 0 ? (
+              <p className="px-3 py-4 text-xs text-slate-500">
+                题库里还没有填写知识点的题目，或已全部符合标准命名。
+              </p>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-600">
+                  <span className="text-xs text-slate-500">
+                    共 {alignSuggestions.length} 种命名，其中{' '}
+                    <b className="text-slate-700 dark:text-slate-200">
+                      {alignSuggestions.filter((s) => s.suggestedPath !== null).length}
+                    </b>{' '}
+                    种可对齐；已选 <b className="text-[#4775FE]">{selectedRenames.size}</b> 项
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      className="btn-ghost px-2 py-1 text-xs"
+                      onClick={() =>
+                        setSelectedRenames(
+                          new Set(
+                            alignSuggestions
+                              .map((s, i) => ({ s, i }))
+                              .filter(({ s }) => s.suggestedPath !== null && s.confidence >= 0.8)
+                              .map(({ i }) => i)
+                          )
+                        )
+                      }
+                    >
+                      选中高置信度
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost px-2 py-1 text-xs"
+                      onClick={() => setSelectedRenames(new Set())}
+                    >
+                      清空
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-primary px-3 py-1 text-xs"
+                      disabled={selectedRenames.size === 0 || alignApplying}
+                      onClick={() => void applySelected()}
+                    >
+                      {alignApplying ? '应用中…' : `应用对齐（${selectedRenames.size}）`}
+                    </button>
+                  </div>
+                </div>
+                <ul className="max-h-72 divide-y divide-slate-100 overflow-auto dark:divide-slate-700/60">
+                  {alignSuggestions.map((s, i) => {
+                    const canApply = s.suggestedPath !== null;
+                    const checked = selectedRenames.has(i);
+                    return (
+                      <li key={`${s.current}-${i}`} className="flex items-center gap-2 px-3 py-2 text-xs">
+                        <input
+                          type="checkbox"
+                          className="accent-[#4775FE]"
+                          disabled={!canApply}
+                          checked={checked}
+                          onChange={(e) => {
+                            setSelectedRenames((prev) => {
+                              const next = new Set(prev);
+                              if (e.target.checked) next.add(i);
+                              else next.delete(i);
+                              return next;
+                            });
+                          }}
+                        />
+                        <span className="w-32 shrink-0 truncate font-medium" title={s.current}>
+                          {s.current}
+                        </span>
+                        <span className="w-16 shrink-0 text-slate-400">{s.questionCount} 题</span>
+                        <span className="shrink-0 text-slate-300">→</span>
+                        {canApply ? (
+                          <span
+                            className="min-w-0 flex-1 truncate text-[#4775FE] dark:text-blue-300"
+                            title={s.suggestedPath?.join(' / ')}
+                          >
+                            {(s.suggestedPath ?? []).slice(1).join(' / ') || (s.suggestedPath ?? [])[0]}
+                          </span>
+                        ) : (
+                          <span className="min-w-0 flex-1 truncate text-slate-400">无匹配（保持原样）</span>
+                        )}
+                        <span
+                          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
+                            s.reason === 'exact'
+                              ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300'
+                              : s.reason === 'contains'
+                                ? 'bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300'
+                                : s.reason === 'similar'
+                                  ? 'bg-amber-50 text-amber-600 dark:bg-amber-900/30 dark:text-amber-300'
+                                  : 'bg-slate-100 text-slate-400 dark:bg-slate-700'
+                          }`}
+                        >
+                          {s.reason === 'exact'
+                            ? '同名'
+                            : s.reason === 'contains'
+                              ? '包含'
+                              : s.reason === 'similar'
+                                ? '近似'
+                                : '无'}{' '}
+                          {s.reason !== 'none' ? `${Math.round(s.confidence * 100)}%` : ''}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+          </div>
+        )}
+        {alignMessage !== null && (
+          <p className="mt-2 text-xs text-emerald-600 dark:text-emerald-400">{alignMessage}</p>
+        )}
+
         <ul className="mt-3 columns-2 gap-6 lg:columns-3">
           {(taxonomyTab === '行测' ? XINGCE_TAXONOMY : SHENLUN_TAXONOMY).map((n) => (
             <TaxonomyNodeItem key={n.name} node={n} />

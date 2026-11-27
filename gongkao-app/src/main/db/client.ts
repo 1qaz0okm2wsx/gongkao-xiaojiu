@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS questions (
   material TEXT,
   group_id TEXT,
   fingerprint TEXT NOT NULL,
+  import_batch_id TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -85,7 +86,8 @@ CREATE TABLE IF NOT EXISTS practice_sessions (
   answered_count INTEGER NOT NULL DEFAULT 0,
   correct_count INTEGER NOT NULL DEFAULT 0,
   total_time_seconds INTEGER NOT NULL DEFAULT 0,
-  duration_seconds INTEGER
+  duration_seconds INTEGER,
+  study_mode INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS practice_sessions_started_idx ON practice_sessions (started_at);
 
@@ -160,6 +162,54 @@ CREATE TABLE IF NOT EXISTS app_kv (
   value TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS study_goals (
+  id TEXT PRIMARY KEY,
+  target_score INTEGER NOT NULL DEFAULT 70,
+  module_targets TEXT NOT NULL DEFAULT '{}',
+  exam_date INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS stats_snapshots (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  score_estimate INTEGER NOT NULL DEFAULT 0,
+  total_answers INTEGER NOT NULL DEFAULT 0,
+  total_correct INTEGER NOT NULL DEFAULT 0,
+  session_id TEXT,
+  session_score INTEGER,
+  module_vector TEXT NOT NULL DEFAULT '{}',
+  captured_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS stats_snapshots_captured_idx ON stats_snapshots (captured_at);
+CREATE INDEX IF NOT EXISTS stats_snapshots_kind_idx ON stats_snapshots (kind, captured_at);
+
+CREATE TABLE IF NOT EXISTS import_batches (
+  id TEXT PRIMARY KEY,
+  source_file TEXT NOT NULL DEFAULT '',
+  strategy TEXT NOT NULL,
+  format TEXT NOT NULL DEFAULT 'json',
+  total_rows INTEGER NOT NULL DEFAULT 0,
+  imported INTEGER NOT NULL DEFAULT 0,
+  skipped INTEGER NOT NULL DEFAULT 0,
+  overwritten INTEGER NOT NULL DEFAULT 0,
+  kept INTEGER NOT NULL DEFAULT 0,
+  failed_count INTEGER NOT NULL DEFAULT 0,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS import_batches_started_idx ON import_batches (started_at);
+
+CREATE TABLE IF NOT EXISTS question_latest_outcome (
+  question_id TEXT PRIMARY KEY,
+  is_correct INTEGER,
+  answered_at INTEGER NOT NULL,
+  answered_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS question_latest_outcome_correct_idx ON question_latest_outcome (is_correct, answered_at);
+CREATE INDEX IF NOT EXISTS question_latest_outcome_answered_idx ON question_latest_outcome (answered_at);
 `;
 
 /**
@@ -211,6 +261,11 @@ function resolveDbPath(): string {
   return path.join(app.getPath('userData'), 'gongkao.db');
 }
 
+/** 只解析数据库路径、不打开连接（恢复流程在数据库损坏时也要知道文件位置） */
+export function resolveDatabasePath(): string {
+  return resolveDbPath();
+}
+
 /** 查询现有 notes_fts 的建表 SQL（不存在时返回 null） */
 function readFtsTableSql(raw: Database.Database): string | null {
   const row = queryOne<{ sql: string | null }>(
@@ -249,14 +304,74 @@ function initFts(raw: Database.Database): boolean {
 }
 
 /**
- * 列级增量迁移（幂等）：CREATE TABLE IF NOT EXISTS 无法覆盖「老库 + 新版代码加列」的场景，
- * drizzle 查询引用新列时老库会报 no such column。schema 演进时在此登记，启动时逐项检查补列，
- * 并以 PRAGMA user_version 记录库结构版本。
+ * 数据库迁移框架（v4 起为通用版本）。
+ *
+ * 历史沿革：v1–v3 只有「列级补列」，无法表达建表 / 数据迁移 / 重建索引。
+ * 现升级为 **按 user_version 顺序执行的版本迁移**，每个迁移是幂等的 up()：
+ * - 列级补列仍走 COLUMN_MIGRATIONS（幂等，独立于版本号，老库新库都能补）；
+ * - 结构性变更（建表 + 回填数据 + 重建索引）登记在 MIGRATIONS，按 version 递增执行；
+ * - 执行前记录 user_version，成功后才推进，失败会抛出并保持原版本（下次启动重试）。
  */
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 5;
 const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
-  // 登记格式示例（发布后加列时追加，勿删历史条目）：
-  // { table: 'questions', column: 'explanation_md', ddl: "ALTER TABLE questions ADD COLUMN explanation_md TEXT NOT NULL DEFAULT ''" }
+  // 登记格式（发布后加列时追加，勿删历史条目）：
+  // v2 -> v3：导入批次关联（老库补列，新导入的题目可追溯到批次）
+  { table: 'questions', column: 'import_batch_id', ddl: 'ALTER TABLE questions ADD COLUMN import_batch_id TEXT' },
+  // v4 -> v5：背题模式标记（老库补列，默认 0 = 做题模式）
+  { table: 'practice_sessions', column: 'study_mode', ddl: 'ALTER TABLE practice_sessions ADD COLUMN study_mode INTEGER NOT NULL DEFAULT 0' }
+];
+
+interface Migration {
+  version: number;
+  description: string;
+  up: (raw: Database.Database) => void;
+}
+
+/** 「每题最近一次作答」物化表：替代各处 ROW_NUMBER() 窗口扫描（O(log n) 取代全表扫描） */
+const QUESTION_LATEST_OUTCOME_DDL = `
+CREATE TABLE IF NOT EXISTS question_latest_outcome (
+  question_id TEXT PRIMARY KEY,
+  is_correct INTEGER,
+  answered_at INTEGER NOT NULL,
+  answered_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS question_latest_outcome_correct_idx ON question_latest_outcome (is_correct, answered_at);
+CREATE INDEX IF NOT EXISTS question_latest_outcome_answered_idx ON question_latest_outcome (answered_at);
+`;
+
+/**
+ * 版本迁移表（按 version 升序执行；新增迁移追加到末尾并提升 SCHEMA_VERSION）。
+ * 每个 up() 必须幂等——迁移失败或并发启动时可重跑。
+ */
+const MIGRATIONS: readonly Migration[] = [
+  {
+    version: 4,
+    description: '新增 question_latest_outcome 物化表并从 answer_records 回填',
+    up: (raw) => {
+      raw.exec(QUESTION_LATEST_OUTCOME_DDL);
+      // 回填：每题取「已作答」记录中 answered_at 最新的一条。
+      // 口径必须与 ATTEMPTED_SQL 一致——仅浏览未作答的记录（is_correct 为 NULL 且答案为空中）
+      // 若参与最近一次判定，会把真错题误判为已订正，污染错题本与模块正确率。
+      raw.exec(`
+        INSERT INTO question_latest_outcome (question_id, is_correct, answered_at, answered_count)
+        SELECT question_id, is_correct, answered_at, cnt FROM (
+          SELECT ar.question_id AS question_id,
+                 ar.is_correct AS is_correct,
+                 ar.answered_at AS answered_at,
+                 ROW_NUMBER() OVER (PARTITION BY ar.question_id ORDER BY ar.answered_at DESC, ar.id DESC) AS rn,
+                 COUNT(*) OVER (PARTITION BY ar.question_id) AS cnt
+          FROM answer_records ar
+          WHERE ar.question_id IN (SELECT id FROM questions)
+            AND (ar.is_correct IS NOT NULL OR (ar.user_answer IS NOT NULL AND length(trim(ar.user_answer)) > 2))
+        )
+        WHERE rn = 1
+        ON CONFLICT(question_id) DO UPDATE SET
+          is_correct = excluded.is_correct,
+          answered_at = excluded.answered_at,
+          answered_count = excluded.answered_count
+      `);
+    }
+  }
 ];
 
 function migrateColumns(raw: Database.Database): void {
@@ -266,8 +381,33 @@ function migrateColumns(raw: Database.Database): void {
     raw.exec(m.ddl);
     console.log(`[db] 列迁移：${m.table}.${m.column} 已补列`);
   }
-  const version = raw.pragma('user_version', { simple: true }) as number;
-  if (version < SCHEMA_VERSION) raw.pragma(`user_version = ${SCHEMA_VERSION}`, { simple: true });
+}
+
+/**
+ * 执行版本迁移：从当前 user_version 依次跑到 SCHEMA_VERSION。
+ * 单个迁移失败时不推进版本号并抛出（下次启动重试），避免半迁移状态下继续提供错误数据。
+ */
+function migrateSchema(raw: Database.Database): void {
+  const current = raw.pragma('user_version', { simple: true }) as number;
+  if (current >= SCHEMA_VERSION) return;
+
+  for (const migration of MIGRATIONS) {
+    if (migration.version <= current) continue;
+    try {
+      raw.transaction(() => {
+        migration.up(raw);
+        raw.pragma(`user_version = ${migration.version}`, { simple: true });
+      })();
+      console.log(`[db] 迁移 v${migration.version}：${migration.description}`);
+    } catch (error) {
+      console.error(`[db] 迁移 v${migration.version} 失败，保持原版本 ${current}：`, error);
+      throw error;
+    }
+  }
+
+  // 无对应迁移条目但版本落后（例如只改了 SCHEMA_VERSION）：直接推进，避免每次启动重复检查
+  const after = raw.pragma('user_version', { simple: true }) as number;
+  if (after < SCHEMA_VERSION) raw.pragma(`user_version = ${SCHEMA_VERSION}`, { simple: true });
 }
 
 /** 以运行时对应的原生二进制打开一个 SQLite 连接（主进程、测试共用） */
@@ -285,16 +425,24 @@ export function getDb(): DbContext {
   mkdirSync(path.dirname(dbPath), { recursive: true });
 
   const raw = openSqlite(dbPath);
-  raw.pragma('journal_mode = WAL');
-  raw.pragma('foreign_keys = ON');
+  try {
+    raw.pragma('journal_mode = WAL');
+    raw.pragma('foreign_keys = ON');
 
-  raw.exec(BOOTSTRAP_DDL);
-  migrateColumns(raw);
-  const ftsAvailable = initFts(raw);
+    raw.exec(BOOTSTRAP_DDL);
+    migrateColumns(raw);
+    migrateSchema(raw);
+    const ftsAvailable = initFts(raw);
 
-  const orm = drizzle(raw, { schema });
-  context = { raw, orm, ftsAvailable, dbPath };
-  return context;
+    const orm = drizzle(raw, { schema });
+    context = { raw, orm, ftsAvailable, dbPath };
+    return context;
+  } catch (error) {
+    // 初始化失败（如损坏的旧库迁移报错）时必须关闭连接：
+    // 否则文件句柄泄漏，Windows 上后续恢复/替换数据库文件会因占用而失败。
+    raw.close();
+    throw error;
+  }
 }
 
 /** 关闭连接（应用退出时调用） */

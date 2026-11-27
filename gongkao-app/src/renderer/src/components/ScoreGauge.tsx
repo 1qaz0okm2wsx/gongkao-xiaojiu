@@ -1,58 +1,81 @@
 /**
- * components/ScoreGauge.tsx — 对标粉笔模考报告的得分仪表盘（实录：半圆弧 + 得分大字 + 85+ 封顶 + 说明条）。
- * 得分 = 加权正确率 × 100（Σcorrect/Σanswered）；无作答时占位显示。
+ * components/ScoreGauge.tsx — 预测分圆环仪表（对标粉笔用户报告的「粉笔预测分」卡）：
+ * 约 270° 蓝色圆环 + 圆头端点 + 浅灰轨道，中心为大号分数与「满分 100」。
+ * 数据口径：得分 = Σcorrect / Σanswered × 100；无作答时中心显示占位。
+ * 超过 85 分沿用旧规则展示为 85+（title 中保留实际分值）。
  */
-import { AlertTriangle } from 'lucide-react';
+import { useId } from 'react';
 
-export function ScoreGauge({ correct, answered }: { correct: number; answered: number }): JSX.Element {
+const RADIUS = 78;
+const STROKE = 13;
+const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+/** 270° 弧长，底部留 90° 缺口 */
+const ARC_LENGTH = CIRCUMFERENCE * 0.75;
+
+export function ScoreGauge({
+  correct,
+  answered,
+  className = ''
+}: {
+  correct: number;
+  answered: number;
+  className?: string;
+}): JSX.Element {
+  const gradientId = useId().replace(/:/g, '');
   const score = answered > 0 ? (correct / answered) * 100 : 0;
   const capped = answered > 0 && score > 85;
-  const display = answered === 0 ? '—' : capped ? '85+' : String(Math.round(score));
-
-  const R = 100;
-  const cx = 130;
-  const cy = 132;
-  const arcPath = `M ${cx - R} ${cy} A ${R} ${R} 0 0 1 ${cx + R} ${cy}`;
-  const arcLen = Math.PI * R;
-  const pct = answered > 0 ? Math.max(0, Math.min(1, score / 100)) : 0;
+  const ratio = answered > 0 ? Math.max(0, Math.min(1, score / 100)) : 0;
+  const display = answered === 0 ? '—' : capped ? '85+' : (Math.round(score * 10) / 10).toFixed(1);
 
   return (
-    <div className="card relative p-4">
-      <div className="absolute right-3 top-3 rounded-md bg-blue-500 px-2 py-0.5 text-xs font-medium text-white">
-        答题 {answered}
-      </div>
-      <h2 className="mb-1 text-sm font-semibold">综合得分</h2>
-      <svg viewBox="0 0 260 150" className="mx-auto block w-full max-w-72">
+    <div
+      className={`relative mx-auto aspect-square w-full max-w-[210px] ${className}`}
+      title={capped ? `实际预测分 ${score.toFixed(1)}，按规则超过 85 展示为 85+` : undefined}
+    >
+      <svg
+        viewBox="0 0 200 200"
+        className="h-full w-full"
+        role="img"
+        aria-label={`预测分 ${display}，满分 100`}
+      >
         <defs>
-          <linearGradient id="scoreGaugeGrad" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#93c5fd" />
-            <stop offset="100%" stopColor="#3b82f6" />
+          <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#7FA0FF" />
+            <stop offset="100%" stopColor="#4775FE" />
           </linearGradient>
         </defs>
-        <path d={arcPath} fill="none" stroke="#e2e8f0" strokeWidth="18" strokeLinecap="round" />
-        <path
-          d={arcPath}
-          fill="none"
-          stroke="url(#scoreGaugeGrad)"
-          strokeWidth="18"
-          strokeLinecap="round"
-          strokeDasharray={`${arcLen * pct} ${arcLen}`}
-        />
-        <text x={cx} y="62" textAnchor="middle" className="fill-slate-400" fontSize="13">
-          得分
-        </text>
-        <text x={cx} y="106" textAnchor="middle" className="fill-slate-800 font-bold" fontSize="40">
-          {display}
-        </text>
-        <text x={cx} y="126" textAnchor="middle" className="fill-slate-400" fontSize="13">
-          /100
-        </text>
+        {/* 旋转 135°：从 7:30 方向起笔，顺时针扫 270°，缺口落在正下方 */}
+        <g transform="rotate(135 100 100)">
+          <circle
+            cx="100"
+            cy="100"
+            r={RADIUS}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={STROKE}
+            strokeLinecap="round"
+            strokeDasharray={`${ARC_LENGTH} ${CIRCUMFERENCE}`}
+            className="text-slate-100 dark:text-slate-700"
+          />
+          {ratio > 0 && (
+            <circle
+              cx="100"
+              cy="100"
+              r={RADIUS}
+              fill="none"
+              stroke={`url(#${gradientId})`}
+              strokeWidth={STROKE}
+              strokeLinecap="round"
+              strokeDasharray={`${ARC_LENGTH * ratio} ${CIRCUMFERENCE}`}
+            />
+          )}
+        </g>
       </svg>
-      <div className="mt-1 flex items-center justify-between rounded-md bg-slate-50 px-3 py-1.5 text-xs text-slate-500 dark:bg-slate-800">
-        <span className="flex items-center gap-1">
-          <AlertTriangle size={12} /> 超过 85 分展示为 85+
+      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-[42px] font-bold leading-none tracking-tight text-slate-800 dark:text-slate-100">
+          {display}
         </span>
-        <span>正确率 {answered > 0 ? `${Math.round(score)}%` : '暂无'}</span>
+        <span className="mt-2 text-xs text-slate-400 dark:text-slate-500">满分 100</span>
       </div>
     </div>
   );

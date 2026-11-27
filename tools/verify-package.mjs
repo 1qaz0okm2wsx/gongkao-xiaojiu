@@ -1,0 +1,201 @@
+/**
+ * tools/verify-package.mjs — 打包产物验证（安装包到底能不能用）。
+ *
+ * 背景：本机 Electron GUI 无法启动（已知环境限制，见 PROGRESS「本机构建注意事项」），
+ * 因此无法「双击安装包后用鼠标点」。本脚本用**可验证的替代链路**覆盖同样的风险点：
+ *
+ *   1. 安装包存在、体积合理、文件名带正确版本号
+ *   2. 解包目录里的 exe 是可执行的 Electron（`--version` 能输出 Node 版本）
+ *   3. app.asar 结构完整（main / preload / renderer 三件套齐全）
+ *   4. **代码内容核对**：本轮修复的每个关键模块名都能在 main bundle 里找到
+ *      （防止「改了源码但没重新打包」这种最常见事故）
+ *   5. **renderer 一致性**：asar 里的 index-*.js 文件名必须与 out/renderer 一致
+ *      —— 一致即表示「装进安装包的界面就是跑过 npm run verify:ui 的那份构建」
+ *   6. better-sqlite3 原生模块被正确 asarUnpack（打包后最常见的一类崩溃原因）
+ *
+ * 用法：node tools/verify-package.mjs [release目录名，默认 release]
+ */
+import { existsSync, readdirSync, readFileSync, statSync, mkdtempSync, rmSync } from 'node:fs';
+import { join, dirname, resolve, basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const REPO = resolve(__dirname, '..');
+const APP = join(REPO, 'gongkao-app');
+const releaseDir = join(APP, process.argv[2] ?? 'release');
+
+const results = [];
+function check(name, ok, detail = '') {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail !== '' ? ` — ${detail}` : ''}`);
+}
+
+// ---------- 1. 安装包 ----------
+if (!existsSync(releaseDir)) {
+  console.error(`release 目录不存在: ${releaseDir}`);
+  process.exit(1);
+}
+const exes = readdirSync(releaseDir).filter((f) => f.endsWith('-setup.exe'));
+const version = JSON.parse(readFileSync(join(APP, 'package.json'), 'utf-8')).version;
+const setupName = `公考小究-${version}-x64-setup.exe`;
+const setupPath = join(releaseDir, setupName);
+check(
+  '1. 安装包存在且版本号正确',
+  exes.includes(setupName),
+  exes.length > 0 ? `实际: ${exes.join(', ')}` : '未找到 setup.exe'
+);
+if (existsSync(setupPath)) {
+  const sizeMB = statSync(setupPath).size / 1024 / 1024;
+  check('2. 安装包体积合理（50–200MB）', sizeMB > 50 && sizeMB < 200, `${sizeMB.toFixed(1)}MB`);
+}
+
+// ---------- 2. 从安装包内解出真实应用（比 win-unpacked 更权威） ----------
+// 背景：release/win-unpacked 可能因 asar 被系统进程锁定而停留在旧版本；安装包才是交付物。
+// 用项目内 7-Zip 解开 NSIS → $PLUGINSDIR/app-64.7z → 真实应用目录，后续所有检查都针对它。
+const unpackedWork = mkdtempSync(join(tmpdir(), 'setup-unpack-'));
+const sevenZip = existsSync(join(REPO, 'tools', '7zip', 'full', '7z.exe'))
+  ? join(REPO, 'tools', '7zip', 'full', '7z.exe')
+  : '7z';
+let unpacked = '';
+try {
+  if (existsSync(setupPath)) {
+    execFileSync(sevenZip, ['x', setupPath, `-o${join(unpackedWork, 'nsis')}`, '-y'], {
+      timeout: 300000,
+      stdio: 'ignore'
+    });
+    const appArchive = join(unpackedWork, 'nsis', '$PLUGINSDIR', 'app-64.7z');
+    if (existsSync(appArchive)) {
+      unpacked = join(unpackedWork, 'app');
+      execFileSync(sevenZip, ['x', appArchive, `-o${unpacked}`, '-y'], {
+        timeout: 600000,
+        stdio: 'ignore'
+      });
+    }
+  }
+} catch (e) {
+  console.log(`WARN 安装包解包失败：${String(e).slice(0, 160)}`);
+}
+const exePath = join(unpacked, '公考小究.exe');
+check('3. 安装包内可解出主 exe', existsSync(exePath), unpacked === '' ? '解包失败' : exePath);
+
+if (existsSync(exePath)) {
+  // 打包后的 Electron exe 会把未知参数当坏选项，但 --version 是被支持的
+  try {
+    const out = execFileSync(exePath, ['--version'], {
+      encoding: 'utf-8',
+      timeout: 20000,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+    }).trim();
+    check('4. exe 可执行且为 Electron 运行时', /^v\d+\.\d+\.\d+/.test(out), out);
+  } catch (e) {
+    check('4. exe 可执行且为 Electron 运行时', false, String(e).slice(0, 120));
+  }
+}
+
+// ---------- 3. asar 结构 + 代码内容 ----------
+const asarPath = join(unpacked, 'resources', 'app.asar');
+check('5. app.asar 存在', existsSync(asarPath));
+if (existsSync(asarPath)) {
+  const asarSizeMB = statSync(asarPath).size / 1024 / 1024;
+  check('6. asar 体积合理（>20MB 说明依赖已打进去）', asarSizeMB > 20, `${asarSizeMB.toFixed(1)}MB`);
+
+  const tmp = mkdtempSync(join(tmpdir(), 'asar-verify-'));
+  try {
+    execFileSync('npx', ['asar', 'extract', asarPath, tmp], {
+      cwd: APP,
+      shell: true,
+      timeout: 180000,
+      stdio: 'ignore'
+    });
+
+    const mainJs = join(tmp, 'out', 'main', 'index.js');
+    const preloadJs = join(tmp, 'out', 'preload', 'index.js');
+    const rendererHtml = join(tmp, 'out', 'renderer', 'index.html');
+    check(
+      '7. 三件套齐全（main / preload / renderer）',
+      existsSync(mainJs) && existsSync(preloadJs) && existsSync(rendererHtml)
+    );
+
+    if (existsSync(mainJs)) {
+      const main = readFileSync(mainJs, 'utf-8');
+      // 本轮及近几轮的关键模块：任何一个缺失都说明「源码改了但没重新打包」
+      const markers = [
+        ['question_latest_outcome', '物化表'],
+        ['study_goals', '学习目标'],
+        ['import_batches', '导入批次'],
+        ['taxonomy:alignSuggestions', '考点对齐'],
+        ['essay:highlights', '材料高亮'],
+        ['ai:diagnose', 'AI 诊断'],
+        ['ai:explainQuestion', 'AI 讲解'],
+        ['draft:get', '草稿纸专用通道'],
+        ['session:delete', '练习历史批量删除'],
+        ['study_mode', '背题模式'],
+        ['question:export', '题库导出'],
+        ['orderScopedQuestions', '错题排序'],
+        ['PAPER_MODULE_ORDER', '真题卷模块分节'],
+        ['content:restoreFromBundle', '内容包恢复'],
+        ['content:repoImport', '私有仓库内容包']
+      ];
+      const missing = markers.filter(([m]) => !main.includes(m)).map(([m, label]) => `${label}(${m})`);
+      check(
+        '8. 近几轮修复全部进包',
+        missing.length === 0,
+        missing.length === 0 ? `${markers.length} 项全部命中` : `缺少: ${missing.join(', ')}`
+      );
+    }
+
+    // ---------- 4. renderer 一致性 ----------
+    const outAssets = readdirSync(join(APP, 'out', 'renderer', 'assets')).filter((f) =>
+      /^index-.*\.js$/.test(f)
+    );
+    const asarAssetsDir = join(tmp, 'out', 'renderer', 'assets');
+    const asarAssets = existsSync(asarAssetsDir)
+      ? readdirSync(asarAssetsDir).filter((f) => /^index-.*\.js$/.test(f))
+      : [];
+    const same =
+      outAssets.length > 0 &&
+      asarAssets.length > 0 &&
+      outAssets.every((f) => asarAssets.includes(f));
+    check(
+      '9. 打包的 renderer 与已验证构建一致',
+      same,
+      same
+        ? asarAssets.join(', ')
+        : `out=[${outAssets.join(',')}] asar=[${asarAssets.join(',')}] —— 说明打包后又改了源码，需重新 build+package`
+    );
+
+    // ---------- 5. 原生模块 asarUnpack ----------
+    const nativeDir = join(unpacked, 'resources', 'app.asar.unpacked', 'node_modules', 'better-sqlite3');
+    const nativeOk = existsSync(nativeDir) && existsSync(join(nativeDir, 'build', 'Release', 'better_sqlite3.node'));
+    check('10. better-sqlite3 已 asarUnpack（否则启动即崩）', nativeOk, nativeDir);
+
+    // ---------- 6. 题库内容包已随安装包分发 ----------
+    const packRoot = join(unpacked, 'resources', 'content-packs');
+    const packManifests = existsSync(packRoot)
+      ? readdirSync(packRoot, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => join(packRoot, entry.name, 'manifest.json'))
+          .filter((file) => existsSync(file))
+      : [];
+    check(
+      '11. 内置题库内容包已随安装包分发',
+      packManifests.length > 0,
+      packManifests.length > 0 ? `${packManifests.length} 个内容包` : `未找到 ${packRoot}`
+    );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+rmSync(unpackedWork, { recursive: true, force: true });
+
+const failed = results.filter((r) => !r.ok);
+console.log(`\n[verify-package] ${results.length - failed.length}/${results.length} passed`);
+if (failed.length > 0) {
+  console.log(`[verify-package] FAILED: ${failed.map((f) => f.name).join(', ')}`);
+  process.exit(1);
+}
+console.log('[verify-package] ALL PASS');
+void basename;

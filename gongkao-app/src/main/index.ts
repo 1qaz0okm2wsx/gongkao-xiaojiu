@@ -1,11 +1,11 @@
 /**
  * main/index.ts — 主进程入口（提示词 2/9）。
  * - 单实例锁；窗口 1280×800（不小于 1024×640）。
- * - contextIsolation + 沙箱 preload；渲染进程零 Node 能力。
+ * - contextIsolation + preload 窄接口；渲染进程零 Node 能力（纯本地学习软件，不启用沙箱）。
  * - IPC 在 app ready 前注册；数据库在首次调用时惰性初始化。
  */
 import { app, BrowserWindow, Menu, screen, shell } from 'electron';
-import { cpSync, existsSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { registerIpcHandlers } from './ipc/register';
 import { closeDb } from './db/client';
@@ -17,12 +17,48 @@ const APP_NAME = '公考小究';
 /** 改名前的历史应用名，用于一次性迁移旧 userData 目录，避免升级后用户数据丢失 */
 const LEGACY_APP_NAMES = ['公考刷题工作台'] as const;
 
+/**
+ * 个人离线应用：关闭 Chromium 进程沙箱。
+ * 本机安全软件 / 受控会话会阻止 Chromium 沙箱初始化，导致 Electron 在创建渲染进程时
+ * 直接以 0x80000003 退出（连 `--version` 都无法执行）。用户明确本项目为个人使用、无需沙箱。
+ * 安全边界仍由 contextIsolation + preload 窄接口 + 导航拦截 + 本地文件加载共同保证。
+ * 必须在 app ready 之前调用才生效。
+ */
+app.commandLine.appendSwitch('no-sandbox');
+
 // 统一应用名：开发态与安装态共用同一 userData 目录（%APPDATA%/公考小究），
 // 否则开发态会落到 package.json 的 name 目录，两边数据割裂。
 app.setName(APP_NAME);
+
+/**
+ * 便携 / 自动化验证模式：显式指定 userData 目录。
+ * 打包后的 exe 会把未知命令行参数当坏选项拒绝，无法传 `--user-data-dir`；
+ * 用环境变量覆盖既方便做「不污染真实用户数据」的打包后点击验证，也支持绿色便携版。
+ * 必须在 requestSingleInstanceLock 之前设置。
+ */
+const userDataOverride = process.env['GONGKAO_USER_DATA_DIR'];
+if (userDataOverride !== undefined && userDataOverride.length > 0) {
+  mkdirSync(userDataOverride, { recursive: true });
+  app.setPath('userData', userDataOverride);
+}
+
 if (process.platform === 'win32') {
   // Windows 任务栏分组 / 通知归属（与 electron-builder.yml 的 appId 保持一致）
   app.setAppUserModelId('com.gongkao.xiaojiu');
+}
+
+/**
+ * 打包后的应用会把命令行里的未知参数当「坏选项」拒绝（`bad option: --remote-debugging-port=xxx`），
+ * 因此无法像开发态那样用命令行开调试端口。这里用环境变量开关代替，便于对**已安装的实际应用**
+ * 做自动化点击验证（CDP）：
+ *   $env:GONGKAO_DEBUG_PORT = "9333"; & "公考小究.exe"
+ * 必须在 app ready 之前调用 appendSwitch，否则 Chromium 已初始化、开关不生效。
+ */
+const debugPort = process.env['GONGKAO_DEBUG_PORT'];
+if (debugPort !== undefined && /^\d+$/.test(debugPort)) {
+  app.commandLine.appendSwitch('remote-debugging-port', debugPort);
+  app.commandLine.appendSwitch('remote-allow-origins', '*');
+  console.log(`[main] remote debugging enabled on port ${debugPort}`);
 }
 
 /**
@@ -84,7 +120,6 @@ if (!gotSingleInstanceLock) {
     });
   });
 }
-
 function createWindow(): void {
   // 窗口尺寸按屏幕工作区自适应（小屏如 1280×800 不超出屏幕）
   const { width: aw, height: ah } = screen.getPrimaryDisplay().workAreaSize;
@@ -104,7 +139,7 @@ function createWindow(): void {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true,
+      sandbox: false,
       webviewTag: false,
       spellcheck: false
     }

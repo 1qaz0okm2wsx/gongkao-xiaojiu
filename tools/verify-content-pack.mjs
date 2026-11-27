@@ -1,0 +1,141 @@
+#!/usr/bin/env node
+/**
+ * tools/verify-content-pack.mjs — 离线校验题库内容包（不写数据库）。
+ *
+ * 用途：打包前确认 content-packs/ 下的 manifest 与分片完整、sha256/count 一致、
+ * 每道题至少有 stem/type/module/correctAnswer。应用导入前还会用 jsonValueToDto 做更严格校验。
+ *
+ * 用法：node tools/verify-content-pack.mjs [content-packs 目录]
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const APP = join(REPO, 'gongkao-app');
+const root = resolve(process.argv[2] ?? join(APP, 'content-packs'));
+const TYPES = new Set(['single_choice', 'multiple_choice', 'true_false', 'fill_blank', 'subjective', 'essay']);
+const MODULES = new Set([
+  'verbal', 'quantitative', 'judgment', 'data_analysis', 'common_knowledge', 'political_theory',
+  'shenlun_summary', 'shenlun_analysis', 'shenlun_countermeasure', 'shenlun_essay', 'shenlun_practical_writing'
+]);
+
+let failed = 0;
+function check(name, ok, detail = '') {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`);
+  if (!ok) failed += 1;
+}
+
+if (!existsSync(root)) {
+  console.error(`内容包根目录不存在: ${root}`);
+  process.exit(1);
+}
+
+const packDirs = readdirSync(root, { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => join(root, entry.name))
+  .filter((dir) => existsSync(join(dir, 'manifest.json')));
+
+check('找到至少一个内容包', packDirs.length > 0, `${packDirs.length} 个`);
+
+for (const dir of packDirs) {
+  const label = dir.split(/[\\/]/).pop() ?? dir;
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf-8').replace(/^﻿/, ''));
+  } catch (error) {
+    check(`[${label}] manifest 可解析`, false, error instanceof Error ? error.message : String(error));
+    continue;
+  }
+  check(
+    `[${label}] manifest 基本字段`,
+    manifest.format === 'gongkao-content-pack' &&
+      manifest.formatVersion === 1 &&
+      typeof manifest.packId === 'string' &&
+      /^[a-zA-Z0-9._-]+$/.test(manifest.packId) &&
+      typeof manifest.version === 'string' &&
+      manifest.version.length > 0 &&
+      Number.isInteger(manifest.questionCount) &&
+      manifest.questionCount > 0 &&
+      Array.isArray(manifest.shards) &&
+      manifest.shards.length > 0,
+    `packId=${manifest.packId} version=${manifest.version} questions=${manifest.questionCount} shards=${manifest.shards?.length}`
+  );
+  if (!Array.isArray(manifest.shards)) continue;
+
+  let total = 0;
+  let errors = 0;
+  const fingerprints = new Map();
+  for (const shard of manifest.shards) {
+    const file = shard.file;
+    const safe =
+      typeof file === 'string' &&
+      file.length > 0 &&
+      !file.includes('..') &&
+      !file.includes('/') &&
+      !file.includes('\\');
+    const path = join(dir, file);
+    if (!safe || !existsSync(path) || !statSync(path).isFile()) {
+      check(`[${label}] 分片 ${String(file)} 存在且路径安全`, false);
+      errors += 1;
+      continue;
+    }
+    const content = readFileSync(path, 'utf-8');
+    const sha = createHash('sha256').update(content, 'utf-8').digest('hex');
+    let rows;
+    try {
+      rows = JSON.parse(content);
+    } catch {
+      rows = null;
+    }
+    const ok =
+      Array.isArray(rows) &&
+      rows.length === shard.count &&
+      sha === shard.sha256;
+    check(
+      `[${label}] 分片 ${file}`,
+      ok,
+      ok ? `${rows.length} 题，sha256 匹配` : `count=${Array.isArray(rows) ? rows.length : 'n/a'}/${shard.count}，sha256=${sha === shard.sha256 ? '匹配' : '不匹配'}`
+    );
+    if (!ok) {
+      errors += 1;
+      continue;
+    }
+    total += rows.length;
+    for (const [index, row] of rows.entries()) {
+      if (
+        typeof row !== 'object' ||
+        row === null ||
+        typeof row.stem !== 'string' ||
+        row.stem.trim() === '' ||
+        !TYPES.has(row.type) ||
+        !MODULES.has(row.module) ||
+        row.correctAnswer === undefined ||
+        row.correctAnswer === null
+      ) {
+        if (errors < 20) {
+          console.log(`  FAIL  [${label}] ${file} #${index + 1} 缺少 stem/type/module/correctAnswer`);
+        }
+        errors += 1;
+      } else {
+        // 应用按题干指纹去重；内容包若含重复题干，manifest 题量会大于实际入库量。
+        const key = row.stem.replace(/\s+/g, ' ').trim();
+        fingerprints.set(key, (fingerprints.get(key) ?? 0) + 1);
+      }
+    }
+    if (errors >= 20) break;
+  }
+  const duplicates = [...fingerprints.entries()].filter(([, count]) => count > 1);
+  check(
+    `[${label}] 题干指纹唯一（避免 manifest 题量 > 实际入库量）`,
+    duplicates.length === 0,
+    duplicates.length === 0
+      ? `${fingerprints.size} 个唯一题干`
+      : `${duplicates.length} 组重复：${duplicates.slice(0, 3).map(([s]) => s.slice(0, 30)).join(' | ')}`
+  );
+  check(`[${label}] 总题量与错误数`, total === manifest.questionCount && errors === 0, `total=${total}/${manifest.questionCount} errors=${errors}`);
+}
+
+console.log(`\n[verify-content-pack] ${failed === 0 ? 'ALL PASS' : `${failed} FAILED`}`);
+process.exit(failed === 0 ? 0 : 1);

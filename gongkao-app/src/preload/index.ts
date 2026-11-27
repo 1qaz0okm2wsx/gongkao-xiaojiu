@@ -17,17 +17,21 @@ const INVOKE_CHANNELS: ReadonlySet<string> = new Set<string>([
   'question:dedupeScan',
   'question:mergeDuplicates',
   'question:history',
+  'question:export',
   'tag:list',
   'tag:create',
   'import:parseFile',
   'import:remapCsv',
   'import:execute',
+  'import:batches',
+  'import:deleteBatch',
   'session:start',
   'session:saveAnswer',
   'session:finish',
   'session:get',
   'session:summary',
   'session:list',
+  'session:delete',
   'session:startByScope',
   'paper:compose',
   'paper:composeAndStart',
@@ -43,6 +47,13 @@ const INVOKE_CHANNELS: ReadonlySet<string> = new Set<string>([
   'analytics:knowledgeCounts',
   'analytics:radar',
   'analytics:overview',
+  'analytics:moduleGaps',
+  'analytics:scoreTrend',
+  'goals:get',
+  'goals:set',
+  'taxonomy:alignSuggestions',
+  'taxonomy:applyAlignment',
+  'taxonomy:byModule',
   'ai:getConfig',
   'ai:setConfig',
   'ai:diagnose',
@@ -61,6 +72,7 @@ const INVOKE_CHANNELS: ReadonlySet<string> = new Set<string>([
   'notes:export',
   'notes:exportAll',
   'db:backup',
+  'db:restore',
   'essay:saveDraft',
   'essay:listDrafts',
   'essay:getDraft',
@@ -69,13 +81,24 @@ const INVOKE_CHANNELS: ReadonlySet<string> = new Set<string>([
   'essay:saveHighlights',
   'settings:get',
   'settings:set',
+  'draft:get',
+  'draft:set',
   'dialog:openFile',
   'app:info',
-  'app:openDataDir'
+  'app:openDataDir',
+  'content:status',
+  'content:ensureBundled',
+  'content:pickPack',
+  'content:restoreFromBundle',
+  'content:repoConfigGet',
+  'content:repoConfigSet',
+  'content:repoImport',
+  'content:cancel',
+  'recovery:restoreBackup'
 ]);
 
 /** 事件通道白名单（主 -> 渲染） */
-const EVENT_CHANNELS: ReadonlySet<string> = new Set<string>(['import:progress']);
+const EVENT_CHANNELS: ReadonlySet<string> = new Set<string>(['import:progress', 'content:progress']);
 
 const api: IpcApi = {
   invoke<K extends IpcChannel>(channel: K, payload: IpcContract[K]['req']): Promise<IpcContract[K]['res']> {

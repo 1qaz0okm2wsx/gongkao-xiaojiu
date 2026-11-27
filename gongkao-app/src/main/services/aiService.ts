@@ -206,7 +206,8 @@ async function callOnce(
       signal: controller.signal
     });
     if (!response.ok) {
-      throw new AiUnavailableError(`AI 接口返回 ${response.status}（${config.baseUrl}）`);
+      // 不把 baseUrl 透传到渲染层（内部拓扑不应暴露给前端）
+      throw new AiUnavailableError(`AI 接口返回 ${response.status}，请检查服务地址与模型配置`);
     }
     const data: unknown = await response.json();
     const content = extractContent(data);
@@ -226,7 +227,7 @@ async function callOnce(
 }
 
 /** 调用 LLM：超时 + 重试 1 次；全部失败抛 AiUnavailableError */
-export async function callLlm(ctx: DbContext, messages: readonly ChatMessage[]): Promise<{ content: string; model: string }> {
+async function callLlmRaw(ctx: DbContext, messages: readonly ChatMessage[]): Promise<{ content: string; model: string }> {
   const { config, apiKey } = requireConfig(ctx);
   let lastError: unknown = null;
   for (let attempt = 0; attempt <= AI_MAX_RETRIES; attempt += 1) {
@@ -241,6 +242,38 @@ export async function callLlm(ctx: DbContext, messages: readonly ChatMessage[]):
   if (lastError instanceof AiUnavailableError) throw lastError;
   const message = lastError instanceof Error ? lastError.message : String(lastError);
   throw new AiUnavailableError(`AI 请求失败：${message}`);
+}
+
+/**
+ * AI 并发控制（P0-4 修复）：
+ * 渲染层可连点「AI 诊断/讲解/评估」按钮——对远程 API 是金钱损失，对本地 Ollama 是显存挤兑。
+ * 策略：相同输入指纹的请求在 30 秒内复用同一 Promise（in-flight 去重），
+ * 即并发的 N 次相同调用只会产生 1 次真实 LLM 请求；不同输入串行排队（每指纹独立）。
+ */
+const inflight = new Map<string, Promise<{ content: string; model: string }>>();
+const INFLIGHT_TTL_MS = 30_000;
+
+function messagesFingerprint(messages: readonly ChatMessage[]): string {
+  // 简单结构指纹：role + 内容长度 + 内容前/后 64 字符（避免把大 prompt 整体做 key 的内存开销）
+  return messages
+    .map((m) => `${m.role}:${m.content.length}:${m.content.slice(0, 64)}:${m.content.slice(-64)}`)
+    .join('|');
+}
+
+export async function callLlm(ctx: DbContext, messages: readonly ChatMessage[]): Promise<{ content: string; model: string }> {
+  const key = messagesFingerprint(messages);
+  const existing = inflight.get(key);
+  if (existing !== undefined) return existing;
+  const promise = callLlmRaw(ctx, messages);
+  inflight.set(key, promise);
+  const clear = (): void => {
+    inflight.delete(key);
+  };
+  promise.then(clear, clear);
+  // 兜底 TTL：即使 Promise 因意外未 settle，30 秒后也不会永久占用内存
+  const timer = setTimeout(clear, INFLIGHT_TTL_MS);
+  timer.unref?.();
+  return promise;
 }
 
 async function callLlmAndRecord(

@@ -1,0 +1,5 @@
+[1] selected=False @foxmail.com邮箱 - 搜索 - 内存使用率 - 185 MB
+[2] selected=False Ebony-Vinyl/dsh-our-free-model: 在 dsh 里装上这个插件即可，无需登录、注册或填 API Key，就能使用包括 DeepSeek V4.1 Flash、Kimi K3 在内的前沿模型——完全免费，不限量。 All you do is install this plugin in dsh: no login, no sign-up, no API key — the frontier models are just there, DeepSeek V4.1 Flash and Kimi K3 among them. Completely free, with no usage cap. - 内存使用率 - 150 MB
+[3] selected=False 粉笔题库-公考笔试 - 内存使用率 - 56.6 MB
+[4] selected=True Cancri | NexusVAI - 内存使用率 - 65.6 MB
+[5] selected=False Cancri | NexusVAI - 内存使用率 - 38.3 MB

@@ -10,6 +10,7 @@ import { questionHandlers } from './handlers/questionHandlers';
 import { sessionHandlers } from './handlers/sessionHandlers';
 import { analyticsHandlers } from './handlers/analyticsHandlers';
 import { contentHandlers } from './handlers/contentHandlers';
+import { contentRepoHandlers } from './handlers/contentRepoHandlers';
 import { settingsHandlers } from './handlers/settingsHandlers';
 
 export type IpcHandler<K extends IpcChannel> = (
@@ -25,6 +26,7 @@ const handlerMap: HandlerMap = {
   ...sessionHandlers,
   ...analyticsHandlers,
   ...contentHandlers,
+  ...contentRepoHandlers,
   ...settingsHandlers
 } as HandlerMap;
 

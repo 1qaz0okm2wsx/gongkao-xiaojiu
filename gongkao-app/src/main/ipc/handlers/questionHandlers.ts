@@ -3,8 +3,9 @@
  * 每个函数签名与 IpcContract 严格对齐；导入进度经 event.sender 推送。
  */
 import type { IpcMainInvokeEvent } from 'electron';
-import { readFileSync, existsSync } from 'node:fs';
-import type { IpcContract } from '../contract';
+import { dialog } from 'electron';
+import { readFileSync, existsSync, writeFileSync } from 'node:fs';
+import type { ExportQuestionsReq, ExportQuestionsRes, IpcContract } from '../contract';
 import type { ImportProgress } from '@shared/types';
 import {
   deleteQuestions,
@@ -16,13 +17,19 @@ import {
   listTags,
   saveQuestion
 } from '@main/services/questionService';
-import { executeImport, scanDuplicates } from '@main/services/importer';
+import {
+  buildExportCsv,
+  buildExportJson,
+  listQuestionsForExport,
+  suggestExportCsvMapping
+} from '@main/services/questionExport';
+import { executeImport, scanDuplicates, listImportBatches, deleteImportBatch } from '@main/services/importer';
+import { deleteQuestions as deleteQuestionsService } from '@main/services/questionService';
 import { stageCsvContent, stageJsonRows, peekStaged, takeStagedCsv, takeStagedJson } from '@main/services/importStaging';
 import {
   csvRowsToDtos,
   jsonValueToDto,
-  parseCsv,
-  suggestMapping
+  parseCsv
 } from '@main/services/csv';
 import { getDb } from '@main/db/client';
 import { IMPORT_PREVIEW_LIMIT } from '@shared/constants';
@@ -32,6 +39,45 @@ type Handler<K extends keyof IpcContract> = (
   payload: IpcContract[K]['req'],
   event: IpcMainInvokeEvent
 ) => Promise<IpcContract[K]['res']> | IpcContract[K]['res'];
+
+/** 导出文件名时间戳：YYYYMMDD-HHmm（本地时区，用户看到的时间） */
+function exportTimestamp(date: Date = new Date()): string {
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(
+    date.getHours()
+  )}${pad(date.getMinutes())}`;
+}
+
+/**
+ * 题库导出：查询 -> 序列化（纯函数）-> 保存对话框 -> 写文件。
+ * 先序列化再弹框：CSV 对 >6 选项等不可表达数据会尽早抛错，避免用户白选路径。
+ * savedPath = null 表示用户取消（正常返回，不是错误）。
+ */
+export async function exportQuestionsToFile(
+  payload: ExportQuestionsReq
+): Promise<ExportQuestionsRes> {
+  const scope = payload.scope ?? 'all';
+  const dtos = listQuestionsForExport(
+    getDb(),
+    scope === 'filtered' ? payload.filters : undefined
+  );
+  const content = payload.format === 'json' ? buildExportJson(dtos) : buildExportCsv(dtos);
+  const extension = payload.format;
+  const result = await dialog.showSaveDialog({
+    title: payload.format === 'json' ? '导出题库为 JSON' : '导出题库为 CSV',
+    defaultPath: `公考小究-题库-${exportTimestamp()}.${extension}`,
+    filters:
+      payload.format === 'json'
+        ? [{ name: 'JSON', extensions: ['json'] }]
+        : [{ name: 'CSV', extensions: ['csv'] }]
+  });
+  const filePath = result.filePath;
+  if (result.canceled || filePath === undefined) {
+    return { savedPath: null, count: dtos.length };
+  }
+  writeFileSync(filePath, content, 'utf-8');
+  return { savedPath: filePath, count: dtos.length };
+}
 
 export const questionHandlers: Partial<{
   [K in keyof IpcContract]: Handler<K>;
@@ -62,6 +108,8 @@ export const questionHandlers: Partial<{
   'question:history': (payload) => {
     return getQuestionHistory(getDb(), payload.id);
   },
+
+  'question:export': exportQuestionsToFile,
 
   'question:dedupeScan': () => {
     return { groups: scanDuplicates(getDb()) };
@@ -125,7 +173,9 @@ export const questionHandlers: Partial<{
     // CSV 导入：解析 -> 建议列映射；原文进暂存区（重映射时现场重解析，不存双份 rows）
     const rowsRaw = parseCsv(content);
     const headers = rowsRaw[0] ?? [];
-    const mapping = suggestMapping(headers);
+    // 除常见别名外，额外识别本应用导出 CSV 使用的 camelCase 表头（correctAnswer 等），
+    // 保证「导出 -> 重新导入」无需手工调整列映射。
+    const mapping = suggestExportCsvMapping(headers);
     const mapped = csvRowsToDtos(rowsRaw, mapping);
     const token = stageCsvContent(content, fileName);
     return {
@@ -185,7 +235,23 @@ export const questionHandlers: Partial<{
       }
       dtos = csvRowsToDtos(parseCsv(content), payload.mapping).rows;
     }
-    const summary = executeImport(ctx, dtos, payload.strategy, sendProgress);
+    const summary = executeImport(
+      ctx,
+      dtos,
+      payload.strategy,
+      sendProgress,
+      payload.preserveUserTags !== false,
+      { sourceFile: staged.fileName, format: staged.kind }
+    );
     return summary;
+  },
+
+  'import:batches': (payload) => {
+    return { batches: listImportBatches(getDb(), payload.limit ?? 50) };
+  },
+
+  'import:deleteBatch': (payload) => {
+    const ctx = getDb();
+    return { deleted: deleteImportBatch(ctx, payload.batchId, deleteQuestionsService) };
   }
 };

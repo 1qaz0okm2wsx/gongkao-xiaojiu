@@ -112,7 +112,8 @@ describe('暂停计时口径（sessionStore 单测）', () => {
         answeredCount: 1,
         correctCount: 1,
         totalTimeSeconds: 120,
-        durationSeconds: null
+        durationSeconds: null,
+        studyMode: false
       },
       questions: [question],
       index: 0,

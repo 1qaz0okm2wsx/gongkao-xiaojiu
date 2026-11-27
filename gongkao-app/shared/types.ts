@@ -46,6 +46,21 @@ export type ShenlunModule = (typeof SHENLUN_MODULES)[number];
 export const EXAM_MODULES = [...XINGCE_MODULES, ...SHENLUN_MODULES] as const;
 export type ExamModule = (typeof EXAM_MODULES)[number];
 
+/**
+ * 真题卷「卷面模块顺序」（对标国考 / 省考行测卷面）：
+ * 政治理论 → 常识判断 → 言语理解 → 数量关系 → 判断推理 → 资料分析，申论模块排最后。
+ * 注意它与 EXAM_MODULES（UI 展示顺序，言语在前）不同——真题卷整卷抽取按卷面顺序分节时用本常量。
+ */
+export const PAPER_MODULE_ORDER: readonly ExamModule[] = [
+  'political_theory',
+  'common_knowledge',
+  'verbal',
+  'quantitative',
+  'judgment',
+  'data_analysis',
+  ...SHENLUN_MODULES
+];
+
 /** 认知层级（布鲁姆简化版） */
 export const COGNITIVE_LEVELS = ['remember', 'understand', 'apply', 'analyze'] as const;
 export type CognitiveLevel = (typeof COGNITIVE_LEVELS)[number];
@@ -322,6 +337,24 @@ export interface DedupeGroup {
   preview: string; // 题干前 80 字
 }
 
+/** 导入批次视图（导入历史/审计列表行） */
+export interface ImportBatchView {
+  id: string;
+  sourceFile: string;
+  strategy: string;
+  format: string;
+  totalRows: number;
+  imported: number;
+  skipped: number;
+  overwritten: number;
+  kept: number;
+  failedCount: number;
+  startedAt: number;
+  finishedAt: number | null;
+  /** 当前仍存在于题库中的该批题目数（删除后减少） */
+  questionCount: number;
+}
+
 /* ============================== 练习会话 DTO ============================== */
 
 /** 组卷参数快照（存入 practice_sessions.paper_config） */
@@ -343,6 +376,8 @@ export interface PracticeSession {
   correctCount: number;
   totalTimeSeconds: number;
   durationSeconds: number | null; // 倒计时总时长（null = 正计时）
+  /** 背题模式：只浏览题目与答案，不判分、不写作答记录（对标粉笔「做题 / 背题」出题模式） */
+  studyMode: boolean;
 }
 
 export interface PracticeSessionSummary {
@@ -355,6 +390,7 @@ export interface PracticeSessionSummary {
   answeredCount: number;
   correctCount: number;
   totalTimeSeconds: number;
+  studyMode: boolean;
 }
 
 /** 逐题保存作答的请求（增量写入，防崩溃丢失） */
@@ -447,6 +483,12 @@ export interface RealPaperConfig {
   byType?: Partial<Record<QuestionType, number>> | undefined;
   /** 按模块抽取配置（真题卷按模块配置抽取；与 byType 二选一） */
   byModule?: Array<{ module: ExamModule; count: number }> | undefined;
+  /**
+   * 整卷抽取时的题目顺序：
+   * - shuffle（默认）：种子洗牌（防背题）
+   * - module：按卷面模块顺序分节（政治理论 → 常识判断 → 言语 → 数量 → 判断 → 资料），节内保持种子洗牌
+   */
+  order?: 'shuffle' | 'module' | undefined;
   yearFrom?: number | undefined;
   excludeRecentDays?: number | undefined;
   seed?: number | undefined;
@@ -553,6 +595,23 @@ export const KNOWLEDGE_KIND_LABELS: Readonly<Record<KnowledgeKind, string>> = {
   wrong: '错题',
   favorite: '收藏',
   note: '笔记'
+};
+
+/**
+ * 集合开练的题目排序方式（对标粉笔错题本「题目排序方式」）：
+ * - module：按行测模块顺序（默认，便于按模块集中复习）
+ * - recent_wrong：最近答错的排前面（仅错题集合有意义）
+ * - wrong_count：错误次数多的排前面（仅错题集合有意义）
+ * - random：随机顺序
+ */
+export const SCOPE_ORDERS = ['module', 'recent_wrong', 'wrong_count', 'random'] as const;
+export type ScopeOrder = (typeof SCOPE_ORDERS)[number];
+
+export const SCOPE_ORDER_LABELS: Readonly<Record<ScopeOrder, string>> = {
+  module: '按模块',
+  recent_wrong: '最近答错',
+  wrong_count: '错误次数',
+  random: '随机顺序'
 };
 
 /** 错题 / 收藏 / 笔记按知识点聚合的数量行（只含有题的考点） */
@@ -728,6 +787,74 @@ export interface SpecialDrill {
   answeredCount?: number;
 }
 
+/* ============================== 学习目标（粉笔「我的 vs 目标」体系） ============================== */
+
+/**
+ * 学习目标（全库单行）：目标总分 + 各模块目标正确率 + 考试日期。
+ * 默认值参考粉笔用户报告页：政治/常识/数量 65%、判断 75%、言语 82%、资料 88%。
+ */
+export interface StudyGoal {
+  targetScore: number;
+  /** 各模块目标正确率（0~1）；未设置的模块用 defaultModuleTargets 兜底 */
+  moduleTargets: Partial<Record<ExamModule, number>>;
+  /** 考试日期（毫秒时间戳）；null=未设置 */
+  examDate: number | null;
+  updatedAt: number;
+}
+
+/** 保存学习目标请求（targetScore/examDate 可空表示不修改） */
+export interface SaveStudyGoalReq {
+  targetScore: number;
+  moduleTargets: Partial<Record<ExamModule, number>>;
+  examDate: number | null;
+}
+
+/** 粉笔默认目标正确率（其报告页知识树观察值；用户可改） */
+export const DEFAULT_MODULE_TARGETS: Readonly<Partial<Record<ExamModule, number>>> = {
+  political_theory: 0.65,
+  common_knowledge: 0.65,
+  verbal: 0.82,
+  quantitative: 0.65,
+  judgment: 0.75,
+  data_analysis: 0.88
+};
+
+/** 模块目标达成分析行（我的 vs 目标） */
+export interface ModuleGoalGap {
+  module: ExamModule;
+  /** 目标正确率（0~1）；来自 study_goals，未配置时用 DEFAULT_MODULE_TARGETS */
+  targetAccuracy: number;
+  /** 我的正确率（0~1，有判分的作答）；无数据为 0 */
+  myAccuracy: number;
+  /** 差距 = targetAccuracy - myAccuracy（正值表示未达标） */
+  gap: number;
+  /** 已判分作答数 / 题库总题数 */
+  answered: number;
+  totalInBank: number;
+}
+
+/* ============================== 统计快照（预测分趋势） ============================== */
+
+/** 交卷统计快照（stats_snapshots 表的行投影） */
+export interface StatsSnapshot {
+  id: string;
+  kind: string;
+  scoreEstimate: number;
+  totalAnswers: number;
+  totalCorrect: number;
+  sessionId: string | null;
+  sessionScore: number | null;
+  capturedAt: number;
+}
+
+/** 预测分趋势点（前端折线图） */
+export interface ScoreTrendPoint {
+  capturedAt: number;
+  scoreEstimate: number;
+  totalAnswers: number;
+  sessionScore: number | null;
+}
+
 /* ============================== 通用 ============================== */
 
 export interface PageReq {
@@ -752,4 +879,110 @@ export interface AppInfo {
 
 export interface OkRes {
   ok: true;
+}
+
+/* ============================== 题库内容包 / 恢复 ============================== */
+
+/**
+ * 题库内容包（离线随安装包分发，或存放在用户 GitHub 私有仓库）：
+ * - manifest.json + 一个或多个分片 JSON（内容为 QuestionImportDto[]）
+ * - 每个分片记录 sha256 与题量，导入前必须全部校验通过（校验失败绝不写库）
+ * - packId + version 用于幂等：同一版本只导入一次，重复启动不会重复写库
+ */
+export interface ContentPackShard {
+  file: string;
+  count: number;
+  sha256: string;
+}
+
+export interface ContentPackManifest {
+  format: 'gongkao-content-pack';
+  formatVersion: 1;
+  packId: string;
+  name: string;
+  version: string;
+  createdAt: string;
+  questionCount: number;
+  shards: ContentPackShard[];
+  /**
+   * 种子包：只在题库为空时自动导入（避免把示例题/测试题灌进已有真实题库）。
+   * 用户自己生成的正式内容包不要设置此项。
+   */
+  seedOnly?: boolean;
+}
+
+export type ContentPackSource = 'bundled' | 'repo' | 'directory';
+
+export interface ContentPackView {
+  packId: string;
+  name: string;
+  version: string;
+  questionCount: number;
+  source: ContentPackSource;
+}
+
+/** 已导入的内容包状态（存 app_kv：content.pack.{packId}） */
+export interface ContentPackState {
+  packId: string;
+  version: string;
+  importedAt: number;
+  questionCount: number;
+}
+
+/** 内容包导入进度（主 -> 渲染事件 content:progress） */
+export const CONTENT_PROGRESS_STAGES = ['verify', 'download', 'import', 'done', 'error'] as const;
+export type ContentProgressStage = (typeof CONTENT_PROGRESS_STAGES)[number];
+
+export interface ContentProgress {
+  stage: ContentProgressStage;
+  /** 0–100 */
+  percent: number;
+  /** 中文进度说明（直接展示给用户） */
+  message: string;
+  current?: number | undefined;
+  total?: number | undefined;
+}
+
+export interface ContentImportResult {
+  packId: string;
+  version: string;
+  imported: number;
+  skipped: number;
+  total: number;
+  /** 用户中途取消时为 true（已完成的批次保留） */
+  cancelled: boolean;
+}
+
+/** 内容包导入的服务层选项（主进程内部使用） */
+export interface ContentImportOptions {
+  source: ContentPackSource;
+  onProgress?: ((progress: ContentProgress) => void) | undefined;
+  shouldCancel?: (() => boolean) | undefined;
+}
+
+/** GitHub 私有仓库配置（令牌单独加密存储，本视图只暴露 hasToken） */
+export interface ContentRepoConfigView {
+  repo: string;
+  branch: string;
+  path: string;
+  hasToken: boolean;
+}
+
+export interface SaveContentRepoConfigReq {
+  repo: string;
+  branch: string;
+  path: string;
+  /** 留空表示保持旧令牌；传入非空字符串则覆盖 */
+  token?: string | undefined;
+}
+
+/** 数据库健康状态 + 内容包/仓库概览（渲染层启动门禁用） */
+export interface RecoveryStatus {
+  healthy: boolean;
+  error: string | null;
+  dbPath: string;
+  /** 内置内容包（安装包 resources/content-packs 下最大的那个） */
+  bundledPack: ContentPackView | null;
+  repoConfigured: boolean;
+  lastPack: ContentPackState | null;
 }

@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { invoke } from '@renderer/lib/ipc';
 import { DRILL_MAX_QUESTIONS, EXAM_MODULE_LABELS, EXAM_MODULES } from '@shared/constants';
 import type { SpecialDrill } from '@shared/types';
-import { Play, Sparkles, Trash2, Wand2 } from 'lucide-react';
+import { BookOpen, Play, Sparkles, Trash2, Wand2 } from 'lucide-react';
 
 const STATUS_LABELS: Record<SpecialDrill['status'], string> = {
   pending: '未开始',
@@ -26,8 +26,17 @@ export function DrillsPage(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
 
   const load = async (): Promise<void> => {
-    const res = await invoke('drill:list', {});
-    setDrills(res.drills);
+    // 必须防御：IPC 失败 / 返回结构异常时若把 undefined 塞进 state，
+    // 下面的 drills.map 会抛错 → 被 ErrorBoundary 捕获 → 整个界面（含侧边栏）被错误页替换，
+    // 用户被困在错误页里无法导航（真实踩过的坑）。
+    try {
+      const res = await invoke('drill:list', {});
+      setDrills(Array.isArray(res?.drills) ? res.drills : []);
+      setError(null);
+    } catch (e) {
+      setDrills([]);
+      setError(`加载专题失败：${e instanceof Error ? e.message : String(e)}`);
+    }
   };
 
   useEffect(() => {
@@ -58,12 +67,12 @@ export function DrillsPage(): JSX.Element {
     }
   };
 
-  const start = async (id: string): Promise<void> => {
+  const start = async (id: string, studyMode: boolean): Promise<void> => {
     try {
-      const res = await invoke('drill:start', { id });
+      const res = await invoke('drill:start', { id, studyMode });
       navigate(`/practice/${res.sessionId}`);
     } catch (e) {
-      setError(`开始练习失败：${e instanceof Error ? e.message : String(e)}`);
+      setError(`${studyMode ? '开始背题' : '开始练习'}失败：${e instanceof Error ? e.message : String(e)}`);
       await load().catch(() => undefined);
     }
   };
@@ -155,8 +164,16 @@ export function DrillsPage(): JSX.Element {
                 {STATUS_LABELS[d.status]} · {new Date(d.createdAt).toLocaleString('zh-CN', { hour12: false })}
               </div>
             </div>
-            <button type="button" className="btn-primary text-xs" onClick={() => void start(d.id)}>
+            <button type="button" className="btn-primary text-xs" onClick={() => void start(d.id, false)}>
               <Play size={12} /> 开始
+            </button>
+            <button
+              type="button"
+              className="btn-outline text-xs"
+              title="背题模式：直接展示答案与解析，不记录作答"
+              onClick={() => void start(d.id, true)}
+            >
+              <BookOpen size={12} /> 背题
             </button>
             <button type="button" className="btn-outline text-xs" onClick={() => void markCompleted(d.id)}>
               标记完成

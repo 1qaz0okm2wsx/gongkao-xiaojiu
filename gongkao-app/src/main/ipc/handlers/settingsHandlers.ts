@@ -6,6 +6,7 @@ import { app, dialog, shell } from 'electron';
 import { readFileSync } from 'node:fs';
 import type { IpcContract } from '../contract';
 import { getDb } from '@main/db/client';
+import { restoreDatabaseFromFile } from '@main/services/dbRestore';
 import { appKv } from '@main/db/schema';
 import { eq } from 'drizzle-orm';
 
@@ -29,6 +30,28 @@ export const settingsHandlers: Partial<{
     ctx.orm
       .insert(appKv)
       .values({ key: payload.key, value: payload.value, updatedAt: Date.now() })
+      .onConflictDoUpdate({
+        set: { value: payload.value, updatedAt: Date.now() },
+        target: appKv.key
+      })
+      .run();
+    return { ok: true };
+  },
+
+  /* 草稿纸笔迹：走独立命名空间 draft:{sessionId}，与 UI 设置键隔离 */
+  'draft:get': (payload) => {
+    const ctx = getDb();
+    const key = `draft:${payload.sessionId}`;
+    const rows = ctx.orm.select().from(appKv).where(eq(appKv.key, key)).all();
+    return { value: rows[0]?.value ?? null };
+  },
+
+  'draft:set': (payload) => {
+    const ctx = getDb();
+    const key = `draft:${payload.sessionId}`;
+    ctx.orm
+      .insert(appKv)
+      .values({ key, value: payload.value, updatedAt: Date.now() })
       .onConflictDoUpdate({
         set: { value: payload.value, updatedAt: Date.now() },
         target: appKv.key
@@ -76,6 +99,25 @@ export const settingsHandlers: Partial<{
     // better-sqlite3 在线备份 API：WAL 模式下安全复制全库
     await ctx.raw.backup(result.filePath);
     return { savedPath: result.filePath };
+  },
+
+  'db:restore': async () => {
+    const ctx = getDb();
+    const result = await dialog.showOpenDialog({
+      title: '从备份恢复数据库',
+      filters: [{ name: 'SQLite 数据库', extensions: ['db', 'sqlite', 'sqlite3'] }],
+      properties: ['openFile']
+    });
+    if (result.canceled || result.filePaths.length === 0) {
+      return { restored: false, dbPath: null };
+    }
+    const backupPath = result.filePaths[0];
+    if (backupPath === undefined) {
+      return { restored: false, dbPath: null };
+    }
+    // 校验、建立安全副本、替换、重开与回滚都在 service 内完成；
+    // 失败时抛出可读中文错误，当前数据保持可用。
+    return restoreDatabaseFromFile(ctx, backupPath);
   },
 
   'app:openDataDir': async () => {

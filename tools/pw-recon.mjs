@@ -3,9 +3,12 @@
  * 用法：node tools/pw-recon.mjs <url> [waitMs]
  */
 import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const require = createRequire(import.meta.url);
-const { chromium } = require('C:/Users/lmh12/.dsh/our-free-model/magpie/config/magpie/mcp-npm/1b491aa4633d80d1/node_modules/playwright');
+const __dirname = fileURLToPath(new URL('.', import.meta.url));
+const requireApp = createRequire(join(resolve(__dirname, '..'), 'gongkao-app', 'package.json'));
+const { chromium } = requireApp('playwright-core');
 
 const url = process.argv[2];
 const waitMs = Number(process.argv[3] ?? 6000);

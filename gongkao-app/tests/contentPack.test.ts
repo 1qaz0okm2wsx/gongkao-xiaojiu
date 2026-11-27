@@ -1,0 +1,431 @@
+/**
+ * tests/contentPack.test.ts — 题库内容包校验 / 导入 / 数据库损坏恢复（真实文件 + 真实 SQLite）。
+ *
+ * 覆盖：
+ * 1) 内置 starter 内容包校验（manifest / 18 题 / sha256 / 进度）；
+ * 2) 篡改一个字节 → 校验失败且绝不写库；
+ * 3) 幂等：重复导入 imported=0 / skipped=18，题库中只保留该批 18 个指纹；
+ * 4) skip 策略不覆盖用户题干 / 答案 / 标签 / 作答记录；
+ * 5) 分片之间取消：已导入分片保留，返回 cancelled=true；
+ * 6) 非 SQLite 数据库 → 隔离旧库（改名保留）并新建库导入；
+ * 7) seedOnly 种子包：非空题库不写入任何题，但记录 pack state。
+ */
+import { createHash } from 'node:crypto';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ContentPackManifest, ContentProgress, QuestionImportDto } from '@shared/types';
+
+const { appPathRef } = vi.hoisted(() => ({ appPathRef: { value: process.cwd() } }));
+
+vi.mock('electron', () => ({
+  app: {
+    isPackaged: false,
+    getAppPath: () => appPathRef.value,
+    getPath: () => ''
+  },
+  dialog: { showOpenDialog: vi.fn(), showSaveDialog: vi.fn() }
+}));
+
+import { closeDb, getDb, type DbContext } from '@main/db/client';
+import {
+  ensureBundledContentPacks,
+  importContentPackFromDirectory,
+  importOrRecoverFromPackDirectory,
+  verifyContentPackDirectory
+} from '@main/services/contentPackService';
+import { probeDatabaseHealth } from '@main/services/recoveryService';
+import { computeFingerprint } from '@main/services/fingerprint';
+
+const STARTER_DIR = path.join(process.cwd(), 'content-packs', 'starter');
+
+let tmpDir: string;
+
+beforeEach(() => {
+  tmpDir = mkdtempSync(path.join(tmpdir(), 'gongkao-content-'));
+  process.env['GONGKAO_DB_PATH'] = path.join(tmpDir, 'gongkao.db');
+  appPathRef.value = process.cwd();
+});
+
+afterEach(() => {
+  closeDb();
+  delete process.env['GONGKAO_DB_PATH'];
+  rmSync(tmpDir, { recursive: true, force: true });
+});
+
+function countQuestions(ctx: DbContext): number {
+  const row = ctx.raw.prepare('SELECT COUNT(*) AS c FROM questions').get() as { c: number };
+  return row.c;
+}
+
+/** 逐文件原生复制目录：避开 cpSync(recursive) 在本机 Vitest worker 中触发的进程退出。 */
+function copyDirSync(src: string, dest: string): void {
+  mkdirSync(dest, { recursive: true });
+  for (const entry of readdirSync(src, { withFileTypes: true })) {
+    const from = path.join(src, entry.name);
+    const to = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      copyDirSync(from, to);
+    } else {
+      copyFileSync(from, to);
+    }
+  }
+}
+
+interface WritePackOptions {
+  packId?: string;
+  version?: string;
+  seedOnly?: boolean;
+}
+
+/** 用 DTO 分片写出一个合法内容包（sha256 自动计算） */
+function writePack(
+  dir: string,
+  shardDtos: QuestionImportDto[][],
+  options: WritePackOptions = {}
+): ContentPackManifest {
+  mkdirSync(dir, { recursive: true });
+  const shards = shardDtos.map((dtos, index) => {
+    const file = `shard-${String(index + 1).padStart(4, '0')}.json`;
+    const buffer = Buffer.from(JSON.stringify(dtos), 'utf8');
+    writeFileSync(path.join(dir, file), buffer);
+    return {
+      file,
+      count: dtos.length,
+      sha256: createHash('sha256').update(buffer).digest('hex')
+    };
+  });
+  const manifest: ContentPackManifest = {
+    format: 'gongkao-content-pack',
+    formatVersion: 1,
+    packId: options.packId ?? 'test-pack',
+    name: '测试内容包',
+    version: options.version ?? '1.0.0',
+    createdAt: new Date().toISOString(),
+    questionCount: shardDtos.reduce((sum, dtos) => sum + dtos.length, 0),
+    shards,
+    ...(options.seedOnly === true ? { seedOnly: true } : {})
+  };
+  writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  return manifest;
+}
+
+/** 用内置 starter 的题目分片生成一个非 seedOnly 的正式包（便于验证 skip / 取消语义） */
+function writeRegularPackFromStarter(dir: string, shardSizes: number[]): ContentPackManifest {
+  const { shards } = verifyContentPackDirectory(STARTER_DIR);
+  const all = shards.flat();
+  const grouped: QuestionImportDto[][] = [];
+  let offset = 0;
+  for (const size of shardSizes) {
+    grouped.push(all.slice(offset, offset + size));
+    offset += size;
+  }
+  if (offset < all.length) grouped.push(all.slice(offset));
+  return writePack(dir, grouped);
+}
+
+function insertUserQuestion(ctx: DbContext, dto: QuestionImportDto): void {
+  const now = Date.now();
+  const fingerprint = computeFingerprint(dto.stem);
+  ctx.raw
+    .prepare(
+      `INSERT INTO questions (
+         id, type, stem, options, correct_answer, explanation, module, sub_module,
+         difficulty, source, year, fingerprint, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      'user-q',
+      dto.type,
+      dto.stem,
+      dto.options === undefined ? null : JSON.stringify(dto.options),
+      '["B"]',
+      '用户自己的解析',
+      'verbal',
+      '用户考点',
+      3,
+      '用户来源',
+      null,
+      fingerprint,
+      now,
+      now
+    );
+
+  ctx.raw
+    .prepare(`INSERT INTO tags (id, name, category) VALUES ('user-tag', '我的标签', 'custom')`)
+    .run();
+  ctx.raw
+    .prepare(`INSERT INTO question_tags (question_id, tag_id) VALUES ('user-q', 'user-tag')`)
+    .run();
+  ctx.raw
+    .prepare(
+      `INSERT INTO practice_sessions (id, mode, title, question_ids, started_at, total_questions)
+       VALUES ('user-s', 'sequential', '用户练习', '["user-q"]', ?, 1)`
+    )
+    .run(now);
+  ctx.raw
+    .prepare(
+      `INSERT INTO answer_records (id, session_id, question_id, user_answer, is_correct, answered_at)
+       VALUES ('user-r', 'user-s', 'user-q', '"B"', 0, ?)`
+    )
+    .run(now);
+}
+
+describe('内容包校验', () => {
+  it('内置 starter：manifest 合法、18 题、sha256 通过、进度为 verify 阶段', () => {
+    const events: ContentProgress[] = [];
+    const { manifest, shards } = verifyContentPackDirectory(STARTER_DIR, (progress) =>
+      events.push(progress)
+    );
+
+    expect(manifest.format).toBe('gongkao-content-pack');
+    expect(manifest.formatVersion).toBe(1);
+    expect(manifest.packId).toBe('starter');
+    expect(manifest.questionCount).toBe(18);
+    expect(manifest.seedOnly).toBe(true);
+    expect(shards).toHaveLength(manifest.shards.length);
+
+    const dtoTotal = shards.reduce((sum, dtos) => sum + dtos.length, 0);
+    expect(dtoTotal).toBe(18);
+
+    const firstShard = manifest.shards[0];
+    expect(firstShard).toBeDefined();
+    if (firstShard === undefined) throw new Error('starter 缺少分片');
+    const buffer = readFileSync(path.join(STARTER_DIR, firstShard.file));
+    expect(createHash('sha256').update(buffer).digest('hex')).toBe(firstShard.sha256);
+
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.every((event) => event.stage === 'verify')).toBe(true);
+    const last = events[events.length - 1];
+    expect(last?.percent).toBe(100);
+    expect(last?.message).toContain('校验通过');
+  });
+
+  it('篡改一个字节 → verify 抛错；导入被整包拒绝且不写库', async () => {
+    const ctx = getDb();
+    const { shards } = verifyContentPackDirectory(STARTER_DIR);
+    const dto = shards[0]?.[0];
+    if (dto === undefined) throw new Error('starter 题目为空');
+    insertUserQuestion(ctx, dto);
+    expect(countQuestions(ctx)).toBe(1);
+
+    const tamperedDir = path.join(tmpDir, 'tampered-pack');
+    copyDirSync(STARTER_DIR, tamperedDir);
+    const shardPath = path.join(tamperedDir, 'shard-0001.json');
+    const buffer = readFileSync(shardPath);
+    // 只改一个字节（同时破坏 JSON 与 sha256）
+    buffer[0] = buffer[0] === 0x5b ? 0x7b : 0x5b;
+    writeFileSync(shardPath, buffer);
+
+    expect(() => verifyContentPackDirectory(tamperedDir)).toThrow();
+    await expect(
+      importContentPackFromDirectory(ctx, tamperedDir, { source: 'directory' })
+    ).rejects.toThrow();
+
+    // 校验失败发生在写库之前
+    expect(countQuestions(ctx)).toBe(1);
+  });
+});
+
+describe('内容包导入', () => {
+  it('幂等：首次 imported=18，再次 imported=0/skipped=18，指纹仍只有 18 条', async () => {
+    const ctx = getDb();
+    const packDir = path.join(tmpDir, 'regular-pack');
+    writeRegularPackFromStarter(packDir, [18]);
+
+    const first = await importContentPackFromDirectory(ctx, packDir, { source: 'directory' });
+    expect(first).toMatchObject({
+      packId: 'test-pack',
+      version: '1.0.0',
+      imported: 18,
+      skipped: 0,
+      total: 18,
+      cancelled: false
+    });
+
+    const second = await importContentPackFromDirectory(ctx, packDir, { source: 'directory' });
+    expect(second.imported).toBe(0);
+    expect(second.skipped).toBe(18);
+    expect(second.cancelled).toBe(false);
+
+    expect(countQuestions(ctx)).toBe(18);
+    const distinct = ctx.raw
+      .prepare('SELECT COUNT(DISTINCT fingerprint) AS c FROM questions')
+      .get() as { c: number };
+    expect(distinct.c).toBe(18);
+
+    const stateRow = ctx.raw
+      .prepare('SELECT value FROM app_kv WHERE key = ?')
+      .get('content.pack.test-pack') as { value: string } | undefined;
+    expect(stateRow).toBeDefined();
+    const state = JSON.parse(stateRow?.value ?? '{}') as Record<string, unknown>;
+    expect(state['packId']).toBe('test-pack');
+    expect(state['version']).toBe('1.0.0');
+    expect(state['questionCount']).toBe(18);
+  });
+
+  it('skip 策略不覆盖用户题干 / 答案 / 解析 / 标签 / 作答记录', async () => {
+    const ctx = getDb();
+    const { shards } = verifyContentPackDirectory(STARTER_DIR);
+    const dto = shards[0]?.[0];
+    if (dto === undefined) throw new Error('starter 题目为空');
+    insertUserQuestion(ctx, dto);
+
+    const packDir = path.join(tmpDir, 'regular-pack');
+    writeRegularPackFromStarter(packDir, [18]);
+
+    const result = await importContentPackFromDirectory(ctx, packDir, { source: 'directory' });
+    expect(result.imported).toBe(17);
+    expect(result.skipped).toBe(1);
+    expect(countQuestions(ctx)).toBe(18);
+
+    const row = ctx.raw
+      .prepare(
+        `SELECT correct_answer, explanation, source FROM questions WHERE id = 'user-q'`
+      )
+      .get() as
+      | { correct_answer: string; explanation: string; source: string }
+      | undefined;
+    expect(row).toBeDefined();
+    expect(row?.correct_answer).toBe('["B"]');
+    expect(row?.explanation).toBe('用户自己的解析');
+    expect(row?.source).toBe('用户来源');
+
+    const tags = ctx.raw
+      .prepare(`SELECT COUNT(*) AS c FROM question_tags WHERE question_id = 'user-q'`)
+      .get() as { c: number };
+    const records = ctx.raw
+      .prepare(`SELECT COUNT(*) AS c FROM answer_records WHERE question_id = 'user-q'`)
+      .get() as { c: number };
+    expect(tags.c).toBe(1);
+    expect(records.c).toBe(1);
+
+    const sameFingerprint = ctx.raw
+      .prepare(`SELECT COUNT(*) AS c FROM questions WHERE fingerprint = ?`)
+      .get(computeFingerprint(dto.stem)) as { c: number };
+    expect(sameFingerprint.c).toBe(1);
+  });
+
+  it('分片之间取消：已导入分片保留，返回 cancelled=true', async () => {
+    const ctx = getDb();
+    const packDir = path.join(tmpDir, 'cancel-pack');
+    writeRegularPackFromStarter(packDir, [9, 9]);
+
+    let cancel = false;
+    const result = await importContentPackFromDirectory(ctx, packDir, {
+      source: 'directory',
+      shouldCancel: () => cancel,
+      onProgress: (progress) => {
+        if (progress.stage === 'import' && progress.percent >= 50) cancel = true;
+      }
+    });
+
+    expect(result.cancelled).toBe(true);
+    expect(result.total).toBe(18);
+    expect(result.imported).toBe(9);
+    expect(result.imported).toBeLessThan(result.total);
+    expect(countQuestions(ctx)).toBe(9);
+
+    // 取消不写 pack state（下次启动会重新幂等补齐）
+    const stateRow = ctx.raw
+      .prepare('SELECT value FROM app_kv WHERE key = ?')
+      .get('content.pack.test-pack');
+    expect(stateRow).toBeUndefined();
+  });
+});
+
+describe('数据库损坏恢复', () => {
+  it('非 SQLite 文件：隔离旧库（改名保留）并新建库导入 starter', async () => {
+    const dbPath = process.env['GONGKAO_DB_PATH'];
+    if (dbPath === undefined) throw new Error('测试数据库路径未设置');
+    const garbage = '这不是 SQLite 数据库，只是故意写入的损坏内容';
+    writeFileSync(dbPath, garbage, 'utf8');
+    closeDb();
+
+    expect(probeDatabaseHealth().healthy).toBe(false);
+
+    const messages: string[] = [];
+    const result = await importOrRecoverFromPackDirectory(STARTER_DIR, {
+      source: 'bundled',
+      onProgress: (progress) => messages.push(progress.message)
+    });
+    expect(result.imported).toBe(18);
+    expect(result.total).toBe(18);
+    expect(messages.some((message) => message.includes('已隔离旧数据库'))).toBe(true);
+
+    const corruptFiles = readdirSync(tmpDir).filter((name) =>
+      /^gongkao\.db\.corrupt-\d+/.test(name)
+    );
+    expect(corruptFiles.length).toBeGreaterThanOrEqual(1);
+    const corruptName = corruptFiles[0];
+    if (corruptName === undefined) throw new Error('未找到隔离文件');
+    expect(readFileSync(path.join(tmpDir, corruptName), 'utf8')).toBe(garbage);
+
+    const ctx = getDb();
+    expect(countQuestions(ctx)).toBe(18);
+    expect(probeDatabaseHealth().healthy).toBe(true);
+  });
+
+  it('seedOnly：非空题库不写入任何题，但记录 pack state', async () => {    const ctx = getDb();
+    const { shards } = verifyContentPackDirectory(STARTER_DIR);
+    const dto = shards[0]?.[0];
+    if (dto === undefined) throw new Error('starter 题目为空');
+    insertUserQuestion(ctx, dto);
+    expect(countQuestions(ctx)).toBe(1);
+
+    // 启动路径：ensureBundledContentPacks 读取内置 starter（在隔离的 mock app 根目录下）
+    const mockRoot = path.join(tmpDir, 'mock-app');
+    copyDirSync(STARTER_DIR, path.join(mockRoot, 'content-packs', 'starter'));
+    appPathRef.value = mockRoot;
+
+    const ensured = await ensureBundledContentPacks(ctx);
+    const starterResult = ensured.find((item) => item.packId === 'starter');
+    expect(starterResult).toMatchObject({
+      imported: 0,
+      skipped: 18,
+      total: 18,
+      cancelled: false
+    });
+    expect(countQuestions(ctx)).toBe(1);
+
+    const stateRow = ctx.raw
+      .prepare('SELECT value FROM app_kv WHERE key = ?')
+      .get('content.pack.starter') as { value: string } | undefined;
+    expect(stateRow).toBeDefined();
+    const state = JSON.parse(stateRow?.value ?? '{}') as Record<string, unknown>;
+    expect(state['version']).toBe('1.0.0');
+    expect(state['questionCount']).toBe(18);
+
+    // 直接导入路径同样不写入
+    ctx.raw.prepare('DELETE FROM app_kv WHERE key = ?').run('content.pack.starter');
+    const direct = await importContentPackFromDirectory(ctx, STARTER_DIR, { source: 'bundled' });
+    expect(direct.imported).toBe(0);
+    expect(direct.skipped).toBe(18);
+    expect(countQuestions(ctx)).toBe(1);
+  });
+});
+
+describe('恢复完成后文件系统状态', () => {
+  it('隔离文件仍存在且新库可读（不删除旧库）', async () => {
+    const dbPath = process.env['GONGKAO_DB_PATH'];
+    if (dbPath === undefined) throw new Error('测试数据库路径未设置');
+    writeFileSync(dbPath, 'broken-db', 'utf8');
+    closeDb();
+
+    await importOrRecoverFromPackDirectory(STARTER_DIR, { source: 'bundled' });
+
+    const names = readdirSync(tmpDir);
+    expect(names.some((name) => name.startsWith('gongkao.db.corrupt-'))).toBe(true);
+    expect(existsSync(dbPath)).toBe(true);
+  });
+});

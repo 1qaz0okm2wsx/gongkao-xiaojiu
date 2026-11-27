@@ -1,13 +1,28 @@
 /**
- * ipc/handlers/contentHandlers.ts — AI / 笔记 / 申论 handler（提示词 7/8）。
- * 所有 AI 请求都是 async：失败时优雅降级为 ok=false + 原因，绝不抛出未处理异常。
+ * ipc/handlers/contentHandlers.ts — AI / 笔记 / 申论 handler（提示词 7/8）+
+ * 题库内容包校验/导入与数据库恢复 handler。
+ * AI 请求都是 async：失败时优雅降级为 ok=false + 原因，绝不抛出未处理异常。
+ * 内容包导入通过 event.sender.send('content:progress', ...) 推送进度。
  */
 import type { IpcMainInvokeEvent } from 'electron';
-import { dialog } from 'electron';
-import { writeFileSync } from 'node:fs';
+import { app, dialog } from 'electron';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import type { ContentPackState, ContentProgress } from '@shared/types';
+import { CONTENT_REPO_CONFIG_FILE } from '@shared/constants';
 import type { IpcContract } from '../contract';
 import { aiAnalyses } from '@main/db/schema';
-import { getDb } from '@main/db/client';
+import { getDb, resolveDatabasePath } from '@main/db/client';
+import { restoreDatabaseFromFile } from '@main/services/dbRestore';
+import {
+  ensureBundledContentPacks,
+  getBundledPackDirectory,
+  getBundledPackView,
+  getLastPackState,
+  importOrRecoverFromPackDirectory,
+  requestContentCancel
+} from '@main/services/contentPackService';
+import { probeDatabaseHealth } from '@main/services/recoveryService';
 import { diagnose, explainQuestion, getAiConfigView, saveAiConfig } from '@main/services/aiService';
 import { errorDistribution, moduleSummary } from '@main/services/analytics';
 import { listSessions } from '@main/services/sessionService';
@@ -26,6 +41,46 @@ type Handler<K extends keyof IpcContract> = (
   payload: IpcContract[K]['req'],
   event: IpcMainInvokeEvent
 ) => Promise<IpcContract[K]['res']> | IpcContract[K]['res'];
+
+/** content:progress 发送器：渲染进程已销毁时静默忽略，不中断主进程导入 */
+function contentProgressSender(event: IpcMainInvokeEvent): (progress: ContentProgress) => void {
+  return (progress) => {
+    try {
+      if (event.sender.isDestroyed()) return;
+      event.sender.send('content:progress', progress);
+    } catch {
+      // 窗口关闭 / 无 renderer 时不影响导入
+    }
+  };
+}
+
+/**
+ * 私有仓库是否已配置：读取 userData/content-repo.json 并检查 token 字段非空。
+ * 这里不 import contentRepoService（该文件可能尚未创建），且数据库损坏时仍可安全判断。
+ */
+function isContentRepoConfigured(): boolean {
+  try {
+    const configPath = path.join(app.getPath('userData'), CONTENT_REPO_CONFIG_FILE);
+    if (!existsSync(configPath)) return false;
+    const parsed: unknown = JSON.parse(readFileSync(configPath, 'utf-8'));
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false;
+    const record = parsed as Record<string, unknown>;
+    for (const key of ['token', 'tokenEnc', 'tokenCipher', 'accessToken']) {
+      const value = record[key];
+      if (typeof value === 'string' && value.trim().length > 0) return true;
+      if (
+        typeof value === 'object' &&
+        value !== null &&
+        Object.keys(value as Record<string, unknown>).length > 0
+      ) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 export const contentHandlers: Partial<{
   [K in keyof IpcContract]: Handler<K>;
@@ -53,7 +108,13 @@ export const contentHandlers: Partial<{
     const ctx = getDb();
     const detail = getQuestionDetail(ctx, payload.questionId);
     if (detail === null) throw new Error(`题目不存在: ${payload.questionId}`);
-    return explainQuestion(ctx, detail.question, payload.userAnswer, payload.isCorrect);
+    // P0-4 输入校验：渲染层传入的 userAnswer/isCorrect 不可信（可伪造从未发生的作答）。
+    // 若数据库中存在该题的作答记录，一律以服务端数据为准；仅当从未作答时才采用渲染层传入值
+    // （覆盖「正在做题页面、尚未落库就点 AI 讲解」的场景）。
+    const latest = detail.records[0];
+    const userAnswer = latest !== undefined ? latest.userAnswer : payload.userAnswer;
+    const isCorrect = latest !== undefined ? latest.isCorrect : payload.isCorrect;
+    return explainQuestion(ctx, detail.question, userAnswer, isCorrect);
   },
 
   'ai:analysisHistory': (payload) => {
@@ -157,5 +218,102 @@ export const contentHandlers: Partial<{
   'essay:saveHighlights': (payload) => {
     saveHighlights(getDb(), payload.questionId, payload.highlights);
     return { ok: true };
+  },
+
+  /* ============================== 内容包 / 数据库恢复 ============================== */
+
+  'content:status': () => {
+    const dbPath = resolveDatabasePath();
+    const health = probeDatabaseHealth();
+    let healthy = health.healthy;
+    let error = health.error;
+    let lastPack: ContentPackState | null = null;
+
+    if (healthy) {
+      try {
+        // 文件不存在时 getDb() 会完成首次建库（幂等）
+        lastPack = getLastPackState(getDb());
+      } catch (initError) {
+        healthy = false;
+        error = `数据库初始化失败：${
+          initError instanceof Error ? initError.message : String(initError)
+        }`;
+        lastPack = null;
+      }
+    }
+
+    return {
+      status: {
+        healthy,
+        error,
+        dbPath,
+        bundledPack: getBundledPackView(),
+        repoConfigured: isContentRepoConfigured(),
+        lastPack
+      }
+    };
+  },
+
+  'content:ensureBundled': async (_payload, event) => {
+    if (!probeDatabaseHealth().healthy) {
+      throw new Error('数据库损坏，请使用恢复功能');
+    }
+    const results = await ensureBundledContentPacks(getDb(), contentProgressSender(event));
+    const result = results.find((item) => item.imported > 0) ?? results[0] ?? null;
+    return { result };
+  },
+
+  'content:pickPack': async (_payload, event) => {
+    const picked = await dialog.showOpenDialog({
+      title: '选择题库内容包目录',
+      properties: ['openDirectory']
+    });
+    if (picked.canceled || picked.filePaths.length === 0) {
+      return { result: null };
+    }
+    const dir = picked.filePaths[0];
+    if (dir === undefined) return { result: null };
+
+    const result = await importOrRecoverFromPackDirectory(dir, {
+      source: 'directory',
+      onProgress: contentProgressSender(event)
+    });
+    return { result };
+  },
+
+  'content:restoreFromBundle': async (_payload, event) => {
+    const dir = getBundledPackDirectory();
+    if (dir === null) {
+      throw new Error('安装包内未找到题库内容包');
+    }
+    const result = await importOrRecoverFromPackDirectory(dir, {
+      source: 'bundled',
+      onProgress: contentProgressSender(event)
+    });
+    return { result };
+  },
+
+  'content:cancel': () => {
+    requestContentCancel();
+    return { ok: true };
+  },
+
+  'recovery:restoreBackup': async () => {
+    const picked = await dialog.showOpenDialog({
+      title: '从本地备份恢复数据库',
+      properties: ['openFile'],
+      filters: [{ name: 'SQLite 数据库', extensions: ['db', 'sqlite', 'sqlite3'] }]
+    });
+    if (picked.canceled || picked.filePaths.length === 0) {
+      return { restored: false, dbPath: null };
+    }
+    const backupPath = picked.filePaths[0];
+    if (backupPath === undefined) {
+      return { restored: false, dbPath: null };
+    }
+
+    // 备份校验 / 安全副本 / 替换 / 重开与回滚都在 service 内完成，无需先 getDb
+    const restored = restoreDatabaseFromFile({ dbPath: resolveDatabasePath() }, backupPath);
+    return { restored: true, dbPath: restored.dbPath };
   }
 };

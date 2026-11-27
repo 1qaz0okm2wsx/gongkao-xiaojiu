@@ -23,6 +23,8 @@ import {
   updateDrillStatus
 } from '@main/services/drillService';
 import { startSession } from '@main/services/sessionService';
+import { getStudyGoal, moduleGoalGaps, saveStudyGoal, scoreTrend } from '@main/services/goalService';
+import { applyAlignments, scanBankAlignments, taxonomyByModule } from '@main/services/taxonomyService';
 import { getDb } from '@main/db/client';
 import { questions } from '@main/db/schema';
 
@@ -51,7 +53,13 @@ export const analyticsHandlers: Partial<{
   },
 
   'analytics:knowledgeCounts': (payload) => {
-    return { rows: knowledgeCounts(getDb(), payload.kind) };
+    return {
+      rows: knowledgeCounts(getDb(), payload.kind, {
+        sinceMs: payload.sinceMs,
+        untilMs: payload.untilMs,
+        wrongAutoRemove: payload.wrongAutoRemove
+      })
+    };
   },
 
   'analytics:scoreDistribution': (payload) => {
@@ -65,6 +73,34 @@ export const analyticsHandlers: Partial<{
 
   'analytics:overview': () => {
     return { stats: overviewStats(getDb()) };
+  },
+
+  'analytics:moduleGaps': () => {
+    return { rows: moduleGoalGaps(getDb()) };
+  },
+
+  'analytics:scoreTrend': (payload) => {
+    return { points: scoreTrend(getDb(), payload.limit ?? 100) };
+  },
+
+  'goals:get': () => {
+    return { goal: getStudyGoal(getDb()) };
+  },
+
+  'goals:set': (payload) => {
+    return { goal: saveStudyGoal(getDb(), payload) };
+  },
+
+  'taxonomy:alignSuggestions': () => {
+    return { suggestions: scanBankAlignments(getDb()) };
+  },
+
+  'taxonomy:applyAlignment': (payload) => {
+    return { updated: applyAlignments(getDb(), payload.renames) };
+  },
+
+  'taxonomy:byModule': (payload) => {
+    return { entries: taxonomyByModule(payload.module) };
   },
 
   'drill:generate': async (payload) => {
@@ -146,7 +182,8 @@ export const analyticsHandlers: Partial<{
       title: found.drill.title,
       questionIds: found.questionIds,
       paperConfig: undefined,
-      durationSeconds: undefined
+      durationSeconds: undefined,
+      studyMode: payload.studyMode === true
     });
     updateDrillStatus(getDb(), payload.id, 'in_progress');
     return { sessionId: started.sessionId };

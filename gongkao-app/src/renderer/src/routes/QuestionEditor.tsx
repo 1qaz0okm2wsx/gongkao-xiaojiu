@@ -2,7 +2,7 @@
  * routes/QuestionEditor.tsx — 题目新建/编辑表单（提示词 3）。
  * Markdown + LaTeX 预览；选项动态增删；保存前完整性校验由后端与前端双重把关。
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { invoke } from '@renderer/lib/ipc';
 import {
   DIFFICULTY_LABELS,
@@ -14,7 +14,8 @@ import {
   COGNITIVE_LEVELS,
   COGNITIVE_LEVEL_LABELS
 } from '@shared/constants';
-import type { Question } from '@shared/types';
+import type { ExamModule, Question, Tag } from '@shared/types';
+import type { TaxonomyEntryView } from '@main/ipc/contract';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
 import { Plus, X } from 'lucide-react';
 
@@ -98,12 +99,60 @@ export function QuestionEditor({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [showPreview, setShowPreview] = useState(true);
+  const [taxonomy, setTaxonomy] = useState<TaxonomyEntryView[]>([]);
+  const [tagOptions, setTagOptions] = useState<Tag[]>([]);
 
   const isChoice = form.type === 'single_choice' || form.type === 'multiple_choice';
+
+  // 标准考点建议（taxonomy:byModule）：随模块切换加载；失败静默降级为纯手填，不阻断编辑。
+  useEffect(() => {
+    let cancelled = false;
+    void invoke('taxonomy:byModule', { module: form.module as ExamModule })
+      .then((res) => {
+        if (!cancelled) setTaxonomy(Array.isArray(res.entries) ? res.entries : []);
+      })
+      .catch(() => {
+        if (!cancelled) setTaxonomy([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [form.module]);
+
+  // 已有标签（tag:list）：给出可点击的常用标签，避免同义标签碎片化。
+  useEffect(() => {
+    let cancelled = false;
+    void invoke('tag:list', {})
+      .then((res) => {
+        if (!cancelled) setTagOptions(Array.isArray(res.tags) ? res.tags : []);
+      })
+      .catch(() => {
+        if (!cancelled) setTagOptions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const currentTags = useMemo(
+    () =>
+      form.tags
+        .split(/[、,，\s]+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0),
+    [form.tags]
+  );
 
   const preview = useMemo(() => form.stem, [form.stem]);
 
   const patch = (p: Partial<FormState>): void => setForm((f) => ({ ...f, ...p }));
+
+  const toggleTag = (name: string): void => {
+    const next = currentTags.includes(name)
+      ? currentTags.filter((t) => t !== name)
+      : [...currentTags, name];
+    patch({ tags: next.join('、') });
+  };
 
   const addOption = (): void => {
     const used = new Set(form.options.map((o) => o.letter));
@@ -257,10 +306,18 @@ export function QuestionEditor({
             <div className="flex gap-2">
               <input
                 className="input flex-1"
-                placeholder="二级考点 / 知识点"
+                placeholder="二级考点 / 知识点（可从标准考点选择，也可自由填写）"
                 value={form.subModule}
+                list="taxonomy-suggestions"
                 onChange={(e) => patch({ subModule: e.target.value })}
               />
+              <datalist id="taxonomy-suggestions">
+                {taxonomy.map((entry) => (
+                  <option key={entry.path.join('/')} value={entry.name}>
+                    {entry.path.slice(0, -1).join(' · ')}
+                  </option>
+                ))}
+              </datalist>
               <input
                 className="input flex-1"
                 placeholder="来源（年份+地区+试卷名）"
@@ -274,6 +331,11 @@ export function QuestionEditor({
                 onChange={(e) => patch({ year: e.target.value.replace(/\D/g, '') })}
               />
             </div>
+            {taxonomy.length > 0 && (
+              <p className="text-xs text-slate-400">
+                本模块有 {taxonomy.length} 个标准考点可选（输入框下拉可搜索）；保存后考点目录会自动归类。
+              </p>
+            )}
 
             <textarea
               className="input min-h-[120px] w-full font-mono"
@@ -304,7 +366,11 @@ export function QuestionEditor({
               value={form.groupId}
               onChange={(e) => patch({ groupId: e.target.value })}
             />
-
+            {form.groupId !== '' && (
+              <p className="text-xs text-amber-600 dark:text-amber-400">
+                该题属于题组「{form.groupId}」：保存时材料会自动同步到同组全部题目，保证题组材料一致。
+              </p>
+            )}
             {isChoice && (
               <div className="space-y-1.5">
                 {form.options.map((o) => (
@@ -383,6 +449,29 @@ export function QuestionEditor({
               value={form.tags}
               onChange={(e) => patch({ tags: e.target.value })}
             />
+            {tagOptions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-slate-400">已有标签：</span>
+                {tagOptions.slice(0, 16).map((tag) => {
+                  const active = currentTags.includes(tag.name);
+                  return (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      className={`chip ${
+                        active
+                          ? 'border-blue-500 bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300'
+                          : 'border-slate-300 text-slate-500 dark:border-slate-600 dark:text-slate-400'
+                      }`}
+                      onClick={() => toggleTag(tag.name)}
+                      title={active ? '点击移除该标签' : '点击添加该标签'}
+                    >
+                      {tag.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* 预览列 */}

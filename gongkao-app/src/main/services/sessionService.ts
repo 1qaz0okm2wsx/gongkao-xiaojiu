@@ -6,7 +6,7 @@
  * - 交卷时总用时以主进程时间校正（防止前端篡改）。
  */
 import { randomUUID } from 'node:crypto';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import type {
   ComposeConfig,
   PageRes,
@@ -28,6 +28,8 @@ import {
   type QuestionRow
 } from '@main/db/schema';
 import { gradeAnswer } from './grade';
+import { captureSessionEndSnapshot } from './goalService';
+import { refreshLatestOutcome } from './latestOutcome';
 import { rowToQuestion } from './questionService';
 import { ATTEMPTED_SQL, queryAll, queryOne } from '@main/db/sql';
 import { hasAnswerValue } from '@shared/text';
@@ -60,7 +62,8 @@ function sessionRowToDomain(row: PracticeSessionRow): PracticeSession {
     answeredCount: row.answeredCount,
     correctCount: row.correctCount,
     totalTimeSeconds: row.totalTimeSeconds,
-    durationSeconds: row.durationSeconds ?? null
+    durationSeconds: row.durationSeconds ?? null,
+    studyMode: row.studyMode
   };
 }
 
@@ -131,7 +134,8 @@ export function startSession(
       questionIds: req.questionIds,
       startedAt: now,
       totalQuestions: req.questionIds.length,
-      durationSeconds: duration
+      durationSeconds: duration,
+      studyMode: req.studyMode === true
     })
     .run();
   return { sessionId: id, startedAt: now };
@@ -157,6 +161,11 @@ export function saveAnswer(
     .all();
   const session = sessionRows[0];
   if (session === undefined) throw new Error(`会话不存在: ${req.sessionId}`);
+
+  // 背题模式硬防线：即使渲染层误调 saveAnswer，也绝不写入作答记录（不污染错题本 / 正确率 / 趋势）。
+  if (session.studyMode) {
+    return { isCorrect: null, correctAnswer: question.correctAnswer, redoCount: 0 };
+  }
 
   // 未作答（仅浏览后切走 / 空提交）：不判分、不存答案，只记录用时与标记。
   // 否则 gradeAnswer 对空答案返回 false，把没做过的题写成“答错”，
@@ -225,6 +234,9 @@ export function saveAnswer(
   }
 
   syncSessionCounts(ctx, req.sessionId);
+  // 同步「每题最近一次作答」物化表（与写入同事务语义：saveAnswer 由 handler 直接调用，未包事务，
+  // 这里紧随记录写入执行；失败会让整个调用抛出，避免物化表与真实记录长期不一致）
+  refreshLatestOutcome(ctx, req.questionId);
 
   return {
     isCorrect,
@@ -251,7 +263,7 @@ function syncSessionCounts(ctx: DbContext, sessionId: string): void {
     .run();
 }
 
-/** 交卷：主进程时间校正总用时 */
+/** 交卷：主进程时间校正总用时；同时写入一行统计快照（预测分趋势图数据源） */
 export function finishSession(ctx: DbContext, sessionId: string): SessionFinishRes {
   const rows = ctx.orm
     .select()
@@ -261,8 +273,21 @@ export function finishSession(ctx: DbContext, sessionId: string): SessionFinishR
   const session = rows[0];
   if (session === undefined) throw new Error(`会话不存在: ${sessionId}`);
 
+  // 幂等：重复交卷（渲染层重试 / 二次调用）直接返回已落库的计数，不再写第二条快照。
+  if (session.finishedAt !== null) {
+    return {
+      sessionId,
+      totalQuestions: session.totalQuestions,
+      answeredCount: session.answeredCount,
+      correctCount: session.correctCount,
+      totalTimeSeconds: session.totalTimeSeconds
+    };
+  }
+
   const now = Date.now();
   const serverElapsed = Math.max(0, Math.round((now - session.startedAt) / 1000));
+  // 背题模式不计时：浏览墙钟时间不写入 total_time_seconds（历史页显示「—」）
+  const effectiveElapsed = session.studyMode ? 0 : serverElapsed;
 
   syncSessionCounts(ctx, sessionId);
   const agg = queryOne<{ answered: number; correct: number }>(
@@ -272,23 +297,38 @@ export function finishSession(ctx: DbContext, sessionId: string): SessionFinishR
     [sessionId]
   );
 
+  const answeredCount = agg?.answered ?? 0;
+  const correctCount = agg?.correct ?? 0;
+
   ctx.orm
     .update(practiceSessions)
     .set({
       finishedAt: now,
-      totalTimeSeconds: serverElapsed,
-      answeredCount: agg?.answered ?? 0,
-      correctCount: agg?.correct ?? 0
+      totalTimeSeconds: effectiveElapsed,
+      answeredCount,
+      correctCount
     })
     .where(eq(practiceSessions.id, sessionId))
     .run();
 
+  // 写入交卷统计快照（失败不阻断交卷：快照是增强数据，可后续补齐）
+  // - 背题模式不产生作答数据，写入快照会把 0 分混入预测分趋势，必须跳过；
+  // - 一题未答的空会话也不写快照（否则趋势里会出现 0 分点）。
+  if (!session.studyMode && answeredCount > 0) {
+    try {
+      const sessionScore = Math.round((correctCount / answeredCount) * 100);
+      captureSessionEndSnapshot(ctx, sessionId, sessionScore);
+    } catch (error) {
+      console.warn('[db] 交卷快照写入失败（不影响交卷）:', error);
+    }
+  }
+
   return {
     sessionId,
     totalQuestions: session.totalQuestions,
-    answeredCount: agg?.answered ?? 0,
-    correctCount: agg?.correct ?? 0,
-    totalTimeSeconds: serverElapsed
+    answeredCount,
+    correctCount,
+    totalTimeSeconds: effectiveElapsed
   };
 }
 
@@ -353,41 +393,150 @@ export function getSessionSummary(
   };
 }
 
-export function listSessions(ctx: DbContext, page: number, pageSize: number): PageRes<PracticeSessionSummary> {
+export function listSessions(
+  ctx: DbContext,
+  page: number,
+  pageSize: number,
+  filter?: {
+    kind?: 'all' | 'practice' | 'paper' | 'study' | undefined;
+    sinceMs?: number | undefined;
+    untilMs?: number | undefined;
+  }
+): PageRes<PracticeSessionSummary> {
+  const clauses: string[] = [];
+  const params: Array<string | number> = [];
+  const kind = filter?.kind ?? 'all';
+  // 口径：练习 = 非试卷、非背题（含顺序/随机/自适应/专题）；试卷 = mode='paper'；背题 = study_mode=1
+  if (kind === 'study') {
+    clauses.push('study_mode = 1');
+  } else if (kind === 'paper') {
+    clauses.push("mode = 'paper'", 'study_mode = 0');
+  } else if (kind === 'practice') {
+    clauses.push("mode != 'paper'", 'study_mode = 0');
+  }
+  if (filter?.sinceMs !== undefined) {
+    clauses.push('started_at >= ?');
+    params.push(filter.sinceMs);
+  }
+  if (filter?.untilMs !== undefined) {
+    clauses.push('started_at <= ?');
+    params.push(filter.untilMs);
+  }
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+
   const countRow = queryOne<{ c: number }>(
     ctx.raw,
-    'SELECT COUNT(*) AS c FROM practice_sessions'
+    `SELECT COUNT(*) AS c FROM practice_sessions ${where}`,
+    params
   );
-  const rows = ctx.orm
-    .select()
-    .from(practiceSessions)
-    .orderBy(sql`started_at DESC`)
-    .limit(pageSize)
-    .offset((page - 1) * pageSize)
-    .all();
+  const rows = queryAll<{
+    id: string;
+    mode: PracticeSessionSummary['mode'];
+    title: string;
+    started_at: number;
+    finished_at: number | null;
+    total_questions: number;
+    answered_count: number;
+    correct_count: number;
+    total_time_seconds: number;
+    study_mode: number;
+  }>(
+    ctx.raw,
+    `SELECT id, mode, title, started_at, finished_at, total_questions, answered_count,
+            correct_count, total_time_seconds, study_mode
+     FROM practice_sessions ${where}
+     ORDER BY started_at DESC
+     LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]
+  );
   const items: PracticeSessionSummary[] = rows.map((r) => ({
     id: r.id,
     mode: r.mode,
     title: r.title,
-    startedAt: r.startedAt,
-    finishedAt: r.finishedAt ?? null,
-    totalQuestions: r.totalQuestions,
-    answeredCount: r.answeredCount,
-    correctCount: r.correctCount,
-    totalTimeSeconds: r.totalTimeSeconds
+    startedAt: r.started_at,
+    finishedAt: r.finished_at ?? null,
+    totalQuestions: r.total_questions,
+    answeredCount: r.answered_count,
+    correctCount: r.correct_count,
+    totalTimeSeconds: r.total_time_seconds,
+    studyMode: r.study_mode === 1
   }));
   return { items, total: countRow?.c ?? 0, page, pageSize };
 }
 
-/** 错题池：最近一次作答仍错误的题目（未掌握）；JOIN questions 保证只返回现存题 */
+/**
+ * 批量删除练习场次（不删题目）。
+ *
+ * 删除会话会级联删除该会话的 answer_records（外键 ON DELETE CASCADE）。而这些记录可能正是
+ * 某些题目「最近一次作答」的来源，删除后必须重算物化表，否则错题本 / 收藏 / 模块正确率会保留
+ * 已被删除会话的旧状态。stats_snapshots 无外键，也要同步清理——否则预测分趋势里会留下
+ * 指向已删除会话的快照点。
+ */
+export function deleteSessions(ctx: DbContext, ids: readonly string[]): { deleted: number } {
+  const unique = [...new Set(ids.filter((id) => id.length > 0))];
+  if (unique.length === 0) return { deleted: 0 };
+  const placeholders = unique.map(() => '?').join(',');
+
+  const affected = queryAll<{ question_id: string }>(
+    ctx.raw,
+    `SELECT DISTINCT question_id FROM answer_records WHERE session_id IN (${placeholders})`,
+    unique
+  );
+
+  let deleted = 0;
+  const run = ctx.raw.transaction(() => {
+    deleted = ctx.raw
+      .prepare(`DELETE FROM practice_sessions WHERE id IN (${placeholders})`)
+      .run(...unique).changes;
+    ctx.raw
+      .prepare(`DELETE FROM stats_snapshots WHERE session_id IN (${placeholders})`)
+      .run(...unique);
+    // 草稿纸按 draft:{sessionId} 存在 app_kv（软引用，无外键），删会话必须一并清理
+    const draftKeys = unique.map((id) => `draft:${id}`);
+    ctx.raw
+      .prepare(`DELETE FROM app_kv WHERE key IN (${draftKeys.map(() => '?').join(',')})`)
+      .run(...draftKeys);
+    // 受影响题目的剩余记录：重算二刷次数与最近二刷时间。
+    // redo_count / last_redo_at 是冗余字段（口径见 ATTEMPTED_SQL），删会话会让它们指向已删除的
+    // 作答记录；此处按「除本记录所在会话外的实际作答会话数」重算，仅浏览记录不计入。
+    // 级联删除已移除目标会话的记录，故只更新 affected 题的剩余记录。
+    if (affected.length > 0) {
+      const questionIds = affected.map((row) => row.question_id);
+      const qPlaceholders = questionIds.map(() => '?').join(',');
+      ctx.raw
+        .prepare(
+          `UPDATE answer_records SET
+             redo_count = (SELECT COUNT(DISTINCT ar2.session_id) FROM answer_records ar2
+                           WHERE ar2.question_id = answer_records.question_id
+                             AND ar2.session_id != answer_records.session_id
+                             AND ${ATTEMPTED_SQL}),
+             last_redo_at = (SELECT MAX(ar2.answered_at) FROM answer_records ar2
+                             WHERE ar2.question_id = answer_records.question_id
+                               AND ar2.session_id != answer_records.session_id
+                               AND ${ATTEMPTED_SQL})
+           WHERE question_id IN (${qPlaceholders})`
+        )
+        .run(...questionIds);
+    }
+    for (const row of affected) refreshLatestOutcome(ctx, row.question_id);
+  });
+  run();
+  return { deleted };
+}
+
+/**
+ * 错题池：最近一次「已作答」仍错误的题目（未掌握）。
+ * 走 question_latest_outcome 物化表（PK/索引查找）——物化表已按 ATTEMPTED_SQL 口径预筛，
+ * 「仅浏览未作答」的记录不会顶掉真错题状态（旧实现直接对 answer_records 取 ROW_NUMBER，
+ * 用户重看一遍错题就会把它从错题池里挤掉）。JOIN questions 保证只返回现存题。
+ */
 export function wrongQuestionPool(ctx: DbContext, limit: number): string[] {
   const rows = queryAll<{ question_id: string }>(
     ctx.raw,
-    `SELECT question_id FROM (
-       SELECT ar.question_id, ar.is_correct,
-              ROW_NUMBER() OVER (PARTITION BY ar.question_id ORDER BY ar.answered_at DESC) AS rn
-       FROM answer_records ar JOIN questions q ON q.id = ar.question_id
-     ) WHERE rn = 1 AND is_correct = 0
+    `SELECT qlo.question_id AS question_id FROM question_latest_outcome qlo
+     JOIN questions q ON q.id = qlo.question_id
+     WHERE qlo.is_correct = 0
+     ORDER BY qlo.answered_at DESC
      LIMIT ?`,
     [limit]
   );
@@ -401,9 +550,10 @@ export function startSessionFromIds(
   title: string,
   questionIds: string[],
   paperConfig: ComposeConfig | undefined,
-  durationSeconds: number | undefined
+  durationSeconds: number | undefined,
+  studyMode = false
 ): { sessionId: string; startedAt: number } {
-  return startSession(ctx, { mode, title, questionIds, paperConfig, durationSeconds });
+  return startSession(ctx, { mode, title, questionIds, paperConfig, durationSeconds, studyMode });
 }
 
 /** 题目行投影（供组卷 handler 构建题目池） */

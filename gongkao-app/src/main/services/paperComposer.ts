@@ -18,6 +18,7 @@ import type {
   QuestionType,
   DifficultyRatio
 } from '@shared/types';
+import { PAPER_MODULE_ORDER } from '@shared/types';
 import { mulberry32, seededShuffle, weightedShuffle, type Rng } from './random';
 
 /** 组卷引擎眼中的题目（题目池条目，由 handler 从数据库投影） */
@@ -410,6 +411,7 @@ function composeRealPaper(
   source: string,
   byType: Partial<Record<QuestionType, number>> | undefined,
   byModule: ReadonlyArray<{ module: ExamModule; count: number }> | undefined,
+  order: 'shuffle' | 'module' | undefined,
   rng: Rng,
   warnings: string[]
 ): ComposerQuestion[] {
@@ -440,7 +442,14 @@ function composeRealPaper(
   }
 
   if (byType === undefined || Object.keys(byType).length === 0) {
-    return seededShuffle(paperPool, rng); // 整卷抽取（顺序打乱防背题）
+    const shuffled = seededShuffle(paperPool, rng); // 整卷抽取（顺序打乱防背题）
+    if (order !== 'module') return shuffled;
+    // 按卷面模块顺序分节（政治理论 → 常识判断 → 言语 → 数量 → 判断 → 资料）；
+    // 节内保持洗牌序，避免同一考点连续出现固定顺序。
+    const rank = new Map<ExamModule, number>(PAPER_MODULE_ORDER.map((m, i) => [m, i]));
+    return [...shuffled].sort(
+      (a, b) => (rank.get(a.module) ?? 99) - (rank.get(b.module) ?? 99)
+    );
   }
   for (const [type, nRaw] of Object.entries(byType)) {
     const n = Math.floor(Number(nRaw));
@@ -535,6 +544,7 @@ export function composePaper(input: ComposeInput): ComposeResult {
         input.config.source,
         input.config.byType,
         input.config.byModule,
+        input.config.order,
         rng,
         warnings
       );

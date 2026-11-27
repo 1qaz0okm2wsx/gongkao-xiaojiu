@@ -1,0 +1,17 @@
+{
+  "format": "gongkao-content-pack",
+  "formatVersion": 1,
+  "packId": "starter",
+  "name": "示例题库（内置）",
+  "version": "1.0.0",
+  "createdAt": "2026-11-27T10:34:48.555Z",
+  "questionCount": 18,
+  "shards": [
+    {
+      "file": "shard-0001.json",
+      "count": 18,
+      "sha256": "67930928915866fdb7d2a956dc1e7af022e2beb11f1177bce2fd8feed9fd2383"
+    }
+  ],
+  "seedOnly": true
+}
