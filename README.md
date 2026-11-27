@@ -4,7 +4,7 @@
 
 技术栈：**Electron + React 18 + TypeScript（strict: true, noUncheckedIndexedAccess）+ Zustand + SQLite（better-sqlite3 + Drizzle ORM）+ TailwindCSS + Recharts + TipTap**。所有 IPC 均有类型契约并在主进程用 Zod 做运行时校验；渲染进程零 Node API。
 
-当前版本：**v0.3.0 完整版**。
+当前版本：**v0.4.0 测试版**。
 
 ## 仓库结构
 
