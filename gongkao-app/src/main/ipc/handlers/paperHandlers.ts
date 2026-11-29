@@ -1,0 +1,119 @@
+/**
+ * ipc/handlers/paperHandlers.ts — 试卷详情 / 原卷 PDF。
+ *
+ * 试卷与题目在数据库中是「多对多 + 卷面顺序」：这里只读 paper_questions，
+ * 不在渲染层按 source 猜题序；详情打开时若发现缺题，先从项目内源 JSON 补回。
+ */
+import type { IpcMainInvokeEvent } from 'electron';
+import { shell } from 'electron';
+import type { IpcContract } from '../contract';
+import type { PaperDetail, PaperDetailQuestion, PaperChapter } from '@shared/types';
+import { getDb } from '@main/db/client';
+import { paperSources } from '@main/services/analytics';
+import { ensurePaperIntegrity, resolvePaperPdf } from '@main/services/sourceLibraryService';
+
+type Handler<K extends keyof IpcContract> = (
+  payload: IpcContract[K]['req'],
+  event: IpcMainInvokeEvent
+) => Promise<IpcContract[K]['res']> | IpcContract[K]['res'];
+
+interface LinkedRow {
+  question_id: string;
+  section_index: number;
+  question_number: number;
+  type: string;
+  stem: string;
+  difficulty: number;
+  has_images: number;
+  answered: number;
+  last_correct: number | null;
+}
+
+function parseChapters(raw: string | null): PaperChapter[] {
+  if (raw === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PaperChapter[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export const paperHandlers: Partial<{
+  [K in keyof IpcContract]: Handler<K>;
+}> = {
+  'paper:detail': async (payload) => {
+    const ctx = getDb();
+    const integrity = await ensurePaperIntegrity(ctx, payload.paperId);
+    const summary = paperSources(ctx).find((p) => p.id === payload.paperId);
+    if (summary === undefined) throw new Error(`试卷不存在：${payload.paperId}`);
+
+    const rows = ctx.raw
+      .prepare(
+        `SELECT pq.question_id AS question_id,
+                pq.section_index AS section_index,
+                pq.question_number AS question_number,
+                q.type AS type,
+                q.stem AS stem,
+                q.difficulty AS difficulty,
+                q.has_images AS has_images,
+                CASE WHEN qlo.question_id IS NULL THEN 0 ELSE 1 END AS answered,
+                qlo.is_correct AS last_correct
+         FROM paper_questions pq
+         JOIN questions q ON q.id = pq.question_id
+         LEFT JOIN question_latest_outcome qlo ON qlo.question_id = q.id
+         WHERE pq.paper_id = ?
+         ORDER BY pq.section_index, pq.question_number`
+      )
+      .all(payload.paperId) as LinkedRow[];
+
+    const paperRow = ctx.raw
+      .prepare('SELECT chapters FROM papers WHERE id = ?')
+      .get(payload.paperId) as { chapters: string | null } | undefined;
+    const chapters = paperRow === undefined ? [] : parseChapters(paperRow.chapters);
+
+    const questions: PaperDetailQuestion[] = rows.map((row) => {
+      const chapter = chapters[row.section_index];
+      return {
+        questionId: row.question_id,
+        questionNumber: row.question_number,
+        sectionIndex: row.section_index,
+        sectionName: chapter?.name ?? '未分类',
+        type: row.type as PaperDetailQuestion['type'],
+        stem: row.stem.length > 160 ? `${row.stem.slice(0, 160)}…` : row.stem,
+        difficulty: row.difficulty,
+        hasImages: row.has_images === 1,
+        answered: row.answered === 1,
+        lastCorrect: row.last_correct === null ? null : row.last_correct === 1
+      };
+    });
+
+    const linked = questions.length;
+    const detail: PaperDetail = {
+      paper: summary,
+      questions,
+      integrity: {
+        expected: summary.questionCount,
+        linked,
+        missing: Math.max(0, summary.questionCount - linked),
+        repaired: integrity.repaired,
+        message: integrity.message
+      }
+    };
+    return detail;
+  },
+
+  'paper:openPdf': async (payload) => {
+    const ctx = getDb();
+    const file = resolvePaperPdf(ctx, payload.paperId);
+    if (file === null) {
+      return {
+        opened: false,
+        path: null,
+        error: '这套卷没有可用的原卷 PDF（源题库目录未配置或 PDF 文件不存在）'
+      };
+    }
+    const error = await shell.openPath(file);
+    return { opened: error === '', path: file, error: error === '' ? null : error };
+  }
+};

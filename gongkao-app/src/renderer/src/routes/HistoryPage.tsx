@@ -14,13 +14,14 @@ import type { PracticeSessionSummary } from '@shared/types';
 const PAGE_SIZE = 20;
 const DAY_MS = 86_400_000;
 
-type SessionKindFilter = 'all' | 'practice' | 'paper' | 'study';
+type SessionKindFilter = 'all' | 'practice' | 'paper' | 'drill' | 'study';
 type TimeRangeFilter = 'all' | '7d' | '30d';
 
 const KIND_FILTERS: ReadonlyArray<{ value: SessionKindFilter; label: string }> = [
   { value: 'all', label: '全部' },
   { value: 'practice', label: '练习' },
   { value: 'paper', label: '试卷' },
+  { value: 'drill', label: '专题练习' },
   { value: 'study', label: '背题' }
 ];
 

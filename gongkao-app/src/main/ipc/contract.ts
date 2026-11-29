@@ -38,6 +38,11 @@ import type {
   NoteSummary,
   NoteTargetType,
   OkRes,
+  PaperDetail,
+  SourceAuditResult,
+  SourceImportProgress,
+  SourceImportResult,
+  SourceLibraryOverview,
   OverviewStats,
   PageReq,
   PageRes,
@@ -114,6 +119,8 @@ export interface QuestionDetailRes {
   question: Question;
   records: AnswerRecordView[];
   notes: NoteSummary[];
+  /** 打开详情时回源校验/修复的结果；没有发现问题时为 null */
+  repair: SourceAuditResult | null;
 }
 
 /** 题库导出请求：scope=all 导出全库；scope=filtered 按 filters 导出当前筛选结果（与 question:list 同口径） */
@@ -149,7 +156,7 @@ export interface SaveQuestionReq {
 
 /** 练习历史筛选：kind=全部/练习/试卷/背题；时间按开始时间过滤 */
 export interface SessionListReq extends PageReq {
-  kind?: 'all' | 'practice' | 'paper' | 'study' | undefined;
+  kind?: 'all' | 'practice' | 'paper' | 'drill' | 'study' | undefined;
   sinceMs?: number | undefined;
   untilMs?: number | undefined;
 }
@@ -277,9 +284,11 @@ export interface IpcEventContract {
   'import:progress': ImportProgress;
   /** 内容包校验 / 下载 / 导入进度（恢复页与设置页共用） */
   'content:progress': ContentProgress;
+  /** 地区源题库导入进度（题数 / 套数 / 实测速度） */
+  'source:progress': SourceImportProgress;
 }
 
-export const IPC_EVENT_CHANNELS = ['import:progress', 'content:progress'] as const;
+export const IPC_EVENT_CHANNELS = ['import:progress', 'content:progress', 'source:progress'] as const;
 export type IpcEventChannel = (typeof IPC_EVENT_CHANNELS)[number];
 
 /* ============================== 契约总表 ============================== */
@@ -331,6 +340,27 @@ export interface IpcContract {
   'paper:startSource': {
     req: { paperId?: string | undefined; source?: string | undefined; studyMode?: boolean | undefined };
     res: { sessionId: string };
+  };
+  /** 试卷详情：章节、卷内有序题目、完整性（缺题时自动回源补回） */
+  'paper:detail': { req: { paperId: string }; res: PaperDetail };
+  /** 打开原卷 PDF（系统默认阅读器）；pdf 不存在时返回中文错误 */
+  'paper:openPdf': { req: { paperId: string }; res: { opened: boolean; path: string | null; error: string | null } };
+
+  /* 地区源题库（项目内 题库/ 源 JSON/PDF，未导入时不可练习） */
+  'source:library': { req: Record<string, never>; res: SourceLibraryOverview };
+  'source:setRoot': { req: { root: string }; res: SourceLibraryOverview };
+  'source:pickRoot': { req: Record<string, never>; res: SourceLibraryOverview };
+  /** 重建「粉笔题目 id -> 源 JSON」索引（回源修复用） */
+  'source:refreshIndex': { req: Record<string, never>; res: { indexed: number } };
+  /** 导入指定源卷（按 catalog.paperId）；失败清单逐条返回 */
+  'source:importPapers': {
+    req: { paperIds: number[] };
+    res: SourceImportResult;
+  };
+  /** 回源校验/修复：默认扫描全库异常字段并修复，可限定某题 */
+  'source:audit': {
+    req: { questionId?: string | undefined; repair?: boolean | undefined };
+    res: SourceAuditResult;
   };
 
   /* 分析 */

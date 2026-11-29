@@ -1,7 +1,7 @@
 /**
  * services/grade.ts — 判分纯函数（提示词 4：主进程计算 is_correct，不信任渲染进程）。
  */
-import type { ChoiceAnswer, QuestionOptions, QuestionType } from '@shared/types';
+import type { QuestionOptions, QuestionType } from '@shared/types';
 
 // 全角标点 -> 半角（填空判分防误判：用户答半角逗号而题库为全角应视为相同）
 const FULL_TO_HALF: Record<string, string> = {
@@ -74,7 +74,15 @@ export function gradeAnswer(
     }
     case 'multiple_choice': {
       if (!Array.isArray(userAnswer)) return false;
-      const correct = [...(correctAnswer as ChoiceAnswer)].map((s) => s.trim().toUpperCase()).sort();
+      // 兼容历史脏数据：多选题答案曾被存成字符串（"AB" / "A,B"）。
+      // 新导入已在 DTO 层拦截，但旧库可能仍有；这里统一拆成字母数组再逐项比较。
+      const rawCorrect = Array.isArray(correctAnswer) ? correctAnswer : [correctAnswer];
+      const correct = rawCorrect
+        .flatMap((item) => {
+          const text = String(item).trim().toUpperCase();
+          return /^[A-H]+$/.test(text) ? [...text] : text.split(/[,，、\s]+/).filter(Boolean);
+        })
+        .sort();
       const user = [...userAnswer].map((s) => s.trim().toUpperCase()).sort();
       if (correct.length !== user.length) return false;
       return correct.every((letter, i) => letter === user[i]);

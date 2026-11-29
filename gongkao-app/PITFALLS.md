@@ -381,9 +381,10 @@ npm run package
 不要为了绕过而手动设置 `win.signAndEditExecutable=false`：那会保留 Electron 默认 exe 图标/版本。
 若 `winCodeSign` 解压卡在 darwin 符号链接权限，直接复用已有的完整 `.cache/electron-builder` 目录。
 
-### G2. verify-package / verify-packaged-main 必须带项目内 TEMP
-这两个脚本用 `mkdtempSync(tmpdir())` 解包；系统 TEMP 不可写时会报「解包失败」，不是安装包坏了。
-运行前设置 `TEMP/TMP` 到 `.cache/tmp`。
+### G2. verify-package / verify-packaged-main 使用项目内 TEMP
+这两个脚本解包安装包 / asar 时如果直接用系统 `tmpdir()`，在受控环境会报「解包失败」或
+「unable to open database file」，不是安装包坏了。现在两个脚本都自动把临时目录固定到
+`gongkao-app/.cache/tmp`（并同时设置子进程的 `TEMP`/`TMP`）；新增类似脚本时照做，不要依赖系统临时目录。
 
 ### G3. 源码改了主进程后，恢复验证必须重新 build
 **本轮实例**：给内容包服务加 `GONGKAO_CONTENT_PACK_ROOT` 后直接跑 verify-recovery，Electron 加载的是
@@ -439,3 +440,28 @@ npm run package
 7. **BOOTSTRAP_DDL 不能提前给新列建索引**：老库执行 `CREATE TABLE IF NOT EXISTS questions` 不会补列，紧接着 `CREATE INDEX ON questions(has_images)` 会直接报 `no such column`，导致启动/恢复失败。修复：新列索引放到列迁移之后（v6 migration）创建。
 8. **省考旧联考卷名括号里带十几个省名**：直接当 source/文件名会产生 `/`、超长名称和路径问题。修复：`tools/fenbi-normalize-regional-catalog.mjs` 把长串统一记为「联考」，只保留乡镇/县级/春季/秋季等有效短卷别，并按 paperId 重命名已下载文件。
 9. **93MB 内容包首导更慢**：`verify:live` 的“题库工作台”等待需给足时间；首导成功后后续幂等。构建内容包时 `TEMP/TMP` 必须指向项目 `.cache/tmp`，否则 esbuild 清理系统临时文件会 `Access is denied`。
+
+---
+
+## 九、真实题库 / 源数据回填轮的新坑（2026-11-28）
+
+1. **BOOTSTRAP_DDL 不能给「老库还没有的列」建索引**：v7 给 `questions` 加 `external_id/region` 时，如果把
+   `CREATE UNIQUE INDEX ... ON questions(external_id)` 放进 BOOTSTRAP_DDL，旧库先执行 `CREATE TABLE IF NOT EXISTS`
+   （不补列），紧接着建索引就会 `no such column: external_id`，整个应用启动失败。正确做法：新列索引只放在
+   `MIGRATIONS` 的 v7 `up()` 里，等 `migrateColumns` 补列之后再建；BOOTSTRAP_DDL 只建新库已有的列。
+2. **源题库导入必须把「图片下载」放在写库之前**：地区卷 JSON 的 `<img src>` 是远程地址，若先写题再逐张下载，
+   一张失败就会产生「半套卷」。现在 `buildPaperDtos` 先收集整套卷图片并全部缓存到 `题库/.build/assets`，
+   全部成功后才 `executeImport` + `paper_questions`；失败按套卷汇总，不写半套。
+3. **试卷页不要只按 `questions.source` 聚合**：地区卷未导入时没有 `papers` 行，如果只读 `paper:listSources`，
+   用户会以为「只有 36 套」。现在 `PapersPage` 合并 `paper:listSources`（已入库）与 `source:library`（源数据），
+   未导入行明确标注「未导入·源数据可用」，点击行才导入，避免把源数据误显示成已在题库。
+4. **专题默认题量必须按「模块」而不是「每个知识点」**：给每个知识点默认 5 题，会让一个模块有几个知识点就
+   出几十题，且题量与用户预期不符。现在 `DrillsPage` 每个模块默认分配 15 题（在已选知识点间轮询分配），
+   单个知识点默认 15 题；用户可手动改数字。
+5. **属于真题卷的题不能直接删**：`paper_questions` 外键级联删除会让整卷缺题、题量失真。现在
+   `deleteQuestions` 检测到题目仍属于试卷时直接拒绝并列出卷名；`mergeDuplicates` 会把被合并题的
+   `paper_questions`（卷面题号/章节位置）迁移到保留题。
+6. **源索引不是「有行就完整」**：导入单套地区卷会增量写索引，但历史上可能只写过一套；`ensureSourceIndex`
+   必须看 `source.index.complete` 标记，而不是 `COUNT(*) > 0`，否则回源修复会找不到其余卷的题。
+7. **v3 老库迁移测试要同步 schema 版本**：加 v7 后 `migration.test.ts` / `dbRestore.test.ts` 的
+   `user_version` 断言要改为 7，否则会把「迁移成功」误报成失败。

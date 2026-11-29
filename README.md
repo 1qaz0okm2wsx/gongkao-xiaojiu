@@ -4,7 +4,7 @@
 
 技术栈：**Electron + React 18 + TypeScript（strict: true, noUncheckedIndexedAccess）+ Zustand + SQLite（better-sqlite3 + Drizzle ORM）+ TailwindCSS + Recharts + TipTap**。所有 IPC 均有类型契约并在主进程用 Zod 做运行时校验；渲染进程零 Node API。
 
-当前版本：**v0.4.0 测试版**。
+当前版本：**v0.4.0**。
 
 ## 仓库结构
 
@@ -19,7 +19,7 @@
 │  ├─ tests/             # Vitest 用例（含真实 SQLite 集成测试）
 │  ├─ scripts/           # 原生模块校准、内容包构建等辅助脚本
 │  ├─ 题库/               # 唯一题库源数据：765 套真实卷（国考/省考/市考/选调/政法干警），每套 JSON+完整 PDF
-│  └─ samples/           # 示例题库 JSON（测试/演示）
+│  └─ tests/fixtures/     # 仅测试用真实 18 题内容包（不随安装包分发）
 ├─ tools/                # 开发期辅助工具
 │  ├─ *.mjs / *.ps1      # CDP 截图、UIA 自动化、UI 预览等脚本
 │  ├─ shots/             # UI 还原度核验截图与无障碍树
@@ -103,7 +103,7 @@ npm run package      # 构建 + electron-builder 打 Windows NSIS 安装包
 ]
 ```
 
-- 示例文件：`gongkao-app/samples/示例题库.json`。
+- 格式示例（真实国考真题，仅自动化测试使用）：`gongkao-app/tests/fixtures/starter/shard-0001.json`。
 - 支持格式错误的行级报告与去重指纹（题干 + 选项 + 答案归一化后哈希）。
 
 ## 许可

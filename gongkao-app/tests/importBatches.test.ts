@@ -147,4 +147,39 @@ describe('import_batches 批次可追溯（真实 SQLite）', () => {
     // 清理第一、二批
     if (firstId !== undefined) deleteImportBatch(ctx, firstId, deleteQuestions);
   });
+  it('单行写标签失败时整行回滚，不留半条题（savepoint）', () => {
+    const ctx = getDb();
+    ctx.raw.exec(`
+      CREATE TRIGGER fail_bad_tag BEFORE INSERT ON question_tags
+      WHEN (SELECT name FROM tags WHERE id = NEW.tag_id) = '坏标签'
+      BEGIN
+        SELECT RAISE(ABORT, 'tag boom');
+      END;
+    `);
+    try {
+      const summary = executeImport(
+        ctx,
+        [{ ...dto(31), stem: '批次测试：坏标签回滚', tags: ['坏标签'] }],
+        'skip',
+        null,
+        true,
+        { sourceFile: '坏标签.json', format: 'json' }
+      );
+      expect(summary.imported).toBe(0);
+      expect(summary.failed).toHaveLength(1);
+      const question = ctx.raw
+        .prepare('SELECT COUNT(*) AS c FROM questions WHERE stem = ?')
+        .get('批次测试：坏标签回滚') as { c: number };
+      expect(question.c).toBe(0);
+      const tag = ctx.raw
+        .prepare('SELECT COUNT(*) AS c FROM tags WHERE name = ?')
+        .get('坏标签') as { c: number };
+      expect(tag.c).toBe(0);
+      const batch = listImportBatches(ctx, 10).find((b) => b.sourceFile === '坏标签.json');
+      expect(batch?.failedCount).toBe(1);
+    } finally {
+      ctx.raw.exec('DROP TRIGGER fail_bad_tag');
+    }
+  });
+
 });

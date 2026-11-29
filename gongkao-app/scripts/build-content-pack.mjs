@@ -14,8 +14,8 @@
  * - 任一题缺少必需字段直接报错退出，不做静默过滤（避免“少题”无人发现）。
  *
  * 用法：
- *   node scripts/build-content-pack.mjs --source 题库/.build/发布包/starter-source/示例题库.json \
- *     --pack-id starter --name "示例题库（内置）" --version 1.0.0 --out 题库/.build/发布包/starter
+ *   node scripts/build-content-pack.mjs --source tests/fixtures/starter-source.json \
+ *     --pack-id starter --name "测试用真实题目" --version 1.0.0 --out tests/fixtures/starter
  *
  *   node scripts/build-content-pack.mjs --source-dir "D:/粉笔题库导出" \
  *     --pack-id fenbi-2026 --name "粉笔题库 2026" --version 2026.11.1 --out 题库/.build/发布包/fenbi-2026

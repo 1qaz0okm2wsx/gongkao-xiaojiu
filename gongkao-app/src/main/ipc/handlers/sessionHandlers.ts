@@ -21,6 +21,7 @@ import {
   wrongQuestionPool
 } from '@main/services/sessionService';
 import { composePaper } from '@main/services/paperComposer';
+import { ensurePaperIntegrity } from '@main/services/sourceLibraryService';
 import {
   avgTimeByModule,
   knowledgeWhereSql,
@@ -41,11 +42,38 @@ type Handler<K extends keyof IpcContract> = (
 function buildComposeInput(config: IpcContract['paper:compose']['req']) {
   const ctx = getDb();
   let poolRows = ctx.orm.select().from(questions).all();
-  // 考点专项的「仅未做 / 仅错题」：在进组卷引擎前把题池收敛到目标集合，
+  // 考点/专题的「仅未做 / 仅错题」：在进组卷引擎前把题池收敛到目标集合，
   // 与专题练习 / 自定义刷题的 answerScope 口径完全一致（每题最近一次作答）。
-  if (config.mode === 'sub_module' && config.scope !== undefined && config.scope !== 'all') {
-    const allowed = scopeQuestionIds(ctx, config.scope);
+  const scope =
+    (config.mode === 'sub_module' || config.mode === 'topic') ? config.scope : undefined;
+  if (scope !== undefined && scope !== 'all') {
+    const allowed = scopeQuestionIds(ctx, scope);
     poolRows = poolRows.filter((r) => allowed.has(r.id));
+  }
+  // 题池级筛选：年份上限、难度区间、地区、图片题。
+  // 年份下限由组卷引擎统一处理（保持既有 warning 口径），这里不重复。
+  const filter = config as {
+    yearTo?: number | undefined;
+    difficultyMin?: number | undefined;
+    difficultyMax?: number | undefined;
+    regions?: string[] | undefined;
+    imageOnly?: boolean | undefined;
+  };
+  if (filter.yearTo !== undefined) {
+    poolRows = poolRows.filter((r) => r.year !== null && r.year <= filter.yearTo!);
+  }
+  if (filter.difficultyMin !== undefined) {
+    poolRows = poolRows.filter((r) => r.difficulty >= filter.difficultyMin!);
+  }
+  if (filter.difficultyMax !== undefined) {
+    poolRows = poolRows.filter((r) => r.difficulty <= filter.difficultyMax!);
+  }
+  if (filter.regions !== undefined && filter.regions.length > 0) {
+    const regions = new Set(filter.regions);
+    poolRows = poolRows.filter((r) => regions.has(r.region));
+  }
+  if (filter.imageOnly === true) {
+    poolRows = poolRows.filter((r) => r.hasImages);
   }
   const excludeDays = config.excludeRecentDays ?? DEFAULT_EXCLUDE_RECENT_DAYS;
   const recent =
@@ -74,6 +102,10 @@ function composeTitle(config: IpcContract['paper:compose']['req'], count: number
       return `真题卷 · ${config.source}`;
     case 'sub_module':
       return `考点专项 · ${config.subModule === '' ? '未分类' : config.subModule}（${count} 题）`;
+    case 'topic': {
+      const modules = [...new Set(config.targets.map((t) => EXAM_MODULE_LABELS[t.module]))];
+      return `专题练习 · ${modules.join(' / ')}（${count} 题）`;
+    }
     default:
       return '练习';
   }
@@ -128,7 +160,8 @@ export const sessionHandlers: Partial<{
         `组卷失败，题目数为 0。${result.meta.warnings.length > 0 ? `原因：${result.meta.warnings.join('；')}` : ''}`
       );
     }
-    const mode: SessionMode = 'paper';
+    const mode: SessionMode =
+      config.mode === 'topic' || config.mode === 'sub_module' ? 'special_drill' : 'paper';
     const started = startSessionFromIds(
       getDb(),
       mode,
@@ -204,12 +237,20 @@ export const sessionHandlers: Partial<{
 
   // 整卷开练（对标粉笔「历年试卷 → 点试卷 → 整卷做题」）：该 source 的全部题目按行测模块顺序排列，
   // 不抽样、不洗牌；同一 source 可反复开练（历史练习在试卷列表里显示次数与最高分）。
-  'paper:startSource': (payload) => {
+  'paper:startSource': async (payload) => {
     const ctx = getDb();
     let source = payload.source ?? '';
     let ids: string[];
 
     if (payload.paperId !== undefined) {
+      // 先校验卷面完整性：题被删/导入中断时从源 JSON 补回，避免整卷练习少题。
+      const integrity = await ensurePaperIntegrity(ctx, payload.paperId);
+      const missing = Math.max(0, integrity.expected - integrity.linked);
+      if (missing > 0 && integrity.repaired === 0) {
+        throw new Error(
+          `试卷不完整：卷面 ${integrity.expected} 题，当前只有 ${integrity.linked} 题。${integrity.message ?? ''}`
+        );
+      }
       const paper = ctx.orm.select().from(papers).where(eq(papers.id, payload.paperId)).all()[0];
       if (paper === undefined) throw new Error(`试卷不存在：${payload.paperId}`);
       source = paper.source;

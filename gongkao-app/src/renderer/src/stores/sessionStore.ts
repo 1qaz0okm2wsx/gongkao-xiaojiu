@@ -158,38 +158,39 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     if (state.session === null) return;
     if (index < 0 || index >= state.questions.length) return;
 
-    // 切题前：把上一题用时落盘（有作答或计过时才写）
     const currentQ = state.questions[state.index];
-    if (currentQ === undefined) {
-      set({ index, enteredAt: Date.now() });
-      return;
-    }
-    const currentPer = state.perQuestion[currentQ.id];
-    if (currentPer !== undefined && state.enteredAt !== null) {
-      const delta = Math.max(0, Math.round((Date.now() - state.enteredAt) / 1000));
-      if (delta > 0 || currentPer.submitted) {
-        const merged: PerQuestionState = {
-          ...currentPer,
-          timeSpentSeconds: currentPer.timeSpentSeconds + delta
-        };
-        set({ perQuestion: { ...state.perQuestion, [currentQ.id]: merged } });
-        try {
-          await invoke('session:saveAnswer', {
-            sessionId: state.session.id,
-            questionId: currentQ.id,
-            userAnswer: merged.userAnswer,
-            timeSpentSeconds: merged.timeSpentSeconds,
-            markedUncertain: merged.uncertain,
-            markedFavorite: merged.favorite,
-            errorReasonTag: merged.errorReasonTag ?? undefined
-          });
-        } catch (error) {
-          console.warn('[session] save on switch failed:', error);
-        }
-      }
-    }
-
+    const currentPer = currentQ !== undefined ? state.perQuestion[currentQ.id] : undefined;
+    const enteredAt = state.enteredAt;
+    // 先切题再加异步落盘：否则连续按方向键时第二次仍读到旧 index/enteredAt，
+    // 会把同一段用时重复写入、最终停错题。先 set 让下一次导航看到最新 index。
     set({ index, enteredAt: Date.now() });
+
+    if (currentQ === undefined || currentPer === undefined || enteredAt === null) return;
+    const delta = Math.max(0, Math.round((Date.now() - enteredAt) / 1000));
+    if (delta === 0 && !currentPer.submitted) return;
+
+    let mergedForSave = currentPer;
+    set((prev) => {
+      const latest = prev.perQuestion[currentQ.id] ?? currentPer;
+      mergedForSave = {
+        ...latest,
+        timeSpentSeconds: Math.max(latest.timeSpentSeconds, currentPer.timeSpentSeconds + delta)
+      };
+      return { perQuestion: { ...prev.perQuestion, [currentQ.id]: mergedForSave } };
+    });
+    try {
+      await invoke('session:saveAnswer', {
+        sessionId: state.session.id,
+        questionId: currentQ.id,
+        userAnswer: mergedForSave.userAnswer,
+        timeSpentSeconds: mergedForSave.timeSpentSeconds,
+        markedUncertain: mergedForSave.uncertain,
+        markedFavorite: mergedForSave.favorite,
+        errorReasonTag: mergedForSave.errorReasonTag ?? undefined
+      });
+    } catch (error) {
+      console.warn('[session] save on switch failed:', error);
+    }
   },
 
   selectOption: (letter) => {
@@ -248,17 +249,25 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
         markedFavorite: per.favorite,
         errorReasonTag: per.errorReasonTag ?? undefined
       });
-      set({
-        perQuestion: {
-          ...state.perQuestion,
-          [q.id]: {
-            ...per,
-            submitted: true,
-            isCorrect: res.isCorrect,
-            correctAnswer: res.correctAnswer,
-            timeSpentSeconds: per.timeSpentSeconds + delta
+      const sentTime = per.timeSpentSeconds + delta;
+      set((prev) => {
+        // 请求期间用户可能点了收藏/不确定/错因：以最新状态为准合并，
+        // 不能拿 await 前的旧 perQuestion 快照覆盖，否则 DB 与界面会不一致。
+        const latest = prev.perQuestion[q.id] ?? per;
+        return {
+          perQuestion: {
+            ...prev.perQuestion,
+            [q.id]: {
+              ...latest,
+              // 答案以实际提交给主进程的那一份为准（判分结果对应它）
+              userAnswer: per.userAnswer,
+              submitted: true,
+              isCorrect: res.isCorrect,
+              correctAnswer: res.correctAnswer,
+              timeSpentSeconds: Math.max(latest.timeSpentSeconds, sentTime)
+            }
           }
-        }
+        };
       });
       // 刷新会话计数（答题卡用）：轻量 summary 通道，避免每次提交全量拉题目与记录
       const summary = await invoke('session:summary', { id: session.id });

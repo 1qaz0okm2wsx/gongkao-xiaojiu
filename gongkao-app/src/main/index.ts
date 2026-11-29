@@ -93,7 +93,10 @@ if (!gotSingleInstanceLock) {
   app.on('web-contents-created', (_event, contents) => {
     contents.on('will-navigate', (event, url) => {
       const dev = process.env['ELECTRON_RENDERER_URL'];
-      const allowed = (dev !== undefined && dev.length > 0 && url.startsWith(dev)) || url.startsWith('file://');
+      // 只允许开发服务器与安装包内的渲染页；不能放行任意 file://，
+      // 否则被注入的内容可以把页面导航到本地任意 HTML。
+      const appFile = url.startsWith('file://') && /\/out\/renderer\//.test(url);
+      const allowed = (dev !== undefined && dev.length > 0 && url.startsWith(dev)) || appFile;
       if (!allowed) {
         event.preventDefault();
       }

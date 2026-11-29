@@ -77,6 +77,22 @@ describe('AI in-flight 并发去重（P0-4）', () => {
     for (const r of results) expect(r.content).toBe('讲解内容');
   });
 
+  it('首尾相同、仅中段不同的长文本不会误命中同一份缓存', async () => {
+    let fetchCount = 0;
+    vi.stubGlobal('fetch', (async (...args: Parameters<typeof fetch>) => {
+      fetchCount += 1;
+      return fakeFetchResponse(20)(...args);
+    }) as typeof fetch);
+    const ctx = getDb();
+    const head = '甲'.repeat(64);
+    const tail = '乙'.repeat(64);
+    await Promise.all([
+      callLlm(ctx, [{ role: 'user' as const, content: `${head}中段一${tail}` }]),
+      callLlm(ctx, [{ role: 'user' as const, content: `${head}中段二${tail}` }])
+    ]);
+    expect(fetchCount).toBe(2);
+  });
+
   it('不同输入各自产生独立请求（不互相吞掉）', async () => {
     let fetchCount = 0;
     vi.stubGlobal('fetch', (async (...args: Parameters<typeof fetch>) => {

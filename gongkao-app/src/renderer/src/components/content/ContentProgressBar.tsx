@@ -57,6 +57,16 @@ export function ContentProgressBar({
       <p className={`mt-1.5 text-xs ${failed ? 'text-red-600 dark:text-red-400' : 'text-slate-500 dark:text-slate-400'}`}>
         {progress.message}
       </p>
+      {(progress.questionsPerSecond !== undefined || progress.elapsedMs !== undefined) && (
+        <p className="mt-1 flex flex-wrap gap-x-3 text-xs text-slate-500 dark:text-slate-400">
+          {progress.questionsPerSecond !== undefined && (
+            <span>实测速度 {progress.questionsPerSecond.toFixed(1)} 题/秒</span>
+          )}
+          {progress.elapsedMs !== undefined && (
+            <span>已用 {Math.floor(progress.elapsedMs / 1000)} 秒</span>
+          )}
+        </p>
+      )}
     </div>
   );
 }

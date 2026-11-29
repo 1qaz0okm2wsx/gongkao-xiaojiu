@@ -27,6 +27,7 @@ import {
   getSession,
   saveAnswer,
   startSession,
+  deleteSessions,
   wrongQuestionPool
 } from '@main/services/sessionService';
 import { generateDrill, listDrills } from '@main/services/drillService';
@@ -114,6 +115,33 @@ describe('questionService 集成（真实 SQLite）', () => {
 });
 
 describe('sessionService 集成（真实 SQLite）', () => {
+  it('questionIds 重复时去重，不会误报「部分题目不存在」', () => {
+    const ctx = getDb();
+    const q = mustSave(saveQuestion(ctx, choiceReq({ stem: '去重会话题' })));
+    const started = startSession(ctx, {
+      mode: 'sequential',
+      title: '重复 id 会话',
+      questionIds: [q, q, q]
+    });
+    const session = getSession(ctx, started.sessionId);
+    expect(session?.session.totalQuestions).toBe(1);
+    expect(session?.questions.map((item) => item.id)).toEqual([q]);
+    deleteSessions(ctx, [started.sessionId]);
+  });
+
+  it('倒计时小于 2 分钟明确报错，不静默改写', () => {
+    const ctx = getDb();
+    const q = mustSave(saveQuestion(ctx, choiceReq({ stem: '倒计时校验题' })));
+    expect(() =>
+      startSession(ctx, {
+        mode: 'sequential',
+        title: '非法倒计时',
+        questionIds: [q],
+        durationSeconds: 60
+      })
+    ).toThrow(/最少 2 分钟/);
+  });
+
   it('开卷 -> 逐题判分落库 -> 计数同步 -> 恢复 -> 交卷校正 -> 错题池 -> 二刷计数', () => {
     const ctx = getDb();
     const q1 = mustSave(saveQuestion(ctx, choiceReq({ stem: '第一题：国家的本质是什么？', correctAnswer: ['B'] })));

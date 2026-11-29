@@ -50,6 +50,8 @@ export function rowToQuestion(row: QuestionRow, tagNames: string[] = []): Questi
     difficulty: row.difficulty,
     source: row.source,
     year: row.year ?? null,
+    externalId: row.externalId ?? null,
+    region: row.region,
     hasImages: row.hasImages,
     imageCount: row.imageCount,
     cognitiveLevel: row.cognitiveLevel ?? null,
@@ -385,6 +387,15 @@ export function groupInfo(
 
 /** 保存（新建或更新）。指纹变化导致的唯一冲突返回 null 由调用方提示。 */
 export function saveQuestion(ctx: DbContext, req: SaveQuestionReq): { id: string } | 'duplicate' {
+  // 手工编辑同样必须满足与导入一致的基本完整性：选择题必须有选项、答案必须在选项内。
+  // 此前 validateQuestionInput 只在测试里被调用，界面保存路径没有防线。
+  // 非选择题（判断/填空/申论）允许参考答案为空（例如只有题面和用户草稿的申论题）。
+  if (req.type === 'single_choice' || req.type === 'multiple_choice') {
+    const invalid = validateQuestionInput(req);
+    if (invalid !== null) throw new Error(invalid);
+  } else if (req.stem.trim().length === 0) {
+    throw new Error('题干不能为空');
+  }
   const fingerprint = computeFingerprint(req.stem);
   const now = Date.now();
   const imageCount = countQuestionImages({
@@ -483,6 +494,23 @@ export function saveQuestion(ctx: DbContext, req: SaveQuestionReq): { id: string
 export function deleteQuestions(ctx: DbContext, ids: string[]): number {
   if (ids.length === 0) return 0;
   const idSet = new Set(ids);
+  // 试卷—题目是多对多且卷面题号/题量必须保持原样：
+  // 删除仍属于某套真题卷的题会让整卷缺题，直接拒绝并说明是哪几套卷。
+  const placeholdersForCheck = ids.map(() => '?').join(',');
+  const linkedPapers = queryAll<{ source: string }>(
+    ctx.raw,
+    `SELECT DISTINCT p.source AS source
+     FROM paper_questions pq JOIN papers p ON p.id = pq.paper_id
+     WHERE pq.question_id IN (${placeholdersForCheck})`,
+    [...ids]
+  );
+  if (linkedPapers.length > 0) {
+    const names = linkedPapers.slice(0, 3).map((row) => `「${row.source}」`).join('、');
+    throw new Error(
+      `这些题仍属于真题卷${names}${linkedPapers.length > 3 ? ' 等' : ''}，删除会让整卷缺题。` +
+        '如确实要删除，请先删除对应试卷或在「地区题库」重新导入源卷。'
+    );
+  }
   // ids 已在 IPC 层被 Zod 限制为 ≤500 条；这里只拼占位符，值一律走绑定参数，无注入面。
   const placeholders = ids.map(() => '?').join(',');
   ctx.orm.transaction(() => {
@@ -592,6 +620,29 @@ export function deleteQuestions(ctx: DbContext, ids: string[]): number {
  */
 export function mergeDuplicates(ctx: DbContext, keepId: string, removeIds: string[]): void {
   if (removeIds.includes(keepId)) throw new Error('removeIds 不能包含保留的题目');
+  if (removeIds.length > 0) {
+    // 同一套卷里只要出现两个「参与合并」的题位，合并后就会把两个题号压成一个，
+    // 该卷必然缺题/题量失真。这里按 paper_id 分组数题位，而不是只比较 keep 与单条 remove。
+    const involvedIds = [keepId, ...removeIds];
+    const placeholders = involvedIds.map(() => '?').join(',');
+    const crowdedPapers = queryAll<{ source: string; positions: number }>(
+      ctx.raw,
+      `SELECT p.source AS source, COUNT(*) AS positions
+       FROM paper_questions pq
+       JOIN papers p ON p.id = pq.paper_id
+       WHERE pq.question_id IN (${placeholders})
+       GROUP BY pq.paper_id
+       HAVING COUNT(*) > 1`,
+      involvedIds
+    );
+    if (crowdedPapers.length > 0) {
+      const names = crowdedPapers.slice(0, 3).map((row) => `「${row.source}」`).join('、');
+      throw new Error(
+        `合并会让试卷${names}${crowdedPapers.length > 3 ? ' 等' : ''}的卷面题位从多个压成一个，` +
+          '导致整卷缺题。请保留原题，或先删除试卷再从源题库重新导入。'
+      );
+    }
+  }
   ctx.orm.transaction(() => {
     const records = ctx.orm
       .select()
@@ -621,6 +672,113 @@ export function mergeDuplicates(ctx: DbContext, keepId: string, removeIds: strin
       .set({ targetId: keepId })
       .where(and(eq(notes.targetType, 'question'), inArray(notes.targetId, removeIds)))
       .run();
+    if (removeIds.length > 0) {
+      const removePlaceholders = removeIds.map(() => '?').join(',');
+      const removeIdSet = new Set(removeIds);
+      // 标签与申论草稿也是题目附属数据：合并时一并迁移，避免保留题丢标签、草稿被级联删除。
+      for (const removeId of removeIds) {
+        ctx.raw
+          .prepare(
+            `INSERT OR IGNORE INTO question_tags (question_id, tag_id)
+             SELECT ?, tag_id FROM question_tags WHERE question_id = ?`
+          )
+          .run(keepId, removeId);
+        ctx.raw
+          .prepare('UPDATE essay_drafts SET question_id = ? WHERE question_id = ?')
+          .run(keepId, removeId);
+      }
+
+      // 专题练习与会话的 question_ids 是无外键的 JSON 数组，必须同步把被合并题替换成保留题。
+      const affectedDrills = queryAll<{ id: string; question_ids: string }>(
+        ctx.raw,
+        `SELECT id, question_ids FROM special_drills
+         WHERE CASE WHEN json_valid(special_drills.question_ids)
+           THEN EXISTS (
+             SELECT 1 FROM json_each(special_drills.question_ids) je
+             WHERE je.value IN (${removePlaceholders})
+           )
+           ELSE 0 END`,
+        removeIds
+      );
+      for (const drill of affectedDrills) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(drill.question_ids);
+        } catch {
+          continue;
+        }
+        if (!Array.isArray(parsed)) continue;
+        const next: string[] = [];
+        for (const item of parsed) {
+          if (typeof item !== 'string') continue;
+          const mapped = removeIdSet.has(item) ? keepId : item;
+          if (!next.includes(mapped)) next.push(mapped);
+        }
+        if (next.length === 0) {
+          ctx.orm.delete(specialDrills).where(eq(specialDrills.id, drill.id)).run();
+        } else {
+          ctx.orm
+            .update(specialDrills)
+            .set({ questionIds: next })
+            .where(eq(specialDrills.id, drill.id))
+            .run();
+        }
+      }
+
+      const affectedSessions = queryAll<{ id: string; question_ids: string }>(
+        ctx.raw,
+        `SELECT id, question_ids FROM practice_sessions
+         WHERE CASE WHEN json_valid(practice_sessions.question_ids)
+           THEN EXISTS (
+             SELECT 1 FROM json_each(practice_sessions.question_ids) je
+             WHERE je.value IN (${removePlaceholders})
+           )
+           ELSE 0 END`,
+        removeIds
+      );
+      for (const session of affectedSessions) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(session.question_ids);
+        } catch {
+          continue;
+        }
+        if (!Array.isArray(parsed)) continue;
+        const next: string[] = [];
+        for (const item of parsed) {
+          if (typeof item !== 'string') continue;
+          const mapped = removeIdSet.has(item) ? keepId : item;
+          if (!next.includes(mapped)) next.push(mapped);
+        }
+        const agg = queryOne<{ answered: number; correct: number }>(
+          ctx.raw,
+          `SELECT COUNT(*) AS answered, COALESCE(SUM(is_correct), 0) AS correct
+           FROM answer_records WHERE session_id = ? AND ${ATTEMPTED_SQL}`,
+          [session.id]
+        );
+        ctx.orm
+          .update(practiceSessions)
+          .set({
+            questionIds: next,
+            totalQuestions: next.length,
+            answeredCount: agg?.answered ?? 0,
+            correctCount: agg?.correct ?? 0
+          })
+          .where(eq(practiceSessions.id, session.id))
+          .run();
+      }
+    }
+    // 试卷—题目多对多：把被合并题在每套卷中的「卷面题号/章节位置」迁移到保留题，
+    // 避免合并后某些试卷缺题。若同一套卷已经关联了保留题，则不能重复占位，保留原链接。
+    for (const removeId of removeIds) {
+      ctx.raw
+        .prepare(
+          `INSERT OR IGNORE INTO paper_questions (paper_id, question_id, section_index, question_number)
+           SELECT paper_id, ?, section_index, question_number
+           FROM paper_questions WHERE question_id = ?`
+        )
+        .run(keepId, removeId);
+    }
     // 记录迁移完毕后重算保留题的最近一次作答（迁移可能带入更新的记录），并清掉被删题的物化行
     refreshLatestOutcome(ctx, keepId);
     dropLatestOutcomes(ctx, removeIds);

@@ -187,6 +187,98 @@ describe('question_latest_outcome 一致性（真实 SQLite）', () => {
     deleteQuestions(ctx, [keep]);
   });
 
+  it('合并查重：标签、申论草稿、专题与会话的 JSON 引用一并迁移', () => {
+    const ctx = getDb();
+    const keep = mustSave(
+      saveQuestion(ctx, choiceReq({ stem: '合并迁移：保留题', correctAnswer: ['A'], tags: ['合并标签'] }))
+    );
+    const remove = mustSave(
+      saveQuestion(ctx, choiceReq({ stem: '合并迁移：被删题', correctAnswer: ['B'], tags: ['合并标签'] }))
+    );
+    const session = startSession(ctx, {
+      mode: 'sequential',
+      title: '合并迁移会话',
+      questionIds: [keep, remove]
+    });
+    saveAnswer(ctx, {
+      sessionId: session.sessionId, questionId: remove, userAnswer: 'A',
+      timeSpentSeconds: 10, markedUncertain: false, markedFavorite: false
+    });
+    ctx.raw
+      .prepare(
+        `INSERT INTO essay_drafts (id, question_id, draft_content, created_at)
+         VALUES ('merge-draft', ?, '申论草稿', ?)`
+      )
+      .run(remove, Date.now());
+    ctx.raw
+      .prepare(
+        `INSERT INTO special_drills (id, title, target_tags, question_ids, generated_by, status, created_at)
+         VALUES ('merge-drill', '合并迁移专题', '[]', ?, 'manual', 'pending', ?)`
+      )
+      .run(JSON.stringify([keep, remove]), Date.now());
+
+    mergeDuplicates(ctx, keep, [remove]);
+
+    const tagCount = ctx.raw
+      .prepare(
+        `SELECT COUNT(*) AS c FROM question_tags qt JOIN tags t ON t.id = qt.tag_id
+         WHERE qt.question_id = ? AND t.name = '合并标签'`
+      )
+      .get(keep) as { c: number };
+    expect(tagCount.c).toBe(1);
+
+    const draft = ctx.raw
+      .prepare('SELECT question_id FROM essay_drafts WHERE id = ?')
+      .get('merge-draft') as { question_id: string };
+    expect(draft.question_id).toBe(keep);
+
+    const drill = ctx.raw
+      .prepare('SELECT question_ids FROM special_drills WHERE id = ?')
+      .get('merge-drill') as { question_ids: string };
+    expect(JSON.parse(drill.question_ids)).toEqual([keep]);
+
+    const migratedSession = ctx.raw
+      .prepare('SELECT question_ids, total_questions, answered_count FROM practice_sessions WHERE id = ?')
+      .get(session.sessionId) as { question_ids: string; total_questions: number; answered_count: number };
+    expect(JSON.parse(migratedSession.question_ids)).toEqual([keep]);
+    expect(migratedSession.total_questions).toBe(1);
+    expect(migratedSession.answered_count).toBe(1);
+
+    deleteQuestions(ctx, [keep]);
+  });
+
+  it('合并查重：同一套卷里有两道待合并题时必须拒绝，避免卷面少题', () => {
+    const ctx = getDb();
+    const keep = mustSave(saveQuestion(ctx, choiceReq({ stem: '卷面保护：保留题' })));
+    const removeA = mustSave(saveQuestion(ctx, choiceReq({ stem: '卷面保护：待删题A' })));
+    const removeB = mustSave(saveQuestion(ctx, choiceReq({ stem: '卷面保护：待删题B' })));
+    const now = Date.now();
+    ctx.raw
+      .prepare(
+        `INSERT INTO papers (id, source, year, region, exam_type, variant, difficulty, question_count,
+                             image_question_count, chapters, pdf_file, source_url, created_at, updated_at)
+         VALUES ('merge-paper', '2026 合并保护卷', 2026, '国考', '国考', '', 3, 2, 0, '[]', NULL, NULL, ?, ?)`
+      )
+      .run(now, now);
+    const insertLink = ctx.raw.prepare(
+      `INSERT INTO paper_questions (paper_id, question_id, section_index, question_number)
+       VALUES ('merge-paper', ?, 0, ?)`
+    );
+    insertLink.run(removeA, 1);
+    insertLink.run(removeB, 2);
+
+    expect(() => mergeDuplicates(ctx, keep, [removeA, removeB])).toThrow(/卷面题位|缺题/);
+    const links = ctx.raw
+      .prepare('SELECT COUNT(*) AS c FROM paper_questions WHERE paper_id = ?')
+      .get('merge-paper') as { c: number };
+    expect(links.c).toBe(2);
+    expect(ctx.raw.prepare('SELECT COUNT(*) AS c FROM questions WHERE id IN (?, ?, ?)').get(keep, removeA, removeB)).toMatchObject({ c: 3 });
+
+    ctx.raw.prepare('DELETE FROM paper_questions WHERE paper_id = ?').run('merge-paper');
+    ctx.raw.prepare('DELETE FROM papers WHERE id = ?').run('merge-paper');
+    deleteQuestions(ctx, [keep, removeA, removeB]);
+  });
+
   it('物化表与旧 ROW_NUMBER 口径逐题等价（回归保护）', () => {
     const ctx = getDb();
     const ids: string[] = [];

@@ -1,9 +1,9 @@
-# 打包目录清理与交付说明（2026-11-27 更新）
+# 打包目录清理与交付说明（2026-11-29 更新）
 
 > **当前唯一交付目录：`gongkao-app/release/`**
-> 唯一安装包：`release/公考小究-0.2.0-x64-setup.exe`（约 90.4 MB）
+> 唯一安装包：`release/公考小究-0.4.0-x64-setup.exe`（约 181 MB）
 > 交付目录里还有 `安装说明.txt` 与 `install-from-ascii-path.cmd`（中文路径安装器闪退的解决办法）。
-> 安装包内 `resources/content-packs/fenbi-real-2026-national` 为 100 道真实题库内容包；`content-packs/starter` 不随包。
+> 安装包内 `resources/content-packs/fenbi-real-papers` 为 3,280 道真实国考真题内容包；测试内容包不随安装包分发。
 
 ## 现状
 

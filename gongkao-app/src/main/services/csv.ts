@@ -146,7 +146,14 @@ export function parseCsv(text: string): string[][] {
       continue;
     }
     if (ch === '"') {
-      inQuotes = true;
+      // 只有字段开头的引号才开启引用模式；题干中间的引号（如「所谓“好”」）按普通字符处理，
+      // 否则会吞掉后续分隔符，整行错列。
+      if (field.trim() === '') {
+        field = '';
+        inQuotes = true;
+      } else {
+        field += ch;
+      }
       i += 1;
       continue;
     }
@@ -396,6 +403,24 @@ export function jsonValueToDto(value: unknown, index: number): QuestionImportDto
     options = {};
     for (const [k, v] of Object.entries(rawOptions)) {
       if (typeof v === 'string') options[k] = v;
+    }
+  }
+
+  // 选择题必须有至少两个选项，且答案字母必须落在选项范围内；否则导入后在练习页无法作答。
+  if (type === 'single_choice' || type === 'multiple_choice') {
+    if (options === undefined || Object.keys(options).length < 2) {
+      throw new Error(`第 ${index} 条选择题至少需要 2 个选项`);
+    }
+    const answers = Array.isArray(correctAnswer) ? correctAnswer : [correctAnswer];
+    if (answers.length === 0) throw new Error(`第 ${index} 条选择题答案为空`);
+    if (type === 'single_choice' && answers.length !== 1) {
+      throw new Error(`第 ${index} 条单选题只能有一个正确答案`);
+    }
+    const letters = new Set(Object.keys(options).map((letter) => letter.toUpperCase()));
+    for (const answer of answers) {
+      if (!letters.has(answer.toUpperCase())) {
+        throw new Error(`第 ${index} 条答案 ${answer} 不在选项范围内`);
+      }
     }
   }
 

@@ -419,6 +419,8 @@ interface SourceAggRow {
   question_count: number;
   avg_difficulty: number | null;
   year: number | null;
+  region: string | null;
+  image_question_count: number;
 }
 
 interface SourceModuleRow {
@@ -460,6 +462,7 @@ export function paperSources(ctx: DbContext): PaperSourceSummary[] {
 
   function sessionStats(source: string): {
     attempts: number;
+    finishedAttempts: number;
     bestScore: number | null;
     lastSessionId: string | null;
     lastFinished: boolean;
@@ -467,13 +470,17 @@ export function paperSources(ctx: DbContext): PaperSourceSummary[] {
     const sessions = (sessionsBySource.get(source) ?? []).sort((a, b) => b.started - a.started);
     const latest = sessions[0];
     let best: number | null = null;
+    let finishedAttempts = 0;
     for (const session of sessions) {
-      if (session.finished === null || session.answered <= 0) continue;
+      if (session.finished === null) continue;
+      finishedAttempts += 1;
+      if (session.answered <= 0) continue;
       const score = sessionScore(session.correct, session.answered);
       best = best === null ? score : Math.max(best, score);
     }
     return {
       attempts: sessions.length,
+      finishedAttempts,
       bestScore: best,
       lastSessionId: latest !== undefined ? latest.id : null,
       lastFinished: latest !== undefined && latest.finished !== null
@@ -515,6 +522,17 @@ export function paperSources(ctx: DbContext): PaperSourceSummary[] {
       map[row.module as ExamModule] = row.c;
       modulesByPaper.set(row.paper_id, map);
     }
+    // 图片题数按当前关联题目实时统计，不依赖导入时写入的冗余字段（题目编辑后仍准确）。
+    const imageRows = queryAll<{ paper_id: string; image_question_count: number }>(
+      ctx.raw,
+      `SELECT pq.paper_id AS paper_id,
+              SUM(CASE WHEN q.has_images = 1 THEN 1 ELSE 0 END) AS image_question_count
+       FROM paper_questions pq JOIN questions q ON q.id = pq.question_id
+       GROUP BY pq.paper_id`
+    );
+    const imagesByPaper = new Map(
+      imageRows.map((row) => [row.paper_id, row.image_question_count] as const)
+    );
     for (const row of paperRows) {
       knownSources.add(row.source);
       let chapters: PaperChapter[] = [];
@@ -535,7 +553,7 @@ export function paperSources(ctx: DbContext): PaperSourceSummary[] {
         variant: row.variant,
         difficulty: row.difficulty,
         questionCount: row.question_count,
-        imageQuestionCount: row.image_question_count,
+        imageQuestionCount: imagesByPaper.get(row.id) ?? row.image_question_count,
         chapters,
         pdfFile: row.pdf_file,
         avgDifficulty: row.difficulty,
@@ -548,7 +566,12 @@ export function paperSources(ctx: DbContext): PaperSourceSummary[] {
   // 题库里用户自己导入 / 内容包之外的 source：仍需出现在试卷列表里（尤其是手工导入的题）。
   const agg = queryAll<SourceAggRow>(
     ctx.raw,
-    `SELECT source AS source, COUNT(*) AS question_count, AVG(difficulty) AS avg_difficulty, MAX(year) AS year
+    `SELECT source AS source,
+            COUNT(*) AS question_count,
+            AVG(difficulty) AS avg_difficulty,
+            MAX(year) AS year,
+            MAX(NULLIF(region, '')) AS region,
+            SUM(CASE WHEN has_images = 1 THEN 1 ELSE 0 END) AS image_question_count
      FROM questions WHERE source != ''
      GROUP BY source ORDER BY source DESC`
   );
@@ -569,12 +592,12 @@ export function paperSources(ctx: DbContext): PaperSourceSummary[] {
       id: '',
       source: row.source,
       year: row.year,
-      region: '国考',
+      region: row.region ?? '',
       examType: '',
       variant: '',
       difficulty,
       questionCount: row.question_count,
-      imageQuestionCount: 0,
+      imageQuestionCount: row.image_question_count,
       chapters: [],
       pdfFile: null,
       avgDifficulty: difficulty,

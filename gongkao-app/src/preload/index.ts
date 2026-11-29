@@ -39,6 +39,14 @@ const INVOKE_CHANNELS: ReadonlySet<string> = new Set<string>([
   'paper:sources',
   'paper:listSources',
   'paper:startSource',
+  'paper:detail',
+  'paper:openPdf',
+  'source:library',
+  'source:setRoot',
+  'source:pickRoot',
+  'source:refreshIndex',
+  'source:importPapers',
+  'source:audit',
   'analytics:moduleSummary',
   'analytics:errorDistribution',
   'analytics:subModuleHeatmap',
@@ -98,7 +106,11 @@ const INVOKE_CHANNELS: ReadonlySet<string> = new Set<string>([
 ]);
 
 /** 事件通道白名单（主 -> 渲染） */
-const EVENT_CHANNELS: ReadonlySet<string> = new Set<string>(['import:progress', 'content:progress']);
+const EVENT_CHANNELS: ReadonlySet<string> = new Set<string>([
+  'import:progress',
+  'content:progress',
+  'source:progress'
+]);
 
 const api: IpcApi = {
   invoke<K extends IpcChannel>(channel: K, payload: IpcContract[K]['req']): Promise<IpcContract[K]['res']> {

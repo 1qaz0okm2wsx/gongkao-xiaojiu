@@ -11,11 +11,11 @@ import path from 'node:path';
 import type { ContentPackState, ContentProgress } from '@shared/types';
 import { CONTENT_REPO_CONFIG_FILE } from '@shared/constants';
 import type { IpcContract } from '../contract';
-import { aiAnalyses } from '@main/db/schema';
 import { getDb, resolveDatabasePath } from '@main/db/client';
 import { restoreDatabaseFromFile } from '@main/services/dbRestore';
 import {
   ensureBundledContentPacks,
+  ensureProvenanceBackfill,
   getBundledPackDirectory,
   getBundledPackView,
   getLastPackState,
@@ -65,16 +65,11 @@ function isContentRepoConfigured(): boolean {
     const parsed: unknown = JSON.parse(readFileSync(configPath, 'utf-8'));
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false;
     const record = parsed as Record<string, unknown>;
-    for (const key of ['token', 'tokenEnc', 'tokenCipher', 'accessToken']) {
+    // 真实配置把密文存在 tokenEnc 字符串里；任意非空对象不算已配置，
+    // 避免坏配置让设置页误显示「已配置」。
+    for (const key of ['tokenEnc', 'tokenCipher', 'accessToken', 'token']) {
       const value = record[key];
       if (typeof value === 'string' && value.trim().length > 0) return true;
-      if (
-        typeof value === 'object' &&
-        value !== null &&
-        Object.keys(value as Record<string, unknown>).length > 0
-      ) {
-        return true;
-      }
     }
     return false;
   } catch {
@@ -119,17 +114,29 @@ export const contentHandlers: Partial<{
 
   'ai:analysisHistory': (payload) => {
     const ctx = getDb();
-    const rows = ctx.orm.select().from(aiAnalyses).all();
-    const sorted = rows.sort((a, b) => b.createdAt - a.createdAt);
     const start = (payload.page - 1) * payload.pageSize;
-    const items = sorted.slice(start, start + payload.pageSize).map((r) => ({
-      id: r.id,
-      scope: r.scope,
-      outputMarkdown: r.outputMarkdown,
-      modelUsed: r.modelUsed,
-      createdAt: r.createdAt
+    const total = (
+      ctx.raw.prepare('SELECT COUNT(*) AS c FROM ai_analyses').get() as { c: number } | undefined
+    )?.c ?? 0;
+    // 只取当前页：此前把全部分析记录读进内存再排序，历史多了会明显卡顿。
+    const rows = ctx.raw
+      .prepare(
+        `SELECT id, scope, output_markdown AS outputMarkdown, model_used AS modelUsed,
+                created_at AS createdAt
+         FROM ai_analyses ORDER BY created_at DESC LIMIT ? OFFSET ?`
+      )
+      .all(payload.pageSize, start) as Array<{
+      id: string;
+      scope: string;
+      outputMarkdown: string;
+      modelUsed: string;
+      createdAt: number;
+    }>;
+    const items = rows.map((row) => ({
+      ...row,
+      scope: row.scope as 'session' | 'module' | 'global'
     }));
-    return { items, total: sorted.length, page: payload.page, pageSize: payload.pageSize };
+    return { items, total, page: payload.page, pageSize: payload.pageSize };
   },
 
   /* ============================== 笔记 ============================== */
@@ -232,7 +239,9 @@ export const contentHandlers: Partial<{
     if (healthy) {
       try {
         // 文件不存在时 getDb() 会完成首次建库（幂等）
-        lastPack = getLastPackState(getDb());
+        const ctx = getDb();
+        ensureProvenanceBackfill(ctx);
+        lastPack = getLastPackState(ctx);
       } catch (initError) {
         healthy = false;
         error = `数据库初始化失败：${

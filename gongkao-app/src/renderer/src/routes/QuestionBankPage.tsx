@@ -38,6 +38,22 @@ interface Filters {
   hasNote: boolean;
 }
 
+const REPAIR_FIELD_LABELS: Readonly<Record<string, string>> = {
+  stem: '题干',
+  explanation: '解析',
+  correctAnswer: '答案',
+  options: '选项',
+  source: '来源'
+};
+
+function repairFieldLabel(field: string): string {
+  return REPAIR_FIELD_LABELS[field] ?? field;
+}
+
+function formatRepairAt(ts: number): string {
+  return new Date(ts).toLocaleString('zh-CN', { hour12: false });
+}
+
 const EMPTY_FILTERS: Filters = {
   module: '',
   subModule: '',
@@ -606,6 +622,43 @@ export function QuestionBankPage(): JSX.Element {
                 </button>
               </div>
             </div>
+            {detail.repair !== null &&
+              detail.repair !== undefined &&
+              Array.isArray(detail.repair.details) &&
+              detail.repair.details.length === 0 &&
+              detail.repair.message !== '' && (
+                <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
+                  {detail.repair.message}
+                </div>
+              )}
+            {detail.repair !== null &&
+              detail.repair !== undefined &&
+              Array.isArray(detail.repair.details) &&
+              detail.repair.details.length > 0 && (
+              <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
+                来自源数据校验/修复：
+                <ul className="mt-1 space-y-0.5">
+                  {detail.repair.details.map((item, index) => (
+                    <li key={`${item.field}-${item.repairedAt}-${index}`}>
+                      {repairFieldLabel(item.field)}（
+                      {item.status === 'repaired' ? '已修复' : '未解决'}）
+                      {item.sourceFile !== null && (
+                        <span className="text-amber-600"> · 源文件 {item.sourceFile}</span>
+                      )}
+                      <span className="text-amber-600"> · {formatRepairAt(item.repairedAt)}</span>
+                      {(item.before !== '' || item.after !== '') && (
+                        <span
+                          className="text-amber-600"
+                          title={`修复前：${item.before}\n修复后：${item.after}`}
+                        >
+                          {' '}· 修复前 {item.before.length} 字符 → 修复后 {item.after.length} 字符
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <MarkdownView content={detail.question.stem} className="mt-3" />
             {detail.question.options !== null && (
               <ul className="mt-2 space-y-1 text-sm">

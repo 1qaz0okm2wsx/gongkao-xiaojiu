@@ -71,7 +71,7 @@ function DrillDialog({
   onClose: () => void;
   onStart: (count: number, scope: 'all' | 'undone' | 'wrong') => void;
 }): JSX.Element {
-  const [count, setCount] = useState<number>(Math.min(10, Math.max(1, row.total)));
+  const [count, setCount] = useState<number>(Math.min(15, Math.max(1, row.total)));
   const [scope, setScope] = useState<'all' | 'undone' | 'wrong'>('all');
   const [busy, setBusy] = useState(false);
 
@@ -434,7 +434,7 @@ export function CatalogPage(): JSX.Element {
         <div className="p-10 text-center text-sm text-slate-500">加载考点数据…</div>
       ) : rows.length === 0 ? (
         <div className="card p-10 text-center text-sm text-slate-500">
-          题库还是空的。先到「题库」导入题目（支持 JSON / CSV，也可用 samples/示例题库.json 试跑），
+          题库还是空的。先到「题库」导入题目，或到「地区题库」导入项目内的真实省考/市考/选调源卷，
           这里会自动按知识点归类成考点。
           <div className="mt-4">
             <button type="button" className="btn-primary" onClick={() => navigate('/questions')}>

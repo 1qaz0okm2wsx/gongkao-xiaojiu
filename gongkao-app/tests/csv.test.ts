@@ -129,4 +129,16 @@ describe('jsonValueToDto 校验（JSON 导入逐条边界）', () => {
     );
     expect(dto.correctAnswer).toEqual(['A', 'B']);
   });
+
+  it('多选题字符串答案 / 选择题无选项明确报错', () => {
+    expect(() =>
+      jsonValueToDto(
+        { stem: '题干', type: 'multiple_choice', module: 'verbal', correctAnswer: 'AB', options: { A: '甲', B: '乙' } },
+        7
+      )
+    ).toThrow(/答案 AB 不在选项范围/);
+    expect(() =>
+      jsonValueToDto({ stem: '题干', type: 'single_choice', module: 'verbal', correctAnswer: 'A' }, 8)
+    ).toThrow(/至少需要 2 个选项/);
+  });
 });

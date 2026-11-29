@@ -15,15 +15,17 @@
  *
  * 用法：node tools/verify-packaged-main.mjs [release目录，默认 release]
  */
-import { existsSync, mkdtempSync, rmSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(__dirname, '..');
 const APP = join(REPO, 'gongkao-app');
+// 系统 %TEMP% 在受控环境里可能不可写（PITFALLS C5）；统一用项目内临时目录。
+const TMP_BASE = join(APP, '.cache', 'tmp');
+mkdirSync(TMP_BASE, { recursive: true });
 const releaseDir = process.argv[2] ?? 'release';
 const releasePath = join(APP, releaseDir);
 
@@ -42,7 +44,7 @@ try {
     ? join(REPO, 'tools', '7zip', 'full', '7z.exe')
     : '7z';
   if (setupExe !== '') {
-    setupExtractRoot = mkdtempSync(join(tmpdir(), 'pkg-setup-'));
+    setupExtractRoot = mkdtempSync(join(TMP_BASE, 'pkg-setup-'));
     execFileSync(sevenZip, ['x', setupExe, `-o${join(setupExtractRoot, 'nsis')}`, '-y'], {
       timeout: 300000,
       stdio: 'ignore'
@@ -93,7 +95,7 @@ if (!existsSync(asarPath)) {
 }
 
 // 1. 解包 asar 到临时目录（Electron 的 Node 模式可以直接 require 解包后的文件）
-const work = mkdtempSync(join(tmpdir(), 'pkg-main-'));
+const work = mkdtempSync(join(TMP_BASE, 'pkg-main-'));
 const extracted = join(work, 'app');
 execFileSync('npx', ['asar', 'extract', asarPath, extracted], {
   cwd: APP,
@@ -329,6 +331,7 @@ env['GONGKAO_DB_PATH'] = dbPath;
 env['GONGKAO_USERDATA'] = work;
 env['GONGKAO_CONTENT_PACK_ROOT'] = packagedContentPackRoot;
 env['TEMP'] = join(APP, '.cache', 'tmp');
+env['TMP'] = join(APP, '.cache', 'tmp');
 
 let stdout = '';
 try {

@@ -15,15 +15,17 @@
  *
  * 用法：node tools/verify-package.mjs [release目录名，默认 release]
  */
-import { existsSync, readdirSync, readFileSync, statSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(__dirname, '..');
 const APP = join(REPO, 'gongkao-app');
+// 系统 %TEMP% 在受控环境里可能不可用；核验临时文件统一放项目内。
+const TMP_BASE = join(APP, '.cache', 'tmp');
+mkdirSync(TMP_BASE, { recursive: true });
 const releaseDir = join(APP, process.argv[2] ?? 'release');
 
 const results = [];
@@ -54,7 +56,7 @@ if (existsSync(setupPath)) {
 // ---------- 2. 从安装包内解出真实应用（比 win-unpacked 更权威） ----------
 // 背景：release/win-unpacked 可能因 asar 被系统进程锁定而停留在旧版本；安装包才是交付物。
 // 用项目内 7-Zip 解开 NSIS → $PLUGINSDIR/app-64.7z → 真实应用目录，后续所有检查都针对它。
-const unpackedWork = mkdtempSync(join(tmpdir(), 'setup-unpack-'));
+const unpackedWork = mkdtempSync(join(TMP_BASE, 'setup-unpack-'));
 const sevenZip = existsSync(join(REPO, 'tools', '7zip', 'full', '7z.exe'))
   ? join(REPO, 'tools', '7zip', 'full', '7z.exe')
   : '7z';
@@ -101,7 +103,7 @@ if (existsSync(asarPath)) {
   const asarSizeMB = statSync(asarPath).size / 1024 / 1024;
   check('6. asar 体积合理（>20MB 说明依赖已打进去）', asarSizeMB > 20, `${asarSizeMB.toFixed(1)}MB`);
 
-  const tmp = mkdtempSync(join(tmpdir(), 'asar-verify-'));
+  const tmp = mkdtempSync(join(TMP_BASE, 'asar-verify-'));
   try {
     execFileSync('npx', ['asar', 'extract', asarPath, tmp], {
       cwd: APP,

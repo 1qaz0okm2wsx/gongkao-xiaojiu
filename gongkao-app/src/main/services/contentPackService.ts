@@ -705,6 +705,77 @@ function importPackPapers(
 }
 
 /**
+ * 内容包导入后的溯源回填：
+ * - 旧库里的题目可能还没有 external_id（粉笔题目 id），按内容包 DTO 的指纹回填；
+ * - 题目地区按所属试卷回填（同一题可跨卷，取第一条有地区的归属）。
+ *
+ * 这些字段只用于回源校验/修复与专题地区筛选，不改变题干、答案或解析。
+ */
+function backfillProvenance(ctx: DbContext, shards: QuestionImportDto[][]): void {
+  const rows: Array<{ fingerprint: string; externalId: string }> = [];
+  for (const shard of shards) {
+    for (const dto of shard) {
+      const externalId = dto.externalId?.trim() ?? '';
+      if (externalId === '') continue;
+      rows.push({ fingerprint: computeDtoFingerprint(dto), externalId });
+    }
+  }
+  ctx.orm.transaction(() => {
+    const update = ctx.raw.prepare(
+      'UPDATE questions SET external_id = ? WHERE fingerprint = ? AND (external_id IS NULL OR external_id = \'\')'
+    );
+    for (const row of rows) update.run(row.externalId, row.fingerprint);
+    ctx.raw.exec(`
+      UPDATE questions
+      SET region = COALESCE((
+        SELECT p.region FROM paper_questions pq
+        JOIN papers p ON p.id = pq.paper_id
+        WHERE pq.question_id = questions.id AND p.region != ''
+        LIMIT 1
+      ), '')
+      WHERE region = '' OR region IS NULL
+    `);
+  });
+}
+
+/** 内容包 DTO 语义校验：题干/答案/解析不能为空，选择题答案必须在选项范围内 */
+function validatePackDto(dto: QuestionImportDto): string | null {
+  if (typeof dto.stem !== 'string' || dto.stem.trim() === '') return '题干为空';
+  if (String(dto.explanation ?? '').trim() === '') return '解析为空';
+  const answer = dto.correctAnswer;
+  const empty =
+    answer === null ||
+    answer === undefined ||
+    (typeof answer === 'string' && answer.trim() === '') ||
+    (Array.isArray(answer) && answer.length === 0);
+  if (empty) return '答案为空';
+  const isChoice = dto.type === 'single_choice' || dto.type === 'multiple_choice';
+  if (isChoice) {
+    const optionCount = dto.options !== undefined ? Object.keys(dto.options).length : 0;
+    if (optionCount < 2) return '选择题至少需要 2 个选项';
+    const answers = Array.isArray(answer) ? answer : [answer];
+    if (answers.length === 0) return '选择题答案为空';
+    if (dto.type === 'single_choice' && answers.length !== 1) return '单选题只能有一个正确答案';
+  }
+  if (
+    dto.type === 'true_false' &&
+    (typeof answer !== 'string' || !['true', 'false', '正确', '错误', '对', '错'].includes(answer))
+  ) {
+    return '判断题答案必须是 true/false（或正确/错误）';
+  }
+  if (dto.options !== undefined) {
+    const letters = new Set(Object.keys(dto.options));
+    const answers = Array.isArray(answer) ? answer : [answer];
+    for (const item of answers) {
+      if (!letters.has(String(item).toUpperCase())) {
+        return `答案 ${String(item)} 不在选项范围内`;
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * 导入已校验的内容包。策略固定 skip（不覆盖用户数据）。
  * 每个分片单独走 executeImport（批次记录可按分片追溯），分片之间检查取消。
  *
@@ -718,6 +789,7 @@ async function importVerifiedPack(
 ): Promise<ContentImportResult> {
   const { manifest, shards } = verified;
   const total = manifest.questionCount;
+  const startedAt = Date.now();
   let imported = 0;
   let skipped = 0;
   let processed = 0;
@@ -749,19 +821,33 @@ async function importVerifiedPack(
     }
   }
 
+  const failures: string[] = [];
   for (let index = 0; index < shards.length; index += 1) {
     // 先让出事件循环，再做取消检查：这样用户在上一批进度出现后点击「取消」，
     // 下一次检查能真正看到 cancelRequested。
     await yieldToEventLoop();
     if (shouldCancel(options)) {
-      return cancelledResult(manifest, imported, skipped, processed, options);
+      return { ...cancelledResult(manifest, imported, skipped, processed, options), failures };
     }
 
     const shard = manifest.shards[index];
     const dtos = shards[index] ?? [];
     const shardFile = shard?.file ?? `shard-${index + 1}`;
 
-    const summary = executeImport(ctx, dtos, 'skip', null, true, {
+    // 语义校验不合格的题不静默入库：记录中文原因，其他题继续导入。
+    const valid: QuestionImportDto[] = [];
+    const originalIndex: number[] = [];
+    dtos.forEach((dto, dtoIndex) => {
+      const reason = validatePackDto(dto);
+      if (reason !== null) {
+        failures.push(`${shardFile} 第 ${dtoIndex + 1} 题：${reason}`);
+        return;
+      }
+      valid.push(dto);
+      originalIndex.push(dtoIndex);
+    });
+
+    const summary = executeImport(ctx, valid, 'skip', null, true, {
       sourceFile: `content-pack:${manifest.packId}/${shardFile}`,
       format: 'json'
     });
@@ -769,12 +855,36 @@ async function importVerifiedPack(
     skipped += summary.skipped;
     processed += dtos.length;
 
+    // 写库失败先原样重试一次（常见于临时锁/约束碰撞）；仍失败才进入错误清单。
+    if (summary.failed.length > 0) {
+      const retryDtos = summary.failed
+        .map((failure) => valid[failure.index])
+        .filter((dto): dto is QuestionImportDto => dto !== undefined);
+      const retry = executeImport(ctx, retryDtos, 'skip', null, true, {
+        sourceFile: `content-pack:${manifest.packId}/${shardFile}#retry`,
+        format: 'json'
+      });
+      imported += retry.imported;
+      skipped += retry.skipped;
+      const stillFailed = new Set(retry.failed.map((failure) => failure.index));
+      summary.failed.forEach((failure, retryIndex) => {
+        if (!stillFailed.has(retryIndex)) return;
+        const dtoIndex = originalIndex[failure.index] ?? failure.index;
+        failures.push(`${shardFile} 第 ${dtoIndex + 1} 题：${failure.reason}`);
+      });
+    }
+
+    const elapsedMs = Math.max(0, Date.now() - startedAt);
     options.onProgress?.({
       stage: 'import',
       percent: total > 0 ? Math.round((processed / total) * 100) : 100,
       message: `导入 ${processed}/${total} 题…`,
       current: processed,
-      total
+      total,
+      elapsedMs,
+      ...(elapsedMs >= 200 && processed > 0
+        ? { questionsPerSecond: Math.round((processed / (elapsedMs / 1000)) * 10) / 10 }
+        : {})
     });
   }
 
@@ -786,15 +896,26 @@ async function importVerifiedPack(
     total
   });
   importPackPapers(ctx, manifest, shards);
+  backfillProvenance(ctx, shards);
 
-  writePackState(ctx, manifest);
+  // 只有全部题目成功入库才记「该版本已完成」。否则下次启动会因版本相同直接跳过，
+  // 失败题永远没有机会通过「重试导入」补回。
+  if (failures.length === 0) writePackState(ctx, manifest);
 
+  const doneElapsedMs = Math.max(0, Date.now() - startedAt);
   options.onProgress?.({
     stage: 'done',
     percent: 100,
-    message: `内容包导入完成：共 ${total} 题`,
+    message:
+      failures.length === 0
+        ? `内容包导入完成：共 ${total} 题`
+        : `内容包导入完成：共 ${total} 题，${failures.length} 道失败（见错误清单）`,
     current: total,
-    total
+    total,
+    elapsedMs: doneElapsedMs,
+    ...(doneElapsedMs >= 200 && total > 0
+      ? { questionsPerSecond: Math.round((total / (doneElapsedMs / 1000)) * 10) / 10 }
+      : {})
   });
 
   return {
@@ -803,8 +924,53 @@ async function importVerifiedPack(
     imported,
     skipped,
     total,
-    cancelled: false
+    cancelled: false,
+    failures
   };
+}
+
+/**
+ * 启动后的一次性溯源回填（老库升级到 v7 时用）：
+ * 已安装用户的内容包版本往往与内置包一致，ensureBundledContentPacks 会直接跳过，
+ * 因此需要单独从已导入的内置包分片回填 external_id / region。
+ */
+export function ensureProvenanceBackfill(ctx: DbContext): { backfilled: boolean; questions: number } {
+  const flag = ctx.raw
+    .prepare('SELECT value FROM app_kv WHERE key = ?')
+    .get('source.provenance.v1') as { value: string } | undefined;
+  if (flag !== undefined) return { backfilled: false, questions: 0 };
+
+  const dir = getBundledPackDirectory();
+  if (dir === null) return { backfilled: false, questions: 0 };
+  const paperCount = ctx.raw.prepare('SELECT COUNT(*) AS c FROM papers').get() as { c: number };
+  if (paperCount.c === 0) return { backfilled: false, questions: 0 };
+
+  let manifest: ContentPackManifest;
+  try {
+    manifest = readManifestFile(dir);
+  } catch {
+    return { backfilled: false, questions: 0 };
+  }
+  const shards: QuestionImportDto[][] = [];
+  try {
+    for (const shard of manifest.shards) {
+      const file = resolveShardPath(dir, shard.file);
+      const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+      const list = Array.isArray(parsed)
+        ? parsed
+        : Object.values(parsed as Record<string, unknown>);
+      shards.push(list as QuestionImportDto[]);
+    }
+  } catch (error) {
+    // 溯源回填只是锦上添花；分片损坏不能让 content:status / 启动门禁整个失败。
+    console.warn('[content] provenance backfill skipped: shard unreadable', error);
+    return { backfilled: false, questions: 0 };
+  }
+  backfillProvenance(ctx, shards);
+  ctx.raw
+    .prepare('INSERT OR REPLACE INTO app_kv (key, value, updated_at) VALUES (?, ?, ?)')
+    .run('source.provenance.v1', JSON.stringify({ at: Date.now(), packId: manifest.packId }), Date.now());
+  return { backfilled: true, questions: manifest.questionCount };
 }
 
 /** 校验并导入一个内容包目录（重复导入走 skip，不覆盖已有题目） */
@@ -828,12 +994,44 @@ export async function importContentPackFromDirectory(
   return await importVerifiedPack(ctx, verified, options);
 }
 
+/** 版本相同还不够：卷/题关联被外部破坏时也要重新走一次 skip 导入补齐。 */
+function bundledPackStillComplete(ctx: DbContext, manifest: ContentPackManifest): boolean {
+  const papers = manifest.papers;
+  if (papers === undefined || papers.length === 0) return true;
+  const count = ctx.raw.prepare(
+    'SELECT COUNT(*) AS c FROM paper_questions WHERE paper_id = ?'
+  );
+  for (const paper of papers) {
+    const row = count.get(paper.id) as { c: number } | undefined;
+    if (row === undefined || row.c < paper.questionCount) return false;
+  }
+  return true;
+}
+
 /**
  * 启动时确保内置内容包已导入：
  * - app_kv 中同一 packId 的 version 与 manifest 相同 → 跳过；
  * - 版本不同 → 走 skip 策略补齐缺失题目（不覆盖用户修改）。
  */
-export async function ensureBundledContentPacks(
+let ensureBundledInFlight: Promise<ContentImportResult[]> | null = null;
+
+/**
+ * 启动门禁的并发保护：React StrictMode 在开发态会执行两次 effect，
+ * 两次 content:ensureBundled 必须共享同一次导入，不能并发写同一批数据。
+ */
+export function ensureBundledContentPacks(
+  ctx: DbContext,
+  onProgress?: (progress: ContentProgress) => void
+): Promise<ContentImportResult[]> {
+  if (ensureBundledInFlight !== null) return ensureBundledInFlight;
+  const run = ensureBundledContentPacksUnlocked(ctx, onProgress).finally(() => {
+    ensureBundledInFlight = null;
+  });
+  ensureBundledInFlight = run;
+  return run;
+}
+
+async function ensureBundledContentPacksUnlocked(
   ctx: DbContext,
   onProgress?: (progress: ContentProgress) => void
 ): Promise<ContentImportResult[]> {
@@ -854,7 +1052,12 @@ export async function ensureBundledContentPacks(
     }
 
     const state = readPackState(ctx, manifest.packId);
-    if (state !== null && state.version === manifest.version) {
+    if (
+      state !== null &&
+      state.version === manifest.version &&
+      state.questionCount === manifest.questionCount &&
+      bundledPackStillComplete(ctx, manifest)
+    ) {
       results.push({
         packId: manifest.packId,
         version: manifest.version,

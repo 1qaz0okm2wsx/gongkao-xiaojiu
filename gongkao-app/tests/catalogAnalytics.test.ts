@@ -377,9 +377,30 @@ describe('错题 / 收藏 / 笔记知识树与真题卷列表', () => {
     const paper = paperSources(ctx).find((p) => p.source === source);
     expect(paper?.questionCount).toBe(3);
     expect(paper?.attempts).toBe(1);
+    expect(paper?.finishedAttempts).toBe(1);
     expect(paper?.bestScore).toBe(100);
     expect(paper?.lastFinished).toBe(true);
     expect(paper?.moduleCounts['verbal']).toBe(3);
     expect(paper?.avgDifficulty).toBe(3);
+  });
+
+  it('真题卷列表：手工来源的地区与图片题数取题库真实值（不写死国考/0）', () => {
+    const ctx = getDb();
+    const source = '2026 山东事业单位（手工来源测试）';
+    const q = mustSave(
+      saveQuestion(
+        ctx,
+        choiceReq(
+          '图片题：请观察下图 <img src="data:image/png;base64,AAAA"> 并选择',
+          'judgment',
+          '图形推理'
+        )
+      )
+    );
+    ctx.raw.prepare('UPDATE questions SET source = ?, region = ? WHERE id = ?').run(source, '山东', q);
+
+    const paper = paperSources(ctx).find((p) => p.source === source);
+    expect(paper?.region).toBe('山东');
+    expect(paper?.imageQuestionCount).toBe(1);
   });
 });

@@ -16,6 +16,7 @@ import {
 import {
   BarChart3,
   BookOpen,
+  Database,
   FileText,
   Home,
   LayoutList,
@@ -35,6 +36,7 @@ import { HomePage } from '@renderer/routes/HomePage';
 import { QuestionBankPage } from '@renderer/routes/QuestionBankPage';
 import { CatalogPage } from '@renderer/routes/CatalogPage';
 import { PapersPage } from '@renderer/routes/PapersPage';
+import { SourceLibraryPage } from '@renderer/routes/SourceLibraryPage';
 import { HistoryPage } from '@renderer/routes/HistoryPage';
 import { WrongBookPage } from '@renderer/routes/WrongBookPage';
 import { PracticePage } from '@renderer/routes/PracticePage';
@@ -118,6 +120,7 @@ const NAV_ITEMS: Array<{ to: string; label: string; icon: JSX.Element }> = [
   { to: '/questions', label: '题库', icon: <BookOpen size={18} /> },
   { to: '/catalog', label: '考点目录', icon: <Target size={18} /> },
   { to: '/papers', label: '历年试卷', icon: <FileText size={18} /> },
+  { to: '/source-library', label: '地区题库', icon: <Database size={18} /> },
   { to: '/wrongbook', label: '错题本', icon: <AlertCircle size={18} /> },
   { to: '/compose', label: '组卷练习', icon: <LayoutList size={18} /> },
   { to: '/drills', label: '专题练习', icon: <Sparkles size={18} /> },
@@ -245,7 +248,15 @@ export function App(): JSX.Element {
 
       setBoot({ state: 'importing', status });
       try {
-        await invoke('content:ensureBundled', {});
+        const res = await invoke('content:ensureBundled', {});
+        const failures = res.result?.failures ?? [];
+        if (failures.length > 0) {
+          throw new Error(
+            `有 ${failures.length} 道题导入失败：${failures.slice(0, 5).join('；')}${
+              failures.length > 5 ? '…' : ''
+            }`
+          );
+        }
       } catch (error) {
         if (!cancelled) {
           setBoot({ state: 'importError', status, message: describeError(error) });
@@ -380,6 +391,7 @@ export function App(): JSX.Element {
           <Route path="/questions" element={<QuestionBankPage />} />
           <Route path="/catalog" element={<CatalogPage />} />
           <Route path="/papers" element={<PapersPage />} />
+          <Route path="/source-library" element={<SourceLibraryPage />} />
           <Route path="/wrongbook" element={<WrongBookPage />} />
           <Route path="/history" element={<HistoryPage />} />
           <Route path="/compose" element={<ComposePage />} />

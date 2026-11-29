@@ -32,6 +32,7 @@ import {
   parseCsv
 } from '@main/services/csv';
 import { getDb } from '@main/db/client';
+import { latestRepairLogs, repairQuestionIfNeeded } from '@main/services/sourceLibraryService';
 import { IMPORT_PREVIEW_LIMIT } from '@shared/constants';
 import type { QuestionImportDto } from '@shared/types';
 
@@ -86,10 +87,27 @@ export const questionHandlers: Partial<{
     return listQuestions(getDb(), payload);
   },
 
-  'question:detail': (payload) => {
-    const detail = getQuestionDetail(getDb(), payload.id);
+  'question:detail': async (payload) => {
+    const ctx = getDb();
+    // 打开详情时做一次轻量回源校验：只有字段为空/答案越界才修复，正常题不读源库。
+    const repair = await repairQuestionIfNeeded(ctx, payload.id);
+    const detail = getQuestionDetail(ctx, payload.id);
     if (detail === null) throw new Error(`题目不存在: ${payload.id}`);
-    return detail;
+    // 之前修过、但这次已经正常的题也要能看到「来自源数据校验/修复」的历史记录。
+    const history = repair === null ? latestRepairLogs(ctx, payload.id) : [];
+    const repairInfo =
+      repair ??
+      (history.length > 0
+        ? {
+            checked: 1,
+            issues: 0,
+            repaired: history.filter((item) => item.status === 'repaired').length,
+            unresolved: history.filter((item) => item.status === 'unresolved').length,
+            details: history,
+            message: '该题有历史回源校验/修复记录'
+          }
+        : null);
+    return { ...detail, repair: repairInfo };
   },
 
   'question:save': (payload) => {

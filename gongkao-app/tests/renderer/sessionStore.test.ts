@@ -171,4 +171,150 @@ describe('暂停计时口径（sessionStore 单测）', () => {
     expect(finished?.totalTimeSeconds).toBe(120);
     expect(invokeMock).not.toHaveBeenCalled();
   });
+  it('快速连续切题：index 立即前进，不因异步落盘回到旧题', () => {
+    const s = useSessionStore;
+    const makeQuestion = (id: string): never =>
+      ({
+        id,
+        type: 'single_choice',
+        stem: id,
+        options: { A: '甲', B: '乙' },
+        correctAnswer: ['A'],
+        explanation: '解析',
+        module: 'verbal',
+        subModule: '主旨概括',
+        difficulty: 2,
+        source: '',
+        year: 2025,
+        hasImages: false,
+        imageCount: 0,
+        cognitiveLevel: null,
+        material: null,
+        groupId: null,
+        fingerprint: `fp-${id}`,
+        tags: [],
+        createdAt: 0,
+        updatedAt: 0
+      }) as never;
+    s.setState({
+      sessionId: 's-nav',
+      session: {
+        id: 's-nav',
+        mode: 'sequential',
+        title: '切题',
+        paperConfig: null,
+        startedAt: 0,
+        finishedAt: null,
+        totalQuestions: 2,
+        answeredCount: 0,
+        correctCount: 0,
+        totalTimeSeconds: 0,
+        durationSeconds: null,
+        studyMode: false
+      },
+      questions: [makeQuestion('q-1'), makeQuestion('q-2'), makeQuestion('q-3')],
+      perQuestion: {},
+      index: 0,
+      enteredAt: 0,
+      reviewMode: false,
+      loading: false,
+      finished: null,
+      paused: false
+    });
+    void s.getState().setCurrentIndex(1);
+    expect(s.getState().index).toBe(1);
+    void s.getState().setCurrentIndex(2);
+    expect(s.getState().index).toBe(2);
+  });
+
+  it('提交期间点收藏：提交结果按最新状态合并，不覆盖收藏', async () => {
+    const s = useSessionStore;
+    const invokeMock = vi.mocked(invoke);
+    const resolvers: Array<(value: unknown) => void> = [];
+    invokeMock.mockImplementation(((channel: string) => {
+      if (channel === 'session:saveAnswer') {
+        return new Promise((resolve) => resolvers.push(resolve));
+      }
+      if (channel === 'session:summary') {
+        return Promise.resolve({
+          sessionId: 's-submit',
+          totalQuestions: 1,
+          answeredCount: 1,
+          correctCount: 1,
+          finishedAt: null
+        });
+      }
+      return Promise.resolve({});
+    }) as never);
+
+    const question = {
+      id: 'q-submit',
+      type: 'single_choice',
+      stem: '提交合并',
+      options: { A: '甲', B: '乙' },
+      correctAnswer: ['A'],
+      explanation: '解析',
+      module: 'verbal',
+      subModule: '主旨概括',
+      difficulty: 2,
+      source: '',
+      year: 2025,
+      hasImages: false,
+      imageCount: 0,
+      cognitiveLevel: null,
+      material: null,
+      groupId: null,
+      fingerprint: 'fp-submit',
+      tags: [],
+      createdAt: 0,
+      updatedAt: 0
+    } as never;
+    s.setState({
+      sessionId: 's-submit',
+      session: {
+        id: 's-submit',
+        mode: 'sequential',
+        title: '提交',
+        paperConfig: null,
+        startedAt: 0,
+        finishedAt: null,
+        totalQuestions: 1,
+        answeredCount: 0,
+        correctCount: 0,
+        totalTimeSeconds: 0,
+        durationSeconds: null,
+        studyMode: false
+      },
+      questions: [question],
+      perQuestion: {
+        'q-submit': {
+          userAnswer: ['A'],
+          submitted: false,
+          isCorrect: null,
+          correctAnswer: null,
+          timeSpentSeconds: 5,
+          uncertain: false,
+          favorite: false,
+          errorReasonTag: null
+        }
+      },
+      index: 0,
+      enteredAt: 0,
+      reviewMode: false,
+      loading: false,
+      finished: null,
+      paused: false
+    });
+
+    const submitting = s.getState().submitCurrent();
+    await Promise.resolve();
+    void s.getState().toggleFavorite();
+    expect(s.getState().perQuestion['q-submit']?.favorite).toBe(true);
+    resolvers[0]?.({ isCorrect: true, correctAnswer: ['A'], redoCount: 0 });
+    await submitting;
+    const per = s.getState().perQuestion['q-submit'];
+    expect(per?.submitted).toBe(true);
+    expect(per?.favorite).toBe(true);
+  });
+
 });

@@ -55,6 +55,13 @@ export const questions = sqliteTable(
     difficulty: integer('difficulty').notNull().default(3),
     source: text('source').notNull().default(''),
     year: integer('year'),
+    /**
+     * 粉笔题目唯一 id（回源校验/修复的稳定键）。
+     * 手工录入题为 null；内容包与地区源导入会写入。唯一索引允许多个 null。
+     */
+    externalId: text('external_id'),
+    /** 所属地区（国考 / 重庆 / 深圳…）；用于专题练习按地区筛选，手工题为空串 */
+    region: text('region').notNull().default(''),
     /** 题干/选项/材料/解析任一含图片（与题型正交，任何题型都可能有图） */
     hasImages: integer('has_images', { mode: 'boolean' }).notNull().default(false),
     /** 该题所有字段中的图片引用数量 */
@@ -71,12 +78,14 @@ export const questions = sqliteTable(
   },
   (t) => ({
     fingerprintUnique: uniqueIndex('questions_fingerprint_uq').on(t.fingerprint),
+    externalIdUnique: uniqueIndex('questions_external_id_uq').on(t.externalId),
     moduleIdx: index('questions_module_sub_diff_idx').on(
       t.module,
       t.subModule,
       t.difficulty
     ),
     sourceIdx: index('questions_source_idx').on(t.source),
+    regionIdx: index('questions_region_idx').on(t.region),
     yearIdx: index('questions_year_idx').on(t.year),
     groupIdx: index('questions_group_idx').on(t.groupId),
     imageIdx: index('questions_has_images_idx').on(t.hasImages, t.module),
@@ -386,6 +395,56 @@ export const importBatches = sqliteTable(
 );
 
 /**
+ * 源题库索引：粉笔题目 id -> 项目内源 JSON 文件。
+ *
+ * 由「地区题库」扫描 `题库/catalog.json` 与各试卷 JSON 生成，用于：
+ * - 回源校验/修复时按题目唯一 id 快速定位源文件（不必每次遍历 903 个 JSON）；
+ * - 统计源数据覆盖的题位数量（题位可跨卷复用，不按题干去重）。
+ */
+export const sourceQuestionIndex = sqliteTable(
+  'source_question_index',
+  {
+    externalId: text('external_id').primaryKey(),
+    paperId: integer('paper_id').notNull(),
+    paperSource: text('paper_source').notNull().default(''),
+    /** 源 JSON 相对题库根目录的路径 */
+    jsonPath: text('json_path').notNull(),
+    /** 题目在该试卷 questionIds / solutions 中的顺序（从 0 开始） */
+    questionIndex: integer('question_index').notNull().default(0),
+    updatedAt: integer('updated_at').notNull()
+  },
+  (t) => ({
+    paperIdx: index('source_question_index_paper_idx').on(t.paperId)
+  })
+);
+
+/**
+ * 回源校验/修复日志：任何自动修复都必须可追溯。
+ * - repaired：字段已按源 JSON 修复
+ * - unresolved：源 JSON 缺失 / 源字段为空 / 无法唯一定位，未改动数据库
+ */
+export const questionRepairLogs = sqliteTable(
+  'question_repair_logs',
+  {
+    id: text('id').primaryKey(),
+    questionId: text('question_id').notNull(),
+    externalId: text('external_id'),
+    field: text('field').notNull(),
+    beforeValue: text('before_value'),
+    afterValue: text('after_value'),
+    /** 源 JSON 相对题库根目录的路径 */
+    sourceFile: text('source_file'),
+    status: text('status').notNull().default('repaired'),
+    message: text('message'),
+    repairedAt: integer('repaired_at').notNull()
+  },
+  (t) => ({
+    questionIdx: index('question_repair_logs_question_idx').on(t.questionId, t.repairedAt),
+    timeIdx: index('question_repair_logs_time_idx').on(t.repairedAt)
+  })
+);
+
+/**
  * 统计快照表：每次交卷时写入一行，记录当时的全局统计画像。
  * 预测分趋势图、学习曲线直接从本表读时间序列，不再每次现算 answer_records 全表。
  */
@@ -505,3 +564,5 @@ export type AppKvRow = typeof appKv.$inferSelect;
 export type StudyGoalRow = typeof studyGoals.$inferSelect;
 export type StatsSnapshotRow = typeof statsSnapshots.$inferSelect;
 export type QuestionLatestOutcomeRow = typeof questionLatestOutcome.$inferSelect;
+export type SourceQuestionIndexRow = typeof sourceQuestionIndex.$inferSelect;
+export type QuestionRepairLogRow = typeof questionRepairLogs.$inferSelect;

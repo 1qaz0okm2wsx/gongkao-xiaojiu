@@ -27,7 +27,8 @@ const TOOLS_DIR = dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = resolve(TOOLS_DIR, '..', 'gongkao-app');
 const ELECTRON_EXE = join(APP_ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
 const MAIN_ENTRY = join(APP_ROOT, 'out', 'main', 'index.js');
-const SAMPLE_JSON = join(APP_ROOT, 'samples', '示例题库.json');
+/** 导入向导验证使用真实国考题目 fixture（18 题），不再依赖已删除的 samples 示例文件 */
+const IMPORT_JSON = join(APP_ROOT, 'tests', 'fixtures', 'starter', 'shard-0001.json');
 const APP_VERSION = JSON.parse(readFileSync(join(APP_ROOT, 'package.json'), 'utf8')).version;
 
 const CACHE_DIR = join(APP_ROOT, '.cache', 'live-verify');
@@ -302,7 +303,6 @@ async function main() {
   if (!RUN_PACKAGED) {
     assert(existsSync(MAIN_ENTRY), `找不到已构建入口 out/main/index.js：${MAIN_ENTRY}`);
   }
-  assert(existsSync(SAMPLE_JSON), `找不到示例题库：${SAMPLE_JSON}`);
 
   if (await isPortReachable(PORT)) {
     throw new Error(
@@ -351,30 +351,26 @@ async function main() {
         return `内置内容包已自动导入 ${pre.total} 题（无需重复导入）`;
       }
 
-      const parsed = await page.evaluate(
-        (samplePath) => window.api.invoke('import:parseFile', { path: samplePath }),
-        SAMPLE_JSON
-      );
+      const parsed = await page.evaluate(() => window.api.invoke('source:library', {}));
       assert(
-        parsed !== null && typeof parsed === 'object' && typeof parsed.stagingToken === 'string',
-        'import:parseFile 未返回 stagingToken'
+        parsed !== null && typeof parsed === 'object' && Array.isArray(parsed.papers),
+        'source:library 未返回源题库概览'
       );
-      assert(parsed.totalCount > 0, `解析到的题目数为 0（totalCount=${parsed.totalCount}）`);
+      const candidate = parsed.papers.find(
+        (paper) => paper.status === 'available' && paper.jsonAvailable
+      );
+      assert(candidate !== undefined, '内置内容包未导入，且源题库中没有可导入的真实试卷');
       const summary = await page.evaluate(
-        (token) =>
-          window.api.invoke('import:execute', {
-            stagingToken: token,
-            strategy: 'skip'
-          }),
-        parsed.stagingToken
+        (paperId) => window.api.invoke('source:importPapers', { paperIds: [paperId] }),
+        candidate.paperId
       );
-      assert(summary !== null && typeof summary === 'object', 'import:execute 未返回结果');
+      assert(summary !== null && typeof summary === 'object', 'source:importPapers 未返回结果');
       assert(
-        Number(summary.imported) > 0,
-        `导入新增题目数为 0（imported=${summary.imported}, skipped=${summary.skipped}）`
+        Number(summary.importedQuestions) > 0,
+        `源题库导入新增题目数为 0（${JSON.stringify(summary).slice(0, 300)}）`
       );
-      importedCount = Number(summary.imported);
-      return `解析 ${parsed.totalCount} 条，新入库 ${summary.imported}，跳过 ${summary.skipped}`;
+      importedCount = Number(summary.importedQuestions);
+      return `从源题库导入「${candidate.source}」，新入库 ${summary.importedQuestions} 题`;
     });
 
     // 应用启动时首页已经挂载并拉过一次统计；种数据后先离开首页，
@@ -382,12 +378,13 @@ async function main() {
     await clickNav('题库');
     await waitHash('#/questions');
 
-    /* ---------- 1. 侧边栏 10 个导航逐个真实点击 ---------- */
+    /* ---------- 1. 侧边栏 11 个导航逐个真实点击 ---------- */
     const NAV_ITEMS = [
       { label: '首页', hash: '#/home', anchor: '题库工作台' },
       { label: '题库', hash: '#/questions', anchor: '导入题目' },
       { label: '考点目录', hash: '#/catalog', anchor: '考点目录' },
       { label: '历年试卷', hash: '#/papers', anchor: '历年试卷' },
+      { label: '地区题库', hash: '#/source-library', anchor: '地区题库' },
       { label: '错题本', hash: '#/wrongbook', anchor: '错题本' },
       { label: '组卷练习', hash: '#/compose', anchor: '智能组卷' },
       { label: '专题练习', hash: '#/drills', anchor: '专题练习' },
@@ -600,9 +597,20 @@ async function main() {
       assert(/答对/.test(text) && /答错/.test(text), '结果页缺少答对/答错统计');
       await shot('06-result.png');
 
+      // 逐题解析：未作答的题也要能回看标准答案与解析（整卷复盘，不只错题清单）
+      await page.getByRole('button', { name: '查看逐题解析', exact: true }).click();
+      await waitText('复盘模式');
+      for (let i = 0; i < 4; i += 1) await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(300);
+      const reviewText = await bodyText();
+      assert(reviewText.includes('未作答'), '复盘未作答题目时没有显示「未作答」');
+      assert(reviewText.includes('正确答案') && reviewText.includes('解析'), '复盘未作答题目时没有显示答案/解析');
+      await page.getByRole('button', { name: '查看成绩', exact: true }).click();
+      await waitText('估算得分');
+
       await page.getByRole('button', { name: '返回首页', exact: true }).click();
       await waitHash('#/home');
-      return '结果页显示估算得分 / 已答正确率 / 答对答错统计，已返回首页';
+      return '结果页显示估算得分 / 已答正确率 / 答对答错统计；逐题解析可回看未作答题，已返回首页';
     });
 
     /* ---------- 4. 分析诊断 ---------- */
@@ -801,7 +809,7 @@ async function main() {
           method,
           frozen: Object.isFrozen(api)
         };
-      }, SAMPLE_JSON);
+      }, IMPORT_JSON);
 
       if (!patch.ok) {
         await page.evaluate(() => window.__e2eStopOpenFileStub?.());
@@ -960,6 +968,9 @@ async function main() {
       );
       await clickNav('历年试卷');
       await waitHash('#/papers');
+      // 地区卷已并入列表，国考分类下 2026 省考等源卷会把 2024 验证卷挤出第一页；
+      // 用搜索框精确定位本轮种入的验证卷。
+      await page.getByPlaceholder('搜索试卷名').fill('验证卷');
       await waitText('2024 国考 验证卷');
       const categoryButtons = await page.evaluate(() =>
         [...document.querySelectorAll('section button')]
@@ -975,6 +986,69 @@ async function main() {
       await waitText('背题模式：整卷直接展示正确答案与解析');
       await shot('15-papers-categories.png');
       return `分类=${categoryButtons.join('/')}；国考筛选命中验证卷；背题开关可用`;
+    });
+
+    /* ---------- 8d-2. 历年试卷：地区卷并入并标记未导入 ---------- */
+    await run('历年试卷：地区卷已并入，未导入明确标记', async () => {
+      await clickNav('历年试卷');
+      await waitHash('#/papers');
+      // 上一项检查点过「国考」分类，这里先回到「推荐」再搜索，避免分类把地区卷过滤掉
+      await page.getByRole('button', { name: '推荐', exact: true }).first().click();
+      const search = page.getByPlaceholder('搜索试卷名');
+      await search.fill('选调');
+      await page.waitForTimeout(900);
+      const text = await bodyText();
+      assert(
+        text.includes('未导入·源数据可用') || text.includes('已入库但缺题'),
+        '历年试卷列表中没有出现地区卷的「未导入」标记'
+      );
+      const count = await page.evaluate(() =>
+        [...document.querySelectorAll('span')].filter((el) =>
+          (el.textContent ?? '').includes('未导入·源数据可用')
+        ).length
+      );
+      assert(count > 0, '未找到标记为未导入的地区卷行');
+      await search.fill('');
+      await page.waitForTimeout(500);
+      return `搜索「选调」后出现 ${count} 条「未导入·源数据可用」地区卷`;
+    });
+
+    /* ---------- 8d-3. 历年试卷：未导入地区卷可一键导入并开练 ---------- */
+    await run('历年试卷：地区卷一键导入并开始练习', async () => {
+      await clickNav('历年试卷');
+      await waitHash('#/papers');
+      await page.getByRole('button', { name: '推荐', exact: true }).first().click();
+      const search = page.getByPlaceholder('搜索试卷名');
+      await search.fill('2023 山东 选调');
+      await page.waitForTimeout(900);
+      await page.evaluate(() => {
+        window.__sourceProgressEvents = [];
+        window.__sourceProgressOff = window.api.on('source:progress', (progress) => {
+          window.__sourceProgressEvents.push(progress);
+        });
+      });
+      const importStart = page.getByRole('button', { name: '导入并练习', exact: true }).first();
+      await importStart.waitFor({ state: 'visible', timeout: 10000 });
+      await importStart.click();
+      await waitHashPrefix('#/practice/');
+      await waitText('2023 山东 选调');
+      const progressEvents = await page.evaluate(() => {
+        window.__sourceProgressOff?.();
+        return window.__sourceProgressEvents ?? [];
+      });
+      assert(progressEvents.length >= 2, `没有收到实时导入进度事件（${progressEvents.length}）`);
+      const lastProgress = progressEvents[progressEvents.length - 1];
+      assert(
+        lastProgress.questionsProcessed === lastProgress.questionsTotal,
+        `实时进度未按实际题数完成：${lastProgress.questionsProcessed}/${lastProgress.questionsTotal}`
+      );
+      await shot('15b-regional-import-start.png');
+      // 回到主界面，避免后续检查在无侧边栏的做题页上找不到导航
+      await page.evaluate(() => {
+        window.location.hash = '#/home';
+      });
+      await waitText('题库工作台');
+      return `从历年试卷中的地区卷行导入并进入了整卷练习；收到 ${progressEvents.length} 条实时进度`;
     });
 
     /* ---------- 8e. 分析诊断：三栏报告卡 ---------- */
@@ -1195,6 +1269,137 @@ async function main() {
       await page.waitForTimeout(800);
       await shot('20-image-filter.png');
       return `有图 ${stats.withImages} / 无图 ${stats.withoutImages} / 试卷 ${stats.papers.length} 套，全部名称已清洗`;
+    });
+
+    /* ---------- 8c. 地区题库：真实范围与试卷详情 ---------- */
+    await run('地区题库：765 套源数据 / 已入库卷可见', async () => {
+      const overview = await page.evaluate(() => window.api.invoke('source:library', {}));
+      assert(overview !== null && typeof overview === 'object', 'source:library 未返回对象');
+      assert(overview.available === true, `源题库不可用：${String(overview.root)}`);
+      assert(Number(overview.totalPapers) === 765, `源卷总数应为 765，实际 ${String(overview.totalPapers)}`);
+      assert(
+        Number(overview.importedPapers) >= 36,
+        `已入库应至少 36 套，实际 ${String(overview.importedPapers)}`
+      );
+      assert(
+        Number(overview.optionalPapers) === Number(overview.totalPapers) - Number(overview.importedPapers),
+        '可选套数与总数/已入库不一致'
+      );
+      await clickNav('地区题库');
+      await waitHash('#/source-library');
+      await waitText('源数据');
+      await waitText('已入库可直接练');
+      await shot('20b-source-library.png');
+      return `源数据 ${overview.totalPapers} 套 / 已入库 ${overview.importedPapers} 套 / 题位 ${overview.totalQuestionSlots}`;
+    });
+
+    await run('试卷详情：章节 / 卷内题号 / 完整性', async () => {
+      const listed = await page.evaluate(() => window.api.invoke('paper:listSources', {}));
+      const paper = listed.papers.find((item) => item.id !== '' && item.questionCount > 0);
+      assert(paper !== undefined, '没有可检查的已入库试卷');
+      const detail = await page.evaluate(
+        (paperId) => window.api.invoke('paper:detail', { paperId }),
+        paper.id
+      );
+      assert(detail.questions.length === detail.paper.questionCount, `卷内题数 ${detail.questions.length} != ${detail.paper.questionCount}`);
+      assert(detail.paper.chapters.length > 0, '试卷缺少章节结构');
+      assert(detail.integrity.missing === 0, `试卷缺题 ${detail.integrity.missing}`);
+      assert(
+        detail.questions.every((q, index) => index === 0 || q.questionNumber >= detail.questions[index - 1].questionNumber),
+        '卷内题目未按题号排序'
+      );
+      return `「${detail.paper.source}」${detail.questions.length} 题 / ${detail.paper.chapters.length} 章 / 缺题 0`;
+    });
+
+    /* ---------- 8d. 专题练习：两级目录 + 多考点随机组卷 ---------- */
+    await run('专题练习：模块→知识点 + 随机组卷可开始', async () => {
+      await clickNav('专题练习');
+      await waitHash('#/drills');
+      await waitText('练习设置');
+      const catalog = await page.evaluate(() => window.api.invoke('analytics:subModuleCatalog', {}));
+      assert(Array.isArray(catalog.rows) && catalog.rows.length > 0, '考点目录为空');
+      const target = catalog.rows.find((row) => row.total >= 15 && row.subModule !== '');
+      assert(target !== undefined, '没有题量 ≥15 的知识点可用于验证默认题量');
+      const first = page.locator(`input[type="checkbox"][aria-label="选择 ${target.subModule}"]`).first();
+      await first.waitFor({ state: 'visible' });
+      await first.check();
+      const startBtn = page.getByRole('button', { name: /开始练习（\d+ 题）/ }).first();
+      await startBtn.waitFor({ state: 'visible' });
+      const startText = (await startBtn.textContent()) ?? '';
+      assert(startText.includes('15'), `专题默认题量不是 15：${startText}`);
+      await startBtn.click();
+      await waitHashPrefix('#/practice/');
+      await waitText('背题模式').catch(() => undefined);
+      await shot('20c-topic-practice.png');
+      return `从 ${catalog.rows.length} 个知识点中选中 1 个并开始专题练习`;
+    });
+
+    /* ---------- 8e. 文本题快捷键：Enter 换行 / 方向键不翻题 / Ctrl+Enter 不交卷 ---------- */
+    await run('做题页：文本题 Enter 换行、方向键不翻题', async () => {
+      const created = await page.evaluate(async () => {
+        const suffix = String(Date.now());
+        const essay = await window.api.invoke('question:save', {
+          type: 'essay',
+          stem: `E2E 文本快捷键题 ${suffix}`,
+          options: null,
+          correctAnswer: '参考要点',
+          explanation: '用于验证 textarea 键盘行为',
+          module: 'shenlun_summary',
+          subModule: '归纳概括',
+          difficulty: 3,
+          source: 'E2E 快捷键验证',
+          year: 2026,
+          cognitiveLevel: null,
+          material: null,
+          groupId: null,
+          tags: []
+        });
+        const choice = await window.api.invoke('question:save', {
+          type: 'single_choice',
+          stem: `E2E 快捷键对照题 ${suffix}`,
+          options: { A: '甲', B: '乙' },
+          correctAnswer: ['A'],
+          explanation: '对照题',
+          module: 'verbal',
+          subModule: '主旨概括',
+          difficulty: 3,
+          source: 'E2E 快捷键验证',
+          year: 2026,
+          cognitiveLevel: null,
+          material: null,
+          groupId: null,
+          tags: []
+        });
+        const session = await window.api.invoke('session:start', {
+          mode: 'sequential',
+          title: 'E2E 文本快捷键验证',
+          questionIds: [essay.id, choice.id]
+        });
+        return { sessionId: session.sessionId };
+      });
+      await page.evaluate((sid) => {
+        location.hash = `#/practice/${sid}`;
+      }, created.sessionId);
+      await waitHashPrefix('#/practice/');
+      const textarea = page.locator('textarea').first();
+      await textarea.waitFor({ state: 'visible' });
+      await textarea.click();
+      await page.keyboard.type('第一行');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('第二行');
+      const value = await textarea.inputValue();
+      assert(value.includes('第一行\n第二行'), 'textarea 内 Enter 没有换行');
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(300);
+      assert((await textarea.count()) === 1, '方向键把文本题翻走了');
+      await page.keyboard.press('Control+Enter');
+      await page.waitForTimeout(300);
+      assert(!(await bodyText()).includes('确认交卷？'), 'Ctrl+Enter 在 textarea 内误触发交卷');
+      await page.evaluate(() => {
+        location.hash = '#/home';
+      });
+      await waitHash('#/home');
+      return 'Enter 换行、ArrowRight 不翻题、Ctrl+Enter 不弹交卷确认';
     });
 
     /* ---------- 9. pageerror 总检查 ---------- */

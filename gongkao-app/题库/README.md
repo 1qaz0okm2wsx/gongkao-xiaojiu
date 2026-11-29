@@ -156,7 +156,7 @@ node tools/fenbi-clarify-paper-names.mjs
 ├─ papers-meta.json            # 内容包 manifest 的 papers[] 段
 ├─ national-catalog.json       # 国考 36 套的原始目录快照（审计用）
 ├─ raw/                        # 国考早期导出的 info/solutions/keypoints 原始文件（审计用）
-├─ 发布包/                     # 内置内容包（fenbi-real-papers、starter），打包时复制进安装包
+├─ 发布包/                     # 内置内容包（只含 fenbi-real-papers，打包时复制进安装包）
 └─ legacy/                     # 最早的 100 题试作数据（不再使用）
 ```
 

@@ -1,0 +1,17 @@
+{
+  "format": "gongkao-content-pack",
+  "formatVersion": 1,
+  "packId": "starter",
+  "name": "测试用真实题目（内置）",
+  "version": "1.0.0",
+  "createdAt": "2026-11-28T00:00:00.000Z",
+  "questionCount": 18,
+  "shards": [
+    {
+      "file": "shard-0001.json",
+      "count": 18,
+      "sha256": "679e188e9a5d0061fc97842be6f6b8bb6a28fa728e112612344bca0c1e747202"
+    }
+  ],
+  "seedOnly": true
+}

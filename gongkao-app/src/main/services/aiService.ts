@@ -8,7 +8,7 @@
  * - 返回内容存入 ai_analyses 表（model_used / created_at 可追溯）。
  * - LLM 响应解析全部走类型守卫，禁止 JSON.parse 后直接当 any 用。
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import {
   AI_DEFAULT_BASE_URLS,
@@ -57,10 +57,20 @@ const AI_CONFIG_SCHEMA_GUARD = (value: unknown): AiConfigStore | null => {
   return null;
 };
 
+/** 读取 AI 配置：app_kv 是用户可编辑的持久化数据，损坏时按「未配置」降级而不是让调用失败。 */
+function readAiConfig(ctx: DbContext): AiConfigStore | null {
+  const row = ctx.orm.select().from(appKv).where(eq(appKv.key, KV_KEY_AI_CONFIG)).all()[0];
+  if (row === undefined) return null;
+  try {
+    return AI_CONFIG_SCHEMA_GUARD(JSON.parse(row.value));
+  } catch (error) {
+    console.warn('[ai] config parse failed:', error);
+    return null;
+  }
+}
+
 export function getAiConfigView(ctx: DbContext): AiConfigView {
-  const raw = ctx.orm.select().from(appKv).where(eq(appKv.key, KV_KEY_AI_CONFIG)).all();
-  const row = raw[0];
-  const cfg = row !== undefined ? AI_CONFIG_SCHEMA_GUARD(JSON.parse(row.value)) : null;
+  const cfg = readAiConfig(ctx);
   const keyRow = ctx.orm.select().from(appKv).where(eq(appKv.key, KV_KEY_AI_KEY_ENC)).all();
   return {
     provider: cfg?.provider ?? 'openai_compatible',
@@ -148,9 +158,7 @@ export class AiUnavailableError extends Error {
 }
 
 function requireConfig(ctx: DbContext): { config: AiConfigStore; apiKey: string | null } {
-  const raw = ctx.orm.select().from(appKv).where(eq(appKv.key, KV_KEY_AI_CONFIG)).all();
-  const row = raw[0];
-  const cfg = row !== undefined ? AI_CONFIG_SCHEMA_GUARD(JSON.parse(row.value)) : null;
+  const cfg = readAiConfig(ctx);
   if (cfg === null || cfg.model.trim().length === 0) {
     throw new AiUnavailableError('尚未配置 AI 模型，请到“设置 → AI 配置”完成配置');
   }
@@ -251,13 +259,21 @@ async function callLlmRaw(ctx: DbContext, messages: readonly ChatMessage[]): Pro
  * 即并发的 N 次相同调用只会产生 1 次真实 LLM 请求；不同输入串行排队（每指纹独立）。
  */
 const inflight = new Map<string, Promise<{ content: string; model: string }>>();
-const INFLIGHT_TTL_MS = 30_000;
+// 一次请求可能 30s 超时 + 重试 1 次；兜底 TTL 必须覆盖最坏耗时，
+// 否则长请求期间缓存先被清掉，并发点击会重复调用并重复计费。
+const INFLIGHT_TTL_MS = AI_TIMEOUT_MS * (AI_MAX_RETRIES + 1) + 60_000;
 
 function messagesFingerprint(messages: readonly ChatMessage[]): string {
-  // 简单结构指纹：role + 内容长度 + 内容前/后 64 字符（避免把大 prompt 整体做 key 的内存开销）
-  return messages
-    .map((m) => `${m.role}:${m.content.length}:${m.content.slice(0, 64)}:${m.content.slice(-64)}`)
-    .join('|');
+  // SHA-256 完整内容指纹：此前用「长度 + 首尾 64 字」会在不同申论草稿间碰撞，
+  // 把别人的结果复用给当前题。完整 hash 不保留大 prompt，也不碰撞。
+  const hash = createHash('sha256');
+  for (const message of messages) {
+    hash.update(message.role);
+    hash.update('\u0000');
+    hash.update(message.content);
+    hash.update('\u0000');
+  }
+  return hash.digest('hex');
 }
 
 export async function callLlm(ctx: DbContext, messages: readonly ChatMessage[]): Promise<{ content: string; model: string }> {

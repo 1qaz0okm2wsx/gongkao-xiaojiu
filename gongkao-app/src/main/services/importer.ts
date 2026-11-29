@@ -43,6 +43,8 @@ function toRowValues(prepared: PreparedRow): {
   difficulty: number;
   source: string;
   year: number | null;
+  externalId: string | null;
+  region: string;
   hasImages: boolean;
   imageCount: number;
   cognitiveLevel: QuestionImportDto['cognitiveLevel'];
@@ -71,6 +73,11 @@ function toRowValues(prepared: PreparedRow): {
     difficulty: dto.difficulty ?? 3,
     source: dto.source ?? '',
     year: dto.year ?? null,
+    externalId:
+      typeof dto.externalId === 'string' && dto.externalId.trim() !== ''
+        ? dto.externalId.trim()
+        : null,
+    region: dto.region ?? '',
     hasImages: imageCount > 0,
     imageCount,
     cognitiveLevel: dto.cognitiveLevel,
@@ -204,6 +211,10 @@ export function executeImport(
         const preparedRow = batch[i];
         if (preparedRow === undefined) continue;
         const index = start + i;
+        // 逐行 savepoint：某行写题库/标签失败时只回滚这一行，不能留下半条题或
+        // 把整个批次静默标成成功（此前 catch 只记录失败，但已写入的部分会提交）。
+        const savepoint = `import_row_${batchIndex}_${i}`;
+        ctx.raw.exec(`SAVEPOINT ${savepoint}`);
         try {
           const existingId = existingMap.get(preparedRow.fingerprint);
           const rowValues = toRowValues(preparedRow);
@@ -211,6 +222,18 @@ export function executeImport(
 
           if (existingId !== undefined) {
             if (strategy === 'skip') {
+              // 已存在的题（例如先由内容包导入）可能缺少来源 id / 地区：
+              // 这里只补空值，不覆盖已有内容，保证后续回源修复能找到唯一题目 id。
+              if (rowValues.externalId !== null || rowValues.region !== '') {
+                ctx.raw
+                  .prepare(
+                    `UPDATE questions
+                     SET external_id = COALESCE(external_id, ?),
+                         region = CASE WHEN region = '' OR region IS NULL THEN ? ELSE region END
+                     WHERE id = ?`
+                  )
+                  .run(rowValues.externalId, rowValues.region, existingId);
+              }
               summary.skipped += 1;
             } else if (strategy === 'overwrite') {
               ctx.orm
@@ -231,6 +254,8 @@ export function executeImport(
                   id: newId,
                   ...rowValues,
                   fingerprint: variant,
+                  // keep 是新题副本，不能复用同一粉笔题目 id（唯一索引会冲突）
+                  externalId: null,
                   importBatchId: batchId,
                   createdAt: Date.now(),
                   updatedAt: Date.now()
@@ -254,7 +279,14 @@ export function executeImport(
             linkTags(ctx, newId, tagIds);
             summary.imported += 1;
           }
+          ctx.raw.exec(`RELEASE ${savepoint}`);
         } catch (error) {
+          try {
+            ctx.raw.exec(`ROLLBACK TO ${savepoint}`);
+            ctx.raw.exec(`RELEASE ${savepoint}`);
+          } catch (rollbackError) {
+            console.warn('[import] savepoint rollback failed:', rollbackError);
+          }
           summary.failed.push({
             index,
             reason: error instanceof Error ? error.message : String(error)

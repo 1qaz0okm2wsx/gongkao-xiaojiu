@@ -3,7 +3,7 @@ import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 
 export default tseslint.config(
-  { ignores: ['node_modules/', 'out/', 'release/', 'dist/', '.cache/'] },
+  { ignores: ['node_modules/', 'out/', 'release/', 'dist/', '.cache/', 'electron.vite.config.*.mjs'] },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   {

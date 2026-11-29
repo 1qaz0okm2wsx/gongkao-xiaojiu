@@ -30,6 +30,10 @@ export interface ComposerQuestion {
   difficulty: number;
   source: string;
   year: number | null;
+  /** 图片题（图片与题型正交） */
+  hasImages?: boolean | undefined;
+  /** 地区（国考 / 重庆 / 深圳…） */
+  region?: string | undefined;
 }
 
 export interface ComposeInput {
@@ -496,6 +500,47 @@ function composeSubModule(
   return take(seededShuffle(scope, rng), Math.min(totalQuestions, scope.length));
 }
 
+/* ====================== 模式 7：专题多考点随机组卷 ====================== */
+
+/**
+ * 专题随机组卷：按用户选中的「模块 + 知识点」逐项分配题量，
+ * 每个考点内部走种子洗牌随机抽取，保证同一 seed 可复现。
+ * 题量不足时保留实际能抽到的题并给出 warning，不拿别的考点凑数（避免题量与承诺不符）。
+ */
+function composeTopic(
+  pool: readonly ComposerQuestion[],
+  targets: readonly { module: ExamModule; subModule: string; count: number }[],
+  rng: Rng,
+  warnings: string[]
+): ComposerQuestion[] {
+  const picked: ComposerQuestion[] = [];
+  const used = new Set<string>();
+  for (const target of targets) {
+    const wanted = Math.max(0, Math.floor(target.count));
+    if (wanted === 0) continue;
+    const scope = pool.filter(
+      (q) => q.module === target.module && q.subModule === target.subModule && !used.has(q.id)
+    );
+    if (scope.length === 0) {
+      warnings.push(
+        `考点「${target.subModule === '' ? '未分类' : target.subModule}」在当前筛选条件下没有可用题目`
+      );
+      continue;
+    }
+    if (scope.length < wanted) {
+      warnings.push(
+        `考点「${target.subModule === '' ? '未分类' : target.subModule}」题量不足：需要 ${wanted} 题，仅能提供 ${scope.length} 题`
+      );
+    }
+    for (const q of take(seededShuffle(scope, rng), Math.min(wanted, scope.length))) {
+      if (used.has(q.id)) continue;
+      used.add(q.id);
+      picked.push(q);
+    }
+  }
+  return picked;
+}
+
 /* ====================== 主入口 ====================== */
 
 export function composePaper(input: ComposeInput): ComposeResult {
@@ -558,6 +603,9 @@ export function composePaper(input: ComposeInput): ComposeResult {
         rng,
         warnings
       );
+      break;
+    case 'topic':
+      picked = composeTopic(usablePool, input.config.targets, rng, warnings);
       break;
     default: {
       // 穷尽检查：ComposeConfig 是可辨识联合，此分支不可达

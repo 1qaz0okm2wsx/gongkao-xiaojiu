@@ -300,10 +300,11 @@ function normalizeTrueFalseAnswer(
 
 function ExplanationPanel({ onOpenNote }: { onOpenNote: () => void }): JSX.Element | null {
   const questions = useSessionStore((s) => s.questions);
-  const index = useSessionStore((s) => s.index);
   const perQuestion = useSessionStore((s) => s.perQuestion);
+  const index = useSessionStore((s) => s.index);
   const setErrorReason = useSessionStore((s) => s.setErrorReason);
   const studyMode = useSessionStore((s) => s.session?.studyMode === true);
+  const reviewMode = useSessionStore((s) => s.reviewMode);
 
   const q = questions[index];
   const per = q !== undefined ? perQuestion[q.id] : undefined;
@@ -326,14 +327,14 @@ function ExplanationPanel({ onOpenNote }: { onOpenNote: () => void }): JSX.Eleme
 
   /** 调用 AI 生成错题讲解；切换题目时清空（避免串到别的题） */
   const generateAiExplain = useCallback(async (): Promise<void> => {
-    if (q === undefined || per === undefined) return;
+    if (q === undefined) return;
     setAiBusy(true);
     setAiMessage(null);
     try {
       const res = await invoke('ai:explainQuestion', {
         questionId: q.id,
-        userAnswer: per.userAnswer ?? null,
-        isCorrect: per.isCorrect
+        userAnswer: per?.userAnswer ?? null,
+        isCorrect: per?.isCorrect ?? null
       });
       if (res.ok) {
         setAiExplain(res.markdown);
@@ -372,20 +373,23 @@ function ExplanationPanel({ onOpenNote }: { onOpenNote: () => void }): JSX.Eleme
     };
   }, [qid]);
 
-  // 背题模式：即使没有提交记录，也默认展示正确答案与完整解析（只读，不产生作答）
-  if (q === undefined || per === undefined || (!per.submitted && !studyMode)) return null;
+  // 背题模式：即使没有提交记录，也默认展示正确答案与完整解析（只读，不产生作答）。
+  // 复盘模式同样对「未作答」的题展示标准答案与解析，否则交卷后无法逐题回看整卷。
+  if (q === undefined || ((per === undefined || !per.submitted) && !studyMode && !reviewMode)) {
+    return null;
+  }
 
-  const correctAnswer = per.correctAnswer ?? q.correctAnswer;
+  const correctAnswer = per?.correctAnswer ?? q.correctAnswer;
   const correctText = formatAnswerText(correctAnswer, q);
-  const userText = formatAnswerText(per.userAnswer, q);
-  // 客观题有判分（isCorrect 非空）；主观题/申论不判分；背题模式按题型展示历史正确率
+  const userText = formatAnswerText(per?.userAnswer ?? null, q);
+  const objectiveType =
+    q.type === 'single_choice' ||
+    q.type === 'multiple_choice' ||
+    q.type === 'true_false' ||
+    q.type === 'fill_blank';
+  // 客观题有判分（isCorrect 非空）；主观题/申论不判分；背题/复盘按题型展示历史正确率
   const isObjective =
-    per.isCorrect !== null ||
-    (studyMode &&
-      (q.type === 'single_choice' ||
-        q.type === 'multiple_choice' ||
-        q.type === 'true_false' ||
-        q.type === 'fill_blank'));
+    per?.isCorrect !== null && per?.isCorrect !== undefined ? true : objectiveType;
   const attempts = history?.attempts ?? 0;
   const historyText =
     attempts === 0
@@ -408,11 +412,13 @@ function ExplanationPanel({ onOpenNote }: { onOpenNote: () => void }): JSX.Eleme
             <InfoStat
               value={isObjective ? userText : userText === '未作答' ? '未作答' : '已作答'}
               label={isObjective ? '你的答案' : '主观题'}
-              tone={isObjective ? (per.isCorrect === true ? 'green' : 'red') : 'default'}
+              tone={per?.isCorrect === true ? 'green' : per?.isCorrect === false ? 'red' : 'default'}
             />
           )}
           <InfoStat value={historyText} label={isObjective ? '历史正确率' : '历史作答'} />
-          {!studyMode && <InfoStat value={formatSpent(per.timeSpentSeconds)} label="本题用时" tone="blue" />}
+          {!studyMode && (
+            <InfoStat value={formatSpent(per?.timeSpentSeconds ?? 0)} label="本题用时" tone="blue" />
+          )}
           <InfoStat value={DIFFICULTY_LABELS[q.difficulty] ?? '—'} label="难度" />
           {history !== null &&
             history.topWrong !== null &&
@@ -520,8 +526,8 @@ function ExplanationPanel({ onOpenNote }: { onOpenNote: () => void }): JSX.Eleme
             添加笔记
           </button>
 
-          {/* 错因标记：仅普通做题模式下答错的客观题展示（背题模式不产生作答，禁用） */}
-          {!studyMode && per.isCorrect === false && (
+          {/* 错因标记：仅普通做题模式下答错的客观题展示（背题/复盘只读，不写标记） */}
+          {!studyMode && !reviewMode && per?.isCorrect === false && (
             <>
               <SectionTitle>错因标记</SectionTitle>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -530,7 +536,7 @@ function ExplanationPanel({ onOpenNote }: { onOpenNote: () => void }): JSX.Eleme
                     key={tag}
                     type="button"
                     className={`chip ${
-                      per.errorReasonTag === tag
+                      per?.errorReasonTag === tag
                         ? 'border-blue-500 bg-blue-50 text-blue-600 dark:bg-blue-900/40'
                         : 'border-slate-300 text-slate-500 dark:border-slate-600'
                     }`}
@@ -647,8 +653,8 @@ function QuestionCard({
 
   const per = perQuestion[q.id];
   const submitted = per?.submitted ?? false;
-  // 背题模式：题目默认以“已揭示”状态展示正确答案与解析，但不产生任何选中/判分/落库
-  const reveal = submitted || studyMode;
+  // 背题/复盘模式：即使没有提交记录，也直接揭示正确答案与完整解析（只读，不产生作答）
+  const reveal = submitted || studyMode || readonly;
   const selected = per?.userAnswer;
   const correctAnswer = per?.correctAnswer ?? q.correctAnswer;
   // 已提交、复盘或背题模式下，作答交互全部锁定（背题模式另有 store 层硬防线）
@@ -766,6 +772,7 @@ function QuestionCard({
             }
             value={typeof selected === 'string' ? selected : ''}
             disabled={locked}
+            maxLength={5000}
             onChange={(e) => setTextAnswer(e.target.value)}
           />
         )}
@@ -880,10 +887,14 @@ function ScoreDistributionCard({ dist }: { dist: ScoreDistribution }): JSX.Eleme
 
 function ResultView({
   onExit,
-  onAnalysis
+  onAnalysis,
+  onOpenWrong,
+  onReviewAll
 }: {
   onExit: () => void;
   onAnalysis: () => void;
+  onOpenWrong: (questionId: string) => void;
+  onReviewAll: () => void;
 }): JSX.Element {
   const session = useSessionStore((s) => s.session);
   const finished = useSessionStore((s) => s.finished);
@@ -924,6 +935,15 @@ function ResultView({
     return map;
   }, [questions, perQuestion]);
 
+  // 错题清单：只列本次已提交且判错的题，点击可回到该题查看解析
+  const wrongItems = useMemo(
+    () =>
+      questions.filter(
+        (q) => perQuestion[q.id]?.submitted === true && perQuestion[q.id]?.isCorrect === false
+      ),
+    [questions, perQuestion]
+  );
+
   if (session === null || finished === null) return <div className="p-8">加载中…</div>;
 
   const total = finished.totalQuestions;
@@ -955,9 +975,10 @@ function ResultView({
             <div className="mt-2 text-sm text-slate-500 dark:text-slate-400">总用时（主进程校准）</div>
           </div>
         </div>
-        <div className="mt-6 grid grid-cols-3 gap-3">
+        <div className="mt-6 grid grid-cols-4 gap-3">
           {(
             [
+              ['总题数', String(total), 'text-slate-700 dark:text-slate-200'],
               ['答对', String(correct), 'text-emerald-600 dark:text-emerald-400'],
               ['答错', String(wrong), 'text-red-500 dark:text-red-400'],
               ['未答', String(unanswered), 'text-slate-700 dark:text-slate-200']
@@ -1004,11 +1025,42 @@ function ResultView({
         </div>
       )}
 
+      {wrongItems.length > 0 && (
+        <div className="card p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold">错题清单（{wrongItems.length}）</h2>
+            <span className="text-xs text-slate-400">点击题目可回到原题查看解析</span>
+          </div>
+          <ul className="mt-3 divide-y divide-slate-100 text-sm dark:divide-slate-700/60">
+            {wrongItems.map((question) => (
+              <li key={question.id} className="flex items-center gap-3 py-2">
+                <span className="shrink-0 rounded bg-red-50 px-1.5 py-0.5 text-[11px] text-red-500 dark:bg-red-900/30 dark:text-red-300">
+                  错
+                </span>
+                <span className="min-w-0 flex-1 truncate text-slate-600 dark:text-slate-300">
+                  {question.stem.replace(/\s+/g, ' ').slice(0, 80)}
+                </span>
+                <button
+                  type="button"
+                  className="btn-outline shrink-0 px-2 py-0.5 text-xs"
+                  onClick={() => onOpenWrong(question.id)}
+                >
+                  查看解析
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {dist !== null && dist.total > 0 && <ScoreDistributionCard dist={dist} />}
 
-      <div className="flex justify-center gap-3">
+      <div className="flex flex-wrap justify-center gap-3">
         <button type="button" className="btn-outline" onClick={onExit}>
           返回首页
+        </button>
+        <button type="button" className="btn-outline" onClick={onReviewAll}>
+          查看逐题解析
         </button>
         <button type="button" className="btn-primary" onClick={onAnalysis}>
           查看学习分析
@@ -1112,6 +1164,7 @@ export function PracticePage(): JSX.Element {
   const session = useSessionStore((s) => s.session);
   const studyMode = session?.studyMode === true;
   const questions = useSessionStore((s) => s.questions);
+  const perQuestion = useSessionStore((s) => s.perQuestion);
   const index = useSessionStore((s) => s.index);
   const setCurrentIndex = useSessionStore((s) => s.setCurrentIndex);
   const finish = useSessionStore((s) => s.finish);
@@ -1193,8 +1246,7 @@ export function PracticePage(): JSX.Element {
   }, [settingsLoaded, loadSettings]);
 
   const currentQuestion = questions[index];
-  const currentPer =
-    currentQuestion !== undefined ? useSessionStore.getState().perQuestion[currentQuestion.id] : undefined;
+  const currentPer = currentQuestion !== undefined ? perQuestion[currentQuestion.id] : undefined;
 
   // 模块首题索引与各模块题量（用于「模块引导卡」）
   const moduleMeta = useMemo(() => {
@@ -1217,12 +1269,14 @@ export function PracticePage(): JSX.Element {
   const currentIntro = introFor(index);
 
   const goNext = useCallback((): void => {
-    void setCurrentIndex(Math.min(index + 1, questions.length - 1));
-  }, [index, questions.length, setCurrentIndex]);
+    const st = useSessionStore.getState();
+    void setCurrentIndex(Math.min(st.index + 1, st.questions.length - 1));
+  }, [setCurrentIndex]);
 
   const goPrev = useCallback((): void => {
-    void setCurrentIndex(Math.max(index - 1, 0));
-  }, [index, setCurrentIndex]);
+    const st = useSessionStore.getState();
+    void setCurrentIndex(Math.max(st.index - 1, 0));
+  }, [setCurrentIndex]);
 
   // 键盘快捷键（提示词 4）；输入框聚焦时不拦截字母/数字；暂停时全部冻结（store 层另有硬防线）
   useEffect(() => {
@@ -1235,6 +1289,9 @@ export function PracticePage(): JSX.Element {
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLInputElement ||
         (target instanceof HTMLElement && target.isContentEditable);
+      // 文本输入优先：申论/填空 textarea 里的 Enter 必须换行、方向键必须移动光标，
+      // 不能被做题快捷键（翻题/交卷）截走。
+      if (typing) return;
       if (e.ctrlKey && e.key === 'Enter') {
         e.preventDefault();
         // 背题模式：没有交卷语义，Ctrl+Enter 不打开交卷确认
@@ -1257,7 +1314,6 @@ export function PracticePage(): JSX.Element {
         goNext();
         return;
       }
-      if (typing) return;
       // 背题模式：A-H / 1-8 / Enter / ? 均不得选择、提交或标记（作答写入有 store 层硬防线）
       if (study) return;
       const letter = e.key.toUpperCase();
@@ -1358,7 +1414,7 @@ export function PracticePage(): JSX.Element {
     appearance.viewMode === 'multi' && materialHtml !== null && materialHtml.trim() !== '';
   const showGroupView = showMaterialPane && groupItems.length > 1;
   const openNote = useCallback((): void => setNoteOpen(true), []);
-  const unansweredCount = questions.filter((q) => !hasAnswer(useSessionStore.getState().perQuestion[q.id])).length;
+  const unansweredCount = questions.filter((q) => !hasAnswer(perQuestion[q.id])).length;
 
   if (loading) {
     return <div className="p-8 text-sm text-slate-500">加载会话…</div>;
@@ -1369,7 +1425,19 @@ export function PracticePage(): JSX.Element {
     if (session?.studyMode === true) {
       return <div className="p-8 text-sm text-slate-500">背题已结束，正在返回历史记录…</div>;
     }
-    return <ResultView onExit={() => navigate('/home')} onAnalysis={() => navigate('/analysis')} />;
+    return (
+      <ResultView
+        onExit={() => navigate('/home')}
+        onAnalysis={() => navigate('/analysis')}
+        onReviewAll={() => useSessionStore.setState({ finished: null, reviewMode: true, index: 0 })}
+        onOpenWrong={(questionId) => {
+          const target = questions.findIndex((q) => q.id === questionId);
+          if (target < 0) return;
+          // 交卷后回到原题：切换为只读复盘，避免在已结束会话里继续写作答
+          useSessionStore.setState({ finished: null, reviewMode: true, index: target });
+        }}
+      />
+    );
   }
 
   if (session === null || currentQuestion === undefined) {

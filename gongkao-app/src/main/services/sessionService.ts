@@ -100,18 +100,24 @@ export function startSession(
   ctx: DbContext,
   req: SessionStartReq
 ): { sessionId: string; startedAt: number } {
+  // 入参可能来自旧客户端 / 集合开练：先去重，避免「请求 5、命中 4」被误判成题目缺失。
+  const questionIds = [...new Set(req.questionIds)];
+  if (questionIds.length === 0) throw new Error('练习至少需要一道题目');
   const found = ctx.orm
     .select({ id: questions.id })
     .from(questions)
-    .where(inArray(questions.id, req.questionIds))
+    .where(inArray(questions.id, questionIds))
     .all();
-  if (found.length !== req.questionIds.length) {
-    throw new Error(`部分题目不存在（请求 ${req.questionIds.length}，命中 ${found.length}）`);
+  if (found.length !== questionIds.length) {
+    throw new Error(`部分题目不存在（请求 ${questionIds.length}，命中 ${found.length}）`);
   }
 
   const now = Date.now();
-  const duration =
-    req.durationSeconds !== undefined ? Math.max(MIN_COUNTDOWN_SECONDS, req.durationSeconds) : null;
+  // 不再静默把 1 分钟改成 2 分钟：界面显示与实际倒计时必须一致，非法输入明确报错。
+  if (req.durationSeconds !== undefined && req.durationSeconds < MIN_COUNTDOWN_SECONDS) {
+    throw new Error(`倒计时最少 ${Math.floor(MIN_COUNTDOWN_SECONDS / 60)} 分钟`);
+  }
+  const duration = req.durationSeconds !== undefined ? req.durationSeconds : null;
 
   // 组卷参数快照：mode + seed + 完整配置
   const paperConfig: Record<string, unknown> | null =
@@ -131,9 +137,9 @@ export function startSession(
       mode: req.mode,
       title: req.title,
       paperConfig,
-      questionIds: req.questionIds,
+      questionIds,
       startedAt: now,
-      totalQuestions: req.questionIds.length,
+      totalQuestions: questionIds.length,
       durationSeconds: duration,
       studyMode: req.studyMode === true
     })
@@ -398,7 +404,7 @@ export function listSessions(
   page: number,
   pageSize: number,
   filter?: {
-    kind?: 'all' | 'practice' | 'paper' | 'study' | undefined;
+    kind?: 'all' | 'practice' | 'paper' | 'drill' | 'study' | undefined;
     sinceMs?: number | undefined;
     untilMs?: number | undefined;
   }
@@ -411,8 +417,10 @@ export function listSessions(
     clauses.push('study_mode = 1');
   } else if (kind === 'paper') {
     clauses.push("mode = 'paper'", 'study_mode = 0');
+  } else if (kind === 'drill') {
+    clauses.push("mode = 'special_drill'", 'study_mode = 0');
   } else if (kind === 'practice') {
-    clauses.push("mode != 'paper'", 'study_mode = 0');
+    clauses.push("mode NOT IN ('paper', 'special_drill')", 'study_mode = 0');
   }
   if (filter?.sinceMs !== undefined) {
     clauses.push('started_at >= ?');
@@ -565,6 +573,8 @@ export function toComposerQuestions(rows: readonly QuestionRow[]): Array<{
   difficulty: number;
   source: string;
   year: number | null;
+  hasImages: boolean;
+  region: string;
 }> {
   return rows.map((r) => ({
     id: r.id,
@@ -573,6 +583,8 @@ export function toComposerQuestions(rows: readonly QuestionRow[]): Array<{
     subModule: r.subModule,
     difficulty: r.difficulty,
     source: r.source,
-    year: r.year ?? null
+    year: r.year ?? null,
+    hasImages: r.hasImages,
+    region: r.region
   }));
 }

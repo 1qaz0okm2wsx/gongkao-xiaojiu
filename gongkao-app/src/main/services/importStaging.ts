@@ -70,23 +70,34 @@ export function stageCsvContent(content: string, fileName: string): string {
   return token;
 }
 
+/** 读取时也检查 TTL：不能只在新增暂存时清理，否则不再导入时大数组会常驻内存。 */
+function liveStaged(token: string): StagedImport | null {
+  const staged = store.get(token);
+  if (staged === undefined) return null;
+  if (Date.now() - staged.createdAt > STAGE_TTL_MS) {
+    store.delete(token);
+    return null;
+  }
+  return staged;
+}
+
 /** 取用 JSON 暂存（取出即释放）；不存在/已过期返回 null */
 export function takeStagedJson(token: string): QuestionImportDto[] | null {
-  const staged = store.get(token);
-  if (staged === undefined || staged.kind !== 'json') return null;
+  const staged = liveStaged(token);
+  if (staged === null || staged.kind !== 'json') return null;
   store.delete(token);
   return staged.rows;
 }
 
 /** 取用 CSV 暂存原文（取出即释放）；不存在/已过期返回 null */
 export function takeStagedCsv(token: string): string | null {
-  const staged = store.get(token);
-  if (staged === undefined || staged.kind !== 'csv') return null;
+  const staged = liveStaged(token);
+  if (staged === null || staged.kind !== 'csv') return null;
   store.delete(token);
   return staged.content;
 }
 
 /** 仅读取（不释放）—— remapCsv 刷新预览时使用 */
 export function peekStaged(token: string): StagedImport | null {
-  return store.get(token) ?? null;
+  return liveStaged(token);
 }

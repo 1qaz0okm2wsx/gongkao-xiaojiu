@@ -82,7 +82,8 @@ export const COMPOSE_MODES = [
   'weakness',
   'wrong_variation',
   'real_paper',
-  'sub_module'
+  'sub_module',
+  'topic'
 ] as const;
 export type ComposeMode = (typeof COMPOSE_MODES)[number];
 
@@ -184,7 +185,8 @@ export const COMPOSE_MODE_LABELS: Readonly<Record<ComposeMode, string>> = {
   weakness: '弱项强化组卷',
   wrong_variation: '错题变式组卷',
   real_paper: '真题卷组卷',
-  sub_module: '考点专项组卷'
+  sub_module: '考点专项组卷',
+  topic: '专题随机组卷'
 };
 
 export const AI_PROVIDER_LABELS: Readonly<Record<AiProvider, string>> = {
@@ -214,6 +216,10 @@ export interface Question {
   difficulty: number; // 1–5
   source: string;
   year: number | null;
+  /** 粉笔题目唯一 id（回源校验/修复用；手工题为 null） */
+  externalId?: string | null;
+  /** 地区（国考 / 重庆 / 深圳…；未知为空串） */
+  region?: string;
   /** 题干/选项/材料/解析任一含图片（图片题与题型是两个正交维度） */
   hasImages: boolean;
   /** 该题所有字段中的图片引用数量 */
@@ -295,6 +301,8 @@ export interface QuestionImportDto {
   tags?: string[] | undefined;
   /** 粉笔题目 id（内容包内部用于建立试卷—题目关联，不进入 UI） */
   externalId?: string | undefined;
+  /** 地区（国考 / 重庆 / 深圳…）；不填时由试卷归属回填 */
+  region?: string | undefined;
   /** 题目主要归属的清洗后试卷名（内容包内部审计用） */
   paperKey?: string | undefined;
   /** 内容包内部：题干相同时用于区分不同题目（Fenbi id），不进入 UI */
@@ -513,16 +521,43 @@ export interface RealPaperConfig {
  * 单考点专项组卷（对标粉笔「考点练习 / 考点闯关」）：
  * 从「模块 + 知识点」这一最小考点内抽题，是考点目录页点卡片后的直达入口。
  */
-export interface SubModuleDrillConfig {
+/**
+ * 专题/考点抽题的公共筛选条件。
+ * 所有条件都在数据库题池上生效，题量、已做量等统计仍按全库真实数据计算。
+ */
+export interface QuestionFilterConfig {
+  yearFrom?: number | undefined;
+  yearTo?: number | undefined;
+  difficultyMin?: number | undefined;
+  difficultyMax?: number | undefined;
+  /** 地区白名单（国考 / 重庆 / 深圳…）；缺省不限 */
+  regions?: string[] | undefined;
+  /** true=只抽图片题；false/undefined=不限 */
+  imageOnly?: boolean | undefined;
+  excludeRecentDays?: number | undefined;
+  seed?: number | undefined;
+}
+
+export interface SubModuleDrillConfig extends QuestionFilterConfig {
   mode: 'sub_module';
   module: ExamModule;
   subModule: string;
   totalQuestions: number;
   /** 出题范围：all=全部 / undone=仅未做 / wrong=仅错题（按每题最近一次作答判断） */
   scope?: 'all' | 'undone' | 'wrong' | undefined;
-  yearFrom?: number | undefined;
-  excludeRecentDays?: number | undefined;
-  seed?: number | undefined;
+}
+
+/** 专题多考点：按考点分配题量，在每个考点内种子随机抽取 */
+export interface TopicTarget {
+  module: ExamModule;
+  subModule: string;
+  count: number;
+}
+
+export interface TopicDrillConfig extends QuestionFilterConfig {
+  mode: 'topic';
+  targets: TopicTarget[];
+  scope?: 'all' | 'undone' | 'wrong' | undefined;
 }
 
 export type ComposeConfig =
@@ -531,7 +566,8 @@ export type ComposeConfig =
   | WeaknessConfig
   | WrongVariationConfig
   | RealPaperConfig
-  | SubModuleDrillConfig;
+  | SubModuleDrillConfig
+  | TopicDrillConfig;
 
 export interface ComposeResult {
   questionIds: string[];
@@ -711,6 +747,8 @@ export interface PaperSourceSummary {
   moduleCounts: Partial<Record<ExamModule, number>>;
   /** 做过几次（含未交卷） */
   attempts: number;
+  /** 已交卷完成次数（与 attempts 分开，界面显示「完成次数」） */
+  finishedAttempts: number;
   bestScore: number | null; // 已交卷场次里的最高得分（正确率 × 100）
   /** 最近一次练习会话：未交卷 => 继续做题；已交卷 => 查看报告；从未做过 => null */
   lastSessionId: string | null;
@@ -985,6 +1023,142 @@ export interface ContentPackState {
   questionCount: number;
 }
 
+/* ============================== 地区源题库（项目内源 JSON） ============================== */
+
+export type SourcePaperStatus = 'imported' | 'partial' | 'available' | 'missing';
+
+/** 源题库中的一套卷（来自项目内 题库/catalog.json，不等于已入库） */
+export interface SourceLibraryPaper {
+  paperId: number;
+  /** 稳定试卷 id，与 papers.id 一致（fenbi-xingce-<paperId>） */
+  id: string;
+  source: string;
+  rawName: string;
+  year: number;
+  group: string;
+  region: string;
+  variant: string;
+  difficulty: number;
+  /** 卷面题量（题位，含跨卷复用） */
+  questionCount: number;
+  chapters: PaperChapter[];
+  folder: string;
+  pdfFile: string;
+  jsonAvailable: boolean;
+  pdfAvailable: boolean;
+  imported: boolean;
+  /** 已关联到数据库的题位数（imported/partial 时有值） */
+  linkedCount: number;
+  status: SourcePaperStatus;
+}
+
+export interface SourceLibraryGroup {
+  group: string;
+  total: number;
+  imported: number;
+}
+
+export interface SourceLibraryOverview {
+  /** 当前生效的源题库根目录（绝对路径）；未配置/找不到时为 null */
+  root: string | null;
+  available: boolean;
+  /** 源数据总套数 / 已入库套数 / 可选未入库套数 */
+  totalPapers: number;
+  importedPapers: number;
+  optionalPapers: number;
+  /** 题位总数与去重题数（真实统计，不预估） */
+  totalQuestionSlots: number;
+  uniqueQuestions: number;
+  groups: SourceLibraryGroup[];
+  regions: string[];
+  papers: SourceLibraryPaper[];
+  /** 源索引建立的题目数（0 表示尚未建立） */
+  indexedQuestions: number;
+  indexBuiltAt: number | null;
+}
+
+export interface SourceImportFailure {
+  kind: 'paper' | 'question';
+  paperId: number;
+  source: string;
+  questionId?: string | undefined;
+  reason: string;
+}
+
+/** 地区源卷导入的实时进度（主进程 -> 渲染进程 source:progress） */
+export interface SourceImportProgress {
+  stage: 'start' | 'import' | 'done' | 'error';
+  /** 当前第几套 / 共几套（从 1 开始；done 时等于 total） */
+  paperIndex: number;
+  paperTotal: number;
+  paperSource: string;
+  /** 已处理题数（含跳过）/ 本次计划题数 */
+  questionsProcessed: number;
+  questionsTotal: number;
+  questionsImported: number;
+  questionsSkipped: number;
+  /** 实测速度（题/秒）；样本不足时 undefined，不预估 */
+  questionsPerSecond?: number | undefined;
+  elapsedMs: number;
+  message: string;
+}
+
+export interface SourceImportResult {
+  importedPapers: number;
+  importedQuestions: number;
+  skippedPapers: number;
+  failedPapers: number;
+  failures: SourceImportFailure[];
+  /** 全部成功时为空 */
+  message: string;
+}
+
+export interface QuestionRepairInfo {
+  questionId: string;
+  externalId: string | null;
+  field: string;
+  before: string;
+  after: string;
+  sourceFile: string | null;
+  status: 'repaired' | 'unresolved';
+  message: string | null;
+  repairedAt: number;
+}
+
+export interface SourceAuditResult {
+  checked: number;
+  issues: number;
+  repaired: number;
+  unresolved: number;
+  details: QuestionRepairInfo[];
+  message: string;
+}
+
+export interface PaperDetailQuestion {
+  questionId: string;
+  questionNumber: number;
+  sectionIndex: number;
+  sectionName: string;
+  type: QuestionType;
+  stem: string;
+  difficulty: number;
+  hasImages: boolean;
+  answered: boolean;
+  lastCorrect: boolean | null;
+}
+
+export interface PaperDetail {
+  paper: PaperSourceSummary;
+  questions: PaperDetailQuestion[];
+  integrity: {
+    expected: number;
+    linked: number;
+    missing: number;
+    repaired: number;
+    message: string | null;
+  };
+}
+
 /** 内容包导入进度（主 -> 渲染事件 content:progress） */
 export const CONTENT_PROGRESS_STAGES = ['verify', 'download', 'import', 'done', 'error'] as const;
 export type ContentProgressStage = (typeof CONTENT_PROGRESS_STAGES)[number];
@@ -997,6 +1171,10 @@ export interface ContentProgress {
   message: string;
   current?: number | undefined;
   total?: number | undefined;
+  /** 实际导入速度（题/秒），无样本时为 undefined（不预估） */
+  questionsPerSecond?: number | undefined;
+  /** 本阶段已用毫秒数 */
+  elapsedMs?: number | undefined;
 }
 
 export interface ContentImportResult {
@@ -1007,6 +1185,8 @@ export interface ContentImportResult {
   total: number;
   /** 用户中途取消时为 true（已完成的批次保留） */
   cancelled: boolean;
+  /** 逐题失败原因（重试后仍失败）；为空/缺省表示全部成功 */
+  failures?: string[] | undefined;
 }
 
 /** 内容包导入的服务层选项（主进程内部使用） */

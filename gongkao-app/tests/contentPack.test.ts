@@ -40,14 +40,15 @@ vi.mock('electron', () => ({
 import { closeDb, getDb, type DbContext } from '@main/db/client';
 import {
   ensureBundledContentPacks,
+  ensureProvenanceBackfill,
   importContentPackFromDirectory,
   importOrRecoverFromPackDirectory,
   verifyContentPackDirectory
 } from '@main/services/contentPackService';
 import { probeDatabaseHealth } from '@main/services/recoveryService';
-import { computeFingerprint } from '@main/services/fingerprint';
+import { computeDtoFingerprint } from '@main/services/fingerprint';
 
-const STARTER_DIR = path.join(process.cwd(), '题库', '.build', '发布包', 'starter');
+const STARTER_DIR = path.join(process.cwd(), 'tests', 'fixtures', 'starter');
 
 let tmpDir: string;
 
@@ -136,7 +137,7 @@ function writeRegularPackFromStarter(dir: string, shardSizes: number[]): Content
 
 function insertUserQuestion(ctx: DbContext, dto: QuestionImportDto): void {
   const now = Date.now();
-  const fingerprint = computeFingerprint(dto.stem);
+  const fingerprint = computeDtoFingerprint(dto);
   ctx.raw
     .prepare(
       `INSERT INTO questions (
@@ -312,8 +313,79 @@ describe('内容包导入', () => {
 
     const sameFingerprint = ctx.raw
       .prepare(`SELECT COUNT(*) AS c FROM questions WHERE fingerprint = ?`)
-      .get(computeFingerprint(dto.stem)) as { c: number };
+      .get(computeDtoFingerprint(dto)) as { c: number };
     expect(sameFingerprint.c).toBe(1);
+  });
+
+  it('溯源回填遇到分片损坏时安全降级，不阻断 content:status', () => {
+    const ctx = getDb();
+    const mockRoot = path.join(tmpDir, 'broken-provenance-app');
+    const packDir = path.join(mockRoot, '题库', '.build', '发布包', 'starter');
+    copyDirSync(STARTER_DIR, packDir);
+    const now = Date.now();
+    ctx.raw
+      .prepare('INSERT INTO papers (id, source, created_at, updated_at) VALUES (?, ?, ?, ?)')
+      .run('broken-paper', '损坏溯源卷', now, now);
+    writeFileSync(path.join(packDir, 'shard-0001.json'), '{broken', 'utf8');
+    appPathRef.value = mockRoot;
+
+    expect(() => ensureProvenanceBackfill(ctx)).not.toThrow();
+    expect(ensureProvenanceBackfill(ctx)).toMatchObject({ backfilled: false, questions: 0 });
+    const flag = ctx.raw
+      .prepare('SELECT value FROM app_kv WHERE key = ?')
+      .get('source.provenance.v1');
+    expect(flag).toBeUndefined();
+  });
+
+  it('并发 ensureBundled（StrictMode 双执行）共享同一次导入', async () => {
+    const ctx = getDb();
+    const mockRoot = path.join(tmpDir, 'concurrent-app');
+    copyDirSync(STARTER_DIR, path.join(mockRoot, '题库', '.build', '发布包', 'starter'));
+    appPathRef.value = mockRoot;
+    const [first, second] = await Promise.all([
+      ensureBundledContentPacks(ctx),
+      ensureBundledContentPacks(ctx)
+    ]);
+    expect(first).toBe(second);
+    expect(countQuestions(ctx)).toBe(18);
+    const state = ctx.raw
+      .prepare('SELECT value FROM app_kv WHERE key = ?')
+      .get('content.pack.starter');
+    expect(state).toBeDefined();
+  });
+
+  it('有失败题时不写 pack state；修复后同一版本可重试补齐', async () => {
+    const ctx = getDb();
+    const { shards } = verifyContentPackDirectory(STARTER_DIR);
+    const all = shards.flat();
+    const first = all[0];
+    if (first === undefined) throw new Error('starter 题目为空');
+    const packDir = path.join(tmpDir, 'failed-pack');
+    // 一道题解析为空：校验通过（sha 正确），导入时语义校验失败。
+    const broken = all.map((dto, index) =>
+      index === 0 ? { ...dto, explanation: '' } : dto
+    );
+    writePack(packDir, [broken]);
+
+    const failed = await importContentPackFromDirectory(ctx, packDir, { source: 'directory' });
+    expect((failed.failures ?? []).length).toBeGreaterThan(0);
+    expect(failed.imported).toBe(17);
+    const stateBefore = ctx.raw
+      .prepare('SELECT value FROM app_kv WHERE key = ?')
+      .get('content.pack.test-pack');
+    expect(stateBefore).toBeUndefined();
+
+    // 用同 packId/version 修复后重试：已入库的 17 题 skip，只补失败题，并最终写 state。
+    writePack(packDir, [all]);
+    const retried = await importContentPackFromDirectory(ctx, packDir, { source: 'directory' });
+    expect(retried.failures).toEqual([]);
+    expect(retried.imported).toBe(1);
+    expect(retried.skipped).toBeGreaterThanOrEqual(17);
+    expect(countQuestions(ctx)).toBe(18);
+    const stateAfter = ctx.raw
+      .prepare('SELECT value FROM app_kv WHERE key = ?')
+      .get('content.pack.test-pack') as { value: string } | undefined;
+    expect(stateAfter).toBeDefined();
   });
 
   it('分片之间取消：已导入分片保留，返回 cancelled=true', async () => {

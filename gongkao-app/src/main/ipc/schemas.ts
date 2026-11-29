@@ -158,6 +158,16 @@ const weaknessInput = z.object({
 
 /** 与 contract 的 ComposeConfig 判别联合严格对应 */
 const composeYearFrom = z.number().int().min(1900).max(2100).optional();
+const composeFilterShape = {
+  yearFrom: composeYearFrom,
+  yearTo: z.number().int().min(1900).max(2100).optional(),
+  difficultyMin: z.number().int().min(1).max(5).optional(),
+  difficultyMax: z.number().int().min(1).max(5).optional(),
+  regions: z.array(z.string().max(50)).max(100).optional(),
+  imageOnly: z.boolean().optional(),
+  excludeRecentDays: z.number().int().min(0).max(3650).optional(),
+  seed: z.number().int().optional()
+};
 export const composeConfigSchema: z.ZodType<ComposeConfig> = z.discriminatedUnion('mode', [
   z.object({
     mode: z.literal('module_balance'),
@@ -214,9 +224,22 @@ export const composeConfigSchema: z.ZodType<ComposeConfig> = z.discriminatedUnio
     subModule: z.string().max(200),
     totalQuestions: z.number().int().min(1).max(500),
     scope: z.enum(['all', 'undone', 'wrong']).optional(),
-    yearFrom: composeYearFrom,
-    excludeRecentDays: z.number().int().min(0).max(3650).optional(),
-    seed: z.number().int().optional()
+    ...composeFilterShape
+  }),
+  z.object({
+    mode: z.literal('topic'),
+    targets: z
+      .array(
+        z.object({
+          module: z.enum(EXAM_MODULES),
+          subModule: z.string().max(200),
+          count: z.number().int().min(1).max(500)
+        })
+      )
+      .min(1)
+      .max(200),
+    scope: z.enum(['all', 'undone', 'wrong']).optional(),
+    ...composeFilterShape
   })
 ]);
 
@@ -454,7 +477,7 @@ export const reqSchemas: { [K in IpcChannel]: z.ZodType<IpcContract[K]['req']> }
   'session:list': z.object({
     page: z.number().int().min(1),
     pageSize: z.number().int().min(1).max(200),
-    kind: z.enum(['all', 'practice', 'paper', 'study']).optional(),
+    kind: z.enum(['all', 'practice', 'paper', 'drill', 'study']).optional(),
     sinceMs: z.number().int().positive().max(4_000_000_000_000).optional(),
     untilMs: z.number().int().positive().max(4_000_000_000_000).optional()
   }),
@@ -465,6 +488,19 @@ export const reqSchemas: { [K in IpcChannel]: z.ZodType<IpcContract[K]['req']> }
   'paper:sources': emptyObject,
   'paper:listSources': emptyObject,
   'paper:startSource': paperSourceReqSchema,
+  'paper:detail': z.object({ paperId: z.string().min(1).max(80) }),
+  'paper:openPdf': z.object({ paperId: z.string().min(1).max(80) }),
+  'source:library': emptyObject,
+  'source:setRoot': z.object({ root: z.string().min(1).max(1000) }),
+  'source:pickRoot': emptyObject,
+  'source:refreshIndex': emptyObject,
+  'source:importPapers': z.object({
+    paperIds: z.array(z.number().int().positive()).min(1).max(1000)
+  }),
+  'source:audit': z.object({
+    questionId: z.string().min(1).max(64).optional(),
+    repair: z.boolean().optional()
+  }),
   'analytics:moduleSummary': days,
   'analytics:errorDistribution': errorDistReqSchema,
   'analytics:subModuleHeatmap': days,

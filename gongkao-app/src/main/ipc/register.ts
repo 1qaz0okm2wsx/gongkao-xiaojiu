@@ -12,6 +12,8 @@ import { analyticsHandlers } from './handlers/analyticsHandlers';
 import { contentHandlers } from './handlers/contentHandlers';
 import { contentRepoHandlers } from './handlers/contentRepoHandlers';
 import { settingsHandlers } from './handlers/settingsHandlers';
+import { paperHandlers } from './handlers/paperHandlers';
+import { sourceHandlers } from './handlers/sourceHandlers';
 
 export type IpcHandler<K extends IpcChannel> = (
   payload: IpcContract[K]['req'],
@@ -27,7 +29,9 @@ const handlerMap: HandlerMap = {
   ...analyticsHandlers,
   ...contentHandlers,
   ...contentRepoHandlers,
-  ...settingsHandlers
+  ...settingsHandlers,
+  ...paperHandlers,
+  ...sourceHandlers
 } as HandlerMap;
 
 let registered = false;

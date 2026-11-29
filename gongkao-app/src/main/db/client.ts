@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS questions (
   difficulty INTEGER NOT NULL DEFAULT 3,
   source TEXT NOT NULL DEFAULT '',
   year INTEGER,
+  external_id TEXT,
+  region TEXT NOT NULL DEFAULT '',
   has_images INTEGER NOT NULL DEFAULT 0,
   image_count INTEGER NOT NULL DEFAULT 0,
   cognitive_level TEXT,
@@ -242,6 +244,31 @@ CREATE TABLE IF NOT EXISTS question_latest_outcome (
 );
 CREATE INDEX IF NOT EXISTS question_latest_outcome_correct_idx ON question_latest_outcome (is_correct, answered_at);
 CREATE INDEX IF NOT EXISTS question_latest_outcome_answered_idx ON question_latest_outcome (answered_at);
+
+CREATE TABLE IF NOT EXISTS source_question_index (
+  external_id TEXT PRIMARY KEY,
+  paper_id INTEGER NOT NULL,
+  paper_source TEXT NOT NULL DEFAULT '',
+  json_path TEXT NOT NULL,
+  question_index INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS source_question_index_paper_idx ON source_question_index (paper_id);
+
+CREATE TABLE IF NOT EXISTS question_repair_logs (
+  id TEXT PRIMARY KEY,
+  question_id TEXT NOT NULL,
+  external_id TEXT,
+  field TEXT NOT NULL,
+  before_value TEXT,
+  after_value TEXT,
+  source_file TEXT,
+  status TEXT NOT NULL DEFAULT 'repaired',
+  message TEXT,
+  repaired_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS question_repair_logs_question_idx ON question_repair_logs (question_id, repaired_at);
+CREATE INDEX IF NOT EXISTS question_repair_logs_time_idx ON question_repair_logs (repaired_at);
 `;
 
 /**
@@ -344,7 +371,7 @@ function initFts(raw: Database.Database): boolean {
  * - 结构性变更（建表 + 回填数据 + 重建索引）登记在 MIGRATIONS，按 version 递增执行；
  * - 执行前记录 user_version，成功后才推进，失败会抛出并保持原版本（下次启动重试）。
  */
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
   // 登记格式（发布后加列时追加，勿删历史条目）：
   // v2 -> v3：导入批次关联（老库补列，新导入的题目可追溯到批次）
@@ -353,7 +380,10 @@ const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> =
   { table: 'practice_sessions', column: 'study_mode', ddl: 'ALTER TABLE practice_sessions ADD COLUMN study_mode INTEGER NOT NULL DEFAULT 0' },
   // v5 -> v6：题目图片属性（图片与题型正交，任何题型都可能有图）
   { table: 'questions', column: 'has_images', ddl: 'ALTER TABLE questions ADD COLUMN has_images INTEGER NOT NULL DEFAULT 0' },
-  { table: 'questions', column: 'image_count', ddl: 'ALTER TABLE questions ADD COLUMN image_count INTEGER NOT NULL DEFAULT 0' }
+  { table: 'questions', column: 'image_count', ddl: 'ALTER TABLE questions ADD COLUMN image_count INTEGER NOT NULL DEFAULT 0' },
+  // v6 -> v7：题目唯一来源 id（回源修复）与地区（专题筛选）
+  { table: 'questions', column: 'external_id', ddl: 'ALTER TABLE questions ADD COLUMN external_id TEXT' },
+  { table: 'questions', column: 'region', ddl: "ALTER TABLE questions ADD COLUMN region TEXT NOT NULL DEFAULT ''" }
 ];
 
 interface Migration {
@@ -489,6 +519,53 @@ const MIGRATIONS: readonly Migration[] = [
           row.id
         );
       }
+    }
+  },
+  {
+    version: 7,
+    description: '新增源题库索引/回源修复日志，回填题目地区',
+    up: (raw) => {
+      raw.exec(`
+        CREATE UNIQUE INDEX IF NOT EXISTS questions_external_id_uq ON questions (external_id);
+        CREATE INDEX IF NOT EXISTS questions_region_idx ON questions (region);
+
+        CREATE TABLE IF NOT EXISTS source_question_index (
+          external_id TEXT PRIMARY KEY,
+          paper_id INTEGER NOT NULL,
+          paper_source TEXT NOT NULL DEFAULT '',
+          json_path TEXT NOT NULL,
+          question_index INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS source_question_index_paper_idx ON source_question_index (paper_id);
+
+        CREATE TABLE IF NOT EXISTS question_repair_logs (
+          id TEXT PRIMARY KEY,
+          question_id TEXT NOT NULL,
+          external_id TEXT,
+          field TEXT NOT NULL,
+          before_value TEXT,
+          after_value TEXT,
+          source_file TEXT,
+          status TEXT NOT NULL DEFAULT 'repaired',
+          message TEXT,
+          repaired_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS question_repair_logs_question_idx ON question_repair_logs (question_id, repaired_at);
+        CREATE INDEX IF NOT EXISTS question_repair_logs_time_idx ON question_repair_logs (repaired_at);
+      `);
+
+      // 地区回填：同一题可能属于多套卷，取第一条有地区的试卷归属。
+      raw.exec(`
+        UPDATE questions
+        SET region = COALESCE((
+          SELECT p.region FROM paper_questions pq
+          JOIN papers p ON p.id = pq.paper_id
+          WHERE pq.question_id = questions.id AND p.region != ''
+          LIMIT 1
+        ), '')
+        WHERE region = '' OR region IS NULL
+      `);
     }
   }
 ];

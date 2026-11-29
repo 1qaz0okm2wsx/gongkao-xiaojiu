@@ -53,7 +53,7 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
 
 const previewSrc = readFileSync(join(__dirname, 'preview-ui.mjs'), 'utf-8');
-const mockMatch = previewSrc.match(/const MOCK = `([\s\S]*?)`;\n/);
+const mockMatch = previewSrc.match(/const MOCK = `([\s\S]*?)`;\r?\n/);
 if (mockMatch === null) throw new Error('无法从 preview-ui.mjs 提取 MOCK');
 const MOCK = mockMatch[1];
 
@@ -84,6 +84,14 @@ async function goto(hash, wait, label) {
   await page.goto(target, { waitUntil: 'networkidle' });
   // 等应用挂载出根节点（attach）再额外等业务渲染
   await page.waitForSelector('#root > *', { timeout: 10000 }).catch(() => undefined);
+  // hash 导航偶发被初始路由抢成 #/home：确认目标 hash 真的生效，没生效就补一次
+  const actualHash = await page.evaluate(() => window.location.hash);
+  if (!actualHash.startsWith(hash)) {
+    await page.evaluate((h) => {
+      window.location.hash = h;
+    }, hash);
+    await page.waitForTimeout(400);
+  }
   await page.waitForTimeout(wait);
 }
 
@@ -160,13 +168,15 @@ const hl = await page.evaluate(() => {
   return {
     count: marks.length,
     texts: marks.map((m) => m.textContent ?? ''),
-    hasMaterial: document.querySelector('.material-highlight') !== null
+    hasMaterial: document.querySelector('.material-highlight') !== null,
+    body: document.body.innerText.slice(0, 160),
+    hash: window.location.hash
   };
 });
 record(
   'B1 材料高亮渲染为 <mark>',
   hl.count > 0,
-  `${hl.count} 处（材料区=${hl.hasMaterial}）：${JSON.stringify(hl.texts)}`
+  `${hl.count} 处（材料区=${hl.hasMaterial} hash=${hl.hash} body=${JSON.stringify(hl.body)}）：${JSON.stringify(hl.texts)}`
 );
 
 // ---------- C. 分析页：我的 vs 目标 ----------
@@ -280,6 +290,7 @@ const NAV_EXPECT = [
   ['题库', '#/questions'],
   ['考点目录', '#/catalog'],
   ['历年试卷', '#/papers'],
+  ['地区题库', '#/source-library'],
   ['错题本', '#/wrongbook'],
   ['组卷练习', '#/compose'],
   ['专题练习', '#/drills'],
@@ -313,9 +324,9 @@ for (const [label, expectedHash] of NAV_EXPECT) {
   else navFail.push(`${label}(hash=${hash},len=${bodyLen})`);
 }
 record(
-  'H1 侧边栏 10 个导航按钮逐一可点且路由正确',
+  'H1 侧边栏 11 个导航按钮逐一可点且路由正确',
   navOk === NAV_EXPECT.length,
-  navFail.length === 0 ? `${navOk}/10 全部通过` : `失败: ${navFail.join(', ')}`
+  navFail.length === 0 ? `${navOk}/11 全部通过` : `失败: ${navFail.join(', ')}`
 );
 
 // ---------- I. 做题页核心按钮：选答案 → 自动判分 → 解析面板出现 ----------

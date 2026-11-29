@@ -2,7 +2,7 @@
 
 本地离线优先的公考 / 行测 / 申论刷题工作台。前端交互参考粉笔电脑端做题界面（去除广告与冗余信息），题库自主可控、数据分析深度可定制。
 
-**本轮新增**：真实离线题库内容包（36 套国考行测真题 2008–2026 / 3,280 道去重题 / 4,987 处内嵌图片，安装后首启幂等导入；省考等 765 套源数据按地区目录保存）、数据库损坏恢复页（内置内容包 / 本地备份 / GitHub 私有仓库，进度可取消、旧库只隔离不删除）、GitHub 私有仓库内容包下载（令牌 safeStorage 加密、只读下载不上传用户数据）；此前已有背题模式、练习历史批量删除与类型/时间筛选、错题本排序与自定义日期范围、题库导出（JSON / CSV）与批量选择删除、数据库备份 + 安全恢复、真题卷按卷面模块顺序分节、题库标签筛选、标准考点联想、草稿纸撤销/重做与多色笔、分析页粉笔式三栏报告、首页行测/申论页签与试题搜索。
+**本轮新增**：题库/试卷按「单题对象 + 套卷对象 + 多对多卷面题号/章节」拆分；粉笔式专题练习（模块→知识点真实题量/已做量、每模块默认 15 题、跨模块分配、随机种子复现、做题/背题、年份/难度/地区/图片/避重/未做错题筛选、可继续会话、成绩与错题回看）；历年试卷合并地区源卷并明确标记「未导入·源数据可用」，支持章节/卷内题号/每题答案与解析/原卷 PDF/完成次数；交卷后「查看逐题解析」可回看整卷（含未作答题）；数据库优先 + 源 JSON 按唯一题目 id 自动回填/修复（修复日志、界面提示、导入失败清单）；地区题库导入实时显示已处理/新入库/跳过题数与实测速度。此前已有真实离线题库内容包（36 套国考行测真题 2008–2026 / 3,280 道去重题 / 4,987 处内嵌图片，安装后首启幂等导入；省考等 765 套源数据按地区目录保存）、数据库损坏恢复页、GitHub 私有仓库内容包下载、背题模式、练习历史批量删除与类型/时间筛选、错题本排序与自定义日期范围、题库导出（JSON / CSV）与批量选择删除、数据库备份 + 安全恢复、真题卷按卷面模块顺序分节、题库标签筛选、标准考点联想、草稿纸撤销/重做与多色笔、分析页粉笔式三栏报告、首页行测/申论页签与试题搜索。
 
 技术栈：**Electron + React 18 + TypeScript（strict: true, noUncheckedIndexedAccess）+ Zustand + SQLite（better-sqlite3 + Drizzle ORM）+ TailwindCSS + Recharts + TipTap**。所有 IPC 均有类型契约（`src/main/ipc/contract.ts`）并在主进程用 Zod 做运行时校验；渲染进程零 Node API。
 
@@ -25,7 +25,7 @@ npm run dev         # 开发模式
 npm run dev          # 开发模式（先自动校准原生模块，再 electron-vite dev）
 npm run typecheck    # 主进程 + 渲染进程双端严格类型检查（必须 0 错误）
 npm run lint         # ESLint（no-explicit-any / ban-ts-comment 均为 error）
-npm run test         # Vitest 245 用例（含真实 SQLite 集成/性能回归；先自动校准 Node 版原生模块）
+npm run test         # Vitest 272 用例（含真实 SQLite 集成/性能回归；先自动校准 Node 版原生模块）
 npm run build        # 打包渲染产物（out/）
 npm run db:generate  # drizzle-kit 生成迁移（schema 变更后）
 npm run package      # 见下方「打包说明」
@@ -121,15 +121,15 @@ npm run icon:build     # SVG → build/icon.png(512) + icon-{256,128,64,48,32,16
 
 ```powershell
 npm run typecheck            # 类型安全（主/渲染进程）
-npm run test                 # 245 个测试（含真实 SQLite 集成）
+npm run test                 # 272 个测试（含真实 SQLite 集成）
 npm run build                # 构建产物
 npm run lint                 # 代码规范
 npm run verify:preview       # 无头 Edge 截图 + pageerror 门禁
 npm run verify:content       # 内容包 manifest / sha256 / 题量 / 题干唯一性
 npm run verify:images        # 3,280 题 / 4,987 处内嵌图片：data URI 可解码、无远程图片残留
-npm run verify:ui            # 26 项界面行为断言（真实浏览器 + DOM + 鼠标拖拽）
+npm run verify:ui            # 26 项界面行为断言（浏览器 + 注入测试替身；不经过真实主进程）
 npm run verify:recovery      # 11 项数据库损坏恢复全链路（真实 Electron + 6 万题压力包，测试数据不随包分发）
-npm run verify:live          # 33 项真实 Electron 全链路点击（含背题/删除/排序/标签/日期/图片题/图片分类）
+npm run verify:live          # 真实 Electron 全链路点击（含背题/删除/排序/标签/日期/图片题/图片分类）
 npm run verify:package       # 11 项安装包完整性检查
 npm run verify:packaged-main # 20 项「打包后的主进程真实运行」检查
 npm run verify:all           # 以上 verify 一起跑（需先 build + package）
@@ -137,9 +137,8 @@ npm run verify:all           # 以上 verify 一起跑（需先 build + package�
 
 **`verify:live` 是真实点击层**：它自己启动真实 Electron 窗口（项目内独立 userData / SQLite），
 通过 CDP + Playwright 用**真实鼠标点击/键盘**走完「导入 → 导航 → 题库详情 → 组卷做题 → 交卷 →
-分析 → 错题本 → 笔记 → 设置 → 背题 → 批量删除 → 分类/排序/标签筛选 → 图片题」，33 项全部通过。
-加 `--exe="release\win-unpacked\公考小究.exe"` 可对**打包后的 exe** 跑同一套断言（本项目已实测 33/33，
-并额外在静默安装后的真实应用上跑过 33/33）。
+分析 → 错题本 → 笔记 → 设置 → 背题 → 批量删除 → 分类/排序/标签筛选 → 图片题」。
+加 `--exe="release\win-unpacked\公考小究.exe"` 可对**打包后的 exe** 跑同一套断言；实际通过数需以当次运行结果为准。
 
 **`verify:packaged-main`** 则用 `ELECTRON_RUN_AS_NODE` + 最小 electron 桩加载 asar 内真实 main bundle，
 直接调用 85 个 IPC handler 完成「内容包首导/幂等 → 存题 → 答题 → 判分 → 交卷 → 分析 → 学习目标 →
@@ -237,10 +236,11 @@ $env:GONGKAO_USER_DATA_DIR = "C:\...\.cache\verify-userdata"   # 可选：隔离
 - 首次启动自动校验并幂等导入（`skip`，不覆盖用户已有题目/答案/笔记/目标）；内容包版本变化才会重新校验补齐。
 - 数据库损坏时进入恢复页：内置内容包 → 本地备份 / GitHub 私有仓库；**旧库只改名隔离**（`gongkao.db.corrupt-<时间戳>`），进度显示阶段/百分比/中文说明，可取消；内容包只恢复题库，作答/笔记/目标需从本地备份恢复。
 - 设置页可配置 GitHub 私有仓库（owner/repo、分支、目录、fine-grained token）。令牌经 Electron safeStorage 加密，只写不读；**应用只下载内容包，不向任何服务器上传本地数据库/作答/笔记/令牌**。
-- `题库/.build/发布包/starter` 仅用于开发/自动化测试（18 道示例题，`seedOnly`），**不随安装包分发**。
+- 测试用内容包位于 `tests/fixtures/starter`（18 道真实国考真题，`seedOnly`），只被自动化测试使用，**不在开发态扫描目录，也不随安装包分发**。
 
-## 示例题库
+## 地区题库（可选地区包）
 
-`samples/示例题库.json`（18 题：行测五大模块 + 题组资料分析 + 多选/判断/填空/申论）可直接用「题库 → 导入题目」导入，
-作为导入格式的模板与首次体验数据。
+桌面端左侧「地区题库」页会读取项目内 `题库/catalog.json` 与各卷源 JSON/PDF：
+`已入库可直接练` 的试卷才计入题库与专题统计；其余 729 套显示为「源数据已具备·未导入」，
+选择后导入（含图片下载与卷面题号）才会出现在「历年试卷」并参与练习。
 

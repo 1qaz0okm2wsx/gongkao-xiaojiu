@@ -1,6 +1,6 @@
 # PROGRESS — 公考小究开发进度
 
-> **📦 当前交付物（唯一）**：`gongkao-app/release/公考小究-0.2.0-x64-setup.exe`（90.4MB）
+> **📦 当前交付物（唯一）**：`gongkao-app/release/公考小究-0.4.0-x64-setup.exe`（181MB）
 > 打包输出目录已固定为 `release`，**不再新建 release-v2/v3/… 历史目录**；历史重复目录已清理，
 > 仅 `release/win-unpacked` 里残留一个被系统锁定的旧 asar（不影响安装包，重启后可删，见 `CLEANUP-RELEASES.md`）。
 > **安装包必须从纯英文父目录启动**（本机实测中文父目录会让 NSIS 直接 exit 2）：用 `release/install-from-ascii-path.cmd`。
@@ -24,32 +24,51 @@
 - **抓取方式**：现有 Edge 页面内 `fetch`（登录态）→ 本机 `127.0.0.1:8788` 接收服务 → 结构化目录；不复制 Cookie、不新开浏览器、不改账号数据；`/pending.json` 支持断点续传。
 - **文档**：`docs/QUESTION_PAPER_STRUCTURE_PLAN.md` 记录划分/显示逻辑；`题库/README.md`、`题库/内容包说明.md` 更新。
 
+## 2026-11-28 最终效果完成轮（单题/套卷分离 + 专题/套题 + DB优先回源 + 数据范围）
+
+- **题库与试卷分层**：`questions`（题干/选项/答案/解析/材料/模块/知识点/题型/年份/难度/地区/来源/图片）与 `papers`（卷名/年份/地区/卷别/难度/章节/题量/图片题数/PDF）+ `paper_questions`（多对多，保留每卷 section_index/question_number）。删除仍属试卷的题直接拒绝；合并重复题按 paper_id 统计参与合并的题位，出现「同一卷 >=2 个题位」即拒绝，并把标签/申论草稿/专题/会话 JSON 引用一并迁移。
+- **专题练习**：模块→知识点两级真实题量/已做/正确率；每模块默认 15 题（`DEFAULT_MODULE_QUESTIONS`），跨模块按目标分配、种子随机可复现；支持做题/背题、年份/难度/地区/图片题/避重/未做/错题筛选；会话保存可继续；结果页显示总题数/正确率/用时/错题清单，错题可直达解析。
+- **套题练习**：历年试卷合并 36 套已入库国考卷与 729 套源数据地区卷，未导入明确标记「未导入·源数据可用」；显示难度/题量/图片题数/完成次数；试卷详情含章节、卷内有序题号、逐题答案/解析（详情弹窗）与原卷 PDF；整卷按 paper_questions 顺序开始，支持背题、计时、退出继续、交卷成绩与「查看逐题解析」整卷回看。
+- **DB 优先 + JSON 兜底**：列表/组卷/套卷默认只读数据库；试卷详情/整卷开始先校验题位，缺失时按 external_id 回源补题并重建关联；整卷逐题检测空题干/空答案/空解析/选项越界后自动回源修复；所有修复写 `question_repair_logs`（题目/字段/源文件/修复前后/时间），题目详情与地区题库摘要可见。
+- **数据范围真实**：源题库总览显示 765 套 / 88,918 题位 / 51,216 道去重题（2026-11-28 全量扫描：765/765 JSON+PDF 存在，88,918 个题位、11,581 道跨卷复用题、448,520 处图片引用；源题型 1/2/3/5/12 全部可转换，空题干/空解析/答案越界均为 0）；已入库 36 套，其余 729 套为可选地区包。
+- **导入实时进度**：`source:progress` 推送已处理/总题数、新入库/跳过、实测题/秒、已用秒数与当前卷；`ContentProgressBar` 显示内容包实测速度。live 验证一键导入地区卷收到 7 条进度事件。
+- **验证**：typecheck 0 / 272 tests（37 文件）/ lint 0 / build ✓ / verify:content ALL PASS / verify:images ALL PASS / verify:ui 26/26 / dev live 40/40 / 打包 live 40/40（另含逐题解析断言）/ verify:package 11/11 / verify:packaged-main 20/20 / verify:recovery 11/11。
+
+## 2026-11-29 运行期审计修复（确认 7 条高风险 + 多项中低风险）
+
+- **内容包失败不再永久跳过**：只有全部题目成功才写 `content.pack.*` 状态；失败/取消的下次启动或「重试导入」会重新补齐；同版本启动时还会校验 `paper_questions` 卷面完整性，损坏则走 skip 导入修复。StrictMode 双 effect 共用同一次 `ensureBundled`。
+- **做题页输入**：textarea 内 Enter 换行、方向键移动光标、Ctrl+Enter 不再误交卷；主页面订阅 `perQuestion`，不确定标记/未答数即时刷新；快速连续切题先更新 index 再异步落盘，不再回到旧题；提交期间点收藏/不确定按最新状态合并。
+- **导入原子性**：每行使用 SQLite savepoint，标签/题目任一写入失败整行回滚；批次 `failedCount` 仍可追溯。
+- **数据边界**：`startSession` 对 questionIds 去重；倒计时 <2 分钟明确报错；CSV 引号只在字段开头生效；JSON 选择题强制选项数与答案范围；多选题历史字符串答案按字母集合判分；导入暂存读取时执行 30 分钟 TTL。
+- **AI/UI/安全**：AI 配置 JSON 损坏降级；请求指纹改为完整 SHA-256；in-flight TTL 覆盖最长超时+重试；分析历史 SQL 分页；`will-navigate` 只放行应用自身渲染页；`isContentRepoConfigured` 只认字符串令牌；ESLint 忽略临时 vite 配置。
+- **验证**：typecheck 0 / **272 tests（37 文件）** / lint 0 / build ✓ / verify:content ALL PASS / verify:images ALL PASS / verify:ui 26/26 / dev live **40/40** / 打包 live **40/40** / verify:package 11/11 / verify:packaged-main 20/20 / verify:recovery 11/11；安装包 `release/公考小究-0.4.0-x64-setup.exe`（180.7MB）。
+
 ## 验证基线（每次改动后必须全部通过再收工）
 
 ```bash
 npm run typecheck   # 主进程 + 渲染进程 tsc --noEmit，必须 0 错误
-npm run test        # vitest，必须全绿（当前 245 个用例 / 34 文件，含真实 SQLite 集成测试）
+npm run test        # vitest，必须全绿（当前 272 个用例 / 37 文件，含真实 SQLite 集成测试）
 npm run build       # electron-vite build，必须成功产出 out/
 npm run lint        # eslint，必须 0 问题
 npm run verify:content      # 内容包 manifest/sha256/题量/题干唯一
 npm run verify:ui           # UI 行为断言 26 项（tools/verify-behaviors.mjs），必须全通过
 npm run verify:recovery     # 数据库损坏恢复 11 项（真实 Electron + 6 万题压力测试包，测试数据不随包分发）
-npm run verify:live         # 真实 Electron 窗口 31 项点击（含真实内容包导入）
+npm run verify:live         # 真实 Electron 窗口 40 项点击（含真实内容包导入）
 npm run verify:package      # 11 项安装包完整性
 npm run verify:packaged-main # 20 项「打包后的主进程真实运行」
 ```
 
 > **为什么要有 verify:live**：静态截图和 mock 浏览器无法证明「真实 Electron 窗口 + 真实 SQLite +
 > 真实 IPC」下的按钮行为。本轮已解锁本机 Electron GUI（见 PITFALLS C5），verify:live 用 CDP +
-> Playwright 对开发构建、**打包后的 exe**与**静默安装后的真实应用**各跑 31 项真实点击，是「打包后实际运行验证」的直接证据。
+> Playwright 对开发构建、**打包后的 exe**与**静默安装后的真实应用**各跑 40 项真实点击，是「打包后实际运行验证」的直接证据。
 
 > **为什么要有第五关**：前几轮连续三个 P0（深链多题失效 / 错题池被浏览记录挤掉 / 材料高亮从未生效）
 > 全是「功能静默失效、无任何报错」，静态截图看不出来。`verify:ui` 用真实浏览器操作 + DOM 断言
 > 把这些行为固化下来，是这几类 bug 的唯一有效回归保护（需先 `npm run build` 生成 out/）。
 
-最后验证时间：2026-11-27 晚间（**十层验证全绿**：typecheck 0 / 245 tests / build ✓ / lint 0 /
-verify:content ALL PASS / verify:ui 26/26 / verify:recovery 11/11 / **verify:live 31/31（开发构建 + 打包 exe + 静默安装后的真实应用各一遍）** /
-verify:package 11/11 / verify:packaged-main 20/20）
+最后验证时间：2026-11-29 晚间（**最终效果验收全绿**：typecheck 0 / 272 tests（37 文件）/ build ✓ / lint 0 /
+verify:content ALL PASS / verify:images ALL PASS / verify:ui 26/26 / **verify:live 40/40（开发构建 + 打包 exe）** /
+verify:package 11/11 / verify:packaged-main 20/20 / verify:recovery 11/11）
 
 最近四十二（2026-11-27 晚，**真实题库内容包 + 数据库恢复 + GitHub 私有仓库**轮）要点：
 - **内置真实题库**：`题库/.build/发布包/fenbi-real-papers` —— 36 套国考行测真题 / 3,280 道去重题（省考 765 套源数据按地区目录保存）
@@ -61,7 +80,7 @@ verify:package 11/11 / verify:packaged-main 20/20）
 - **修正两个数据模型问题**：①source 必须是试卷名，去掉每题末尾「第N题」，否则历年试卷页会被拆成
   100 份单题卷；②同一份报告存在重复题干（图形题），内容包构建前过滤并新增
   `verify-content-pack` 题干唯一性断言，避免 manifest 题量 > 实际入库量。
-- **安装包内容包**：`electron-builder.yml` 只分发真实包；`starter` 18 题仅测试、不随安装包分发。
+- **安装包内容包**：`electron-builder.yml` 只分发真实包；测试用内容包（`tests/fixtures/starter`，18 道真实国考真题）仅测试、不随安装包分发。
   首启自动校验并幂等导入 100 题；内容包恢复在健康库走 skip，不覆盖用户新增题目。
 - **损坏数据库恢复**：新增 `content:status/ensureBundled/pickPack/restoreFromBundle/repo*` 与
   `recovery:restoreBackup` 通道；App 启动门禁 + 全屏 RecoveryPage；旧库只改名 `.corrupt-<时间戳>`，
@@ -309,7 +328,7 @@ verify:package 11/11 / verify:packaged-main 20/20）
 - **环境迁移**：项目从 Linux 沙箱快照恢复到 Windows 真机（gongkao-app/）。锁定 better-sqlite3 12.11.1（11.x 无 Node 24 预编译包且本机无 MSVC）；新增 `scripts/native-setup.mjs` 双 ABI 自愈脚本（Electron-v130 / Node-v137 预编译包并存，接入 postinstall/dev/test/package），新增 `env.ps1` 项目内隔离环境（npm/Electron/electron-builder 缓存全部落在 .cache/，NODE_USE_SYSTEM_CA 解决 GitHub 证书链校验失败）；npm 缓存原本被工具链环境变量钉住，必须用环境变量覆盖（项目 .npmrc 对 cache 无效）。
 - **粉笔安装包逆向（不安装）**：NSIS 包 → 7zr 解出 app-64.7z → app.asar：确认粉笔桌面端是**薄壳**（main.js 48KB 只负责开窗与加载在线 PWA，题目与界面全在云端，另带摄像头美颜/水印原生模块）；可借鉴的只有品牌色（蔚蓝 ≈ #1E9FFF）与启动页文案。工具（7-Zip 便携版、asar 解包、CDP 截图/求值脚本）全部放在项目 tools/ 下。
 - **修复五个真缺陷**（详单见 IMPROVEMENTS.md）：① ready-to-show 不触发时窗口永不显示（锁屏/无首帧环境）→ 兜底定时器 + second-instance 补 show；② 判断题题库答案为字母（A/B）时永远判错 → normalizeTrueFalse 经选项文本解析 + 无选项时 A=对/B=错兑底 + 解析面板「B（错误）」展示；③ **笔记中文全文搜索失效**（unicode61 把整句中文当一个词，搜“中心理解”命中 0）→ FTS5 改 trigram 分词（≥3 字子串）+ <3 字回退 LIKE + 旧库自动迁移重建 + 新增 notesSearch 集成测试；④ **仅浏览未作答被判成答错**（切题落盘对空答案调 gradeAnswer 得 false，污染错题池/正确率/薄弱诊断/「仅未做」筛选，且恢复定位失灵）→ saveAnswer 对空答案不判分（is_correct 置 NULL 只记用时），ATTEMPTED_SQL 统一全部“已作答”口径（会话计数/二刷/专题卡进度/仅未做仅错题），submitCurrent 空提交拦截，主观题 hydrate 按非空答案判 submitted；⑤ 填空/主观/申论题无提交按钮 → 补按钮（Enter 在文本域内被输入守卫拦截，原本无法提交）。
-- **真机验证（CDP 截图/求值）**：示例题库 samples/示例题库.json（18 题，含题组/多选/判断/填空/申论）经真实导入链路入库 → 组卷 17 题做题（键盘作答、答题卡四色、解析面板、错因标记）→ 交卷（主进程校正 1446s）→ 分析页得分仪表盘 21/100、薄弱卡、趋势/热力/雷达 → 恢复定位回第一个未提交题 ✓。窗口尺寸按 workArea 自适应（1280×800 屏不溢出）。
+- **历史真机验证（已废弃的示例题库阶段）**：旧版曾用 samples/示例题库.json 验证导入与做题；该示例文件与 18 道假题已全部移除。现行验证改用内置真实国考内容包（3,280 题）与地区题库源 JSON，不再使用任何示例题。
 - 工具链杂项：eslint.config.js → .mjs（消 Node 警告）；scripts/*.mjs Node globals；路由切换回顶部（<main> 滚动容器残留）。
 最近二十二轮（2026-11-24）要点：
 - 开发执行①：修复 P0×4 + P1×1（集成测试揪出 single_choice 数组答案判分必崩的 P0 bug）；新增 dbIntegration.test.ts（3 用例）。

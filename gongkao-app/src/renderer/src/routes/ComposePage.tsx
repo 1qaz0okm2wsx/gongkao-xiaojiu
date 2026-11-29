@@ -50,7 +50,7 @@ export function ComposePage(): JSX.Element {
   // 背题模式：只浏览题目与答案，不判分、不记录作答（与粉笔「做题 / 背题」对齐）
   const [studyMode, setStudyMode] = useState(false);
   const [moduleCounts, setModuleCounts] = useState<Record<string, number>>(
-    preModule !== null && preModule !== '' ? { [preModule]: 10 } : { verbal: 10 }
+    preModule !== null && preModule !== '' ? { [preModule]: 15 } : { verbal: 15 }
   );
   const [total, setTotal] = useState(20);
   const [ratio, setRatio] = useState({ easy: 3, medium: 5, hard: 2 });
@@ -198,6 +198,9 @@ export function ComposePage(): JSX.Element {
     try {
       const config = await buildServerConfig();
       const minutes = studyMode || duration === '' ? undefined : Number.parseInt(duration, 10);
+      if (minutes !== undefined && Number.isFinite(minutes) && minutes > 0 && minutes < 2) {
+        throw new Error('倒计时最低 2 分钟');
+      }
       const durationSeconds =
         minutes !== undefined && Number.isFinite(minutes) && minutes > 0
           ? minutes * 60

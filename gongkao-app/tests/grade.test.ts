@@ -24,6 +24,12 @@ describe('gradeAnswer 判分', () => {
     expect(gradeAnswer('multiple_choice', ['A', 'A'], ['A', 'B'])).toBe(false);
   });
 
+  it('多选题历史字符串答案（AB / A,B）按字母集合判分', () => {
+    expect(gradeAnswer('multiple_choice', ['A', 'B'], 'AB')).toBe(true);
+    expect(gradeAnswer('multiple_choice', ['B', 'A'], 'A,B')).toBe(true);
+    expect(gradeAnswer('multiple_choice', ['A'], 'AB')).toBe(false);
+  });
+
   it('判断题：对/错多形态归一化', () => {
     expect(gradeAnswer('true_false', '对', 'true')).toBe(true);
     expect(gradeAnswer('true_false', '正确', 'T')).toBe(true);
