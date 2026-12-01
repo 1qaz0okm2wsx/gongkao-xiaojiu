@@ -62,7 +62,7 @@
 | 原卷 PDF | `https://urlimg.fenbi.com/api/pdf/tiku/xingce/paper/{paperId}` | 登录态，浏览器直接下载 |
 
 **使用约束**：全部通过用户已经打开的 Edge 访问；不新开浏览器、不复制 Edge 配置或 Cookie；不改用户账号数据；
-`type=7` 是只读试卷，不创建新的练习记录。所有内容只保存到项目内：唯一源数据在 `gongkao-app/题库/`（含国考 36 套与省考等 765 套），内容包构建缓存在 `题库/.build/`，可分发包在 `题库/.build/发布包/`。
+`type=7` 是只读试卷，不创建新的练习记录。所有内容只保存到项目内：唯一源数据在 `gongkao-app/历年试卷/题库/`（含国考 36 套与省考等 765 套），内容包构建缓存在 `历年试卷/题库/.build/`，可分发包在 `历年试卷/题库/.build/发布包/`。
 
 ## 二、数据模型
 
@@ -116,7 +116,7 @@
 
 ### 步骤 1：清单
 
-36 套试卷先写入 `题库/catalog.json`（国考部分；快照见 `题库/.build/national-catalog.json`）：
+36 套试卷先写入 `历年试卷/题库/行测/catalog.json`（国考部分；快照见 `历年试卷/题库/.build/national-catalog.json`）：
 `paperId / combineKey / 原始名称 / 年份 / 地区 / 卷别 / 难度 / 章节 / PDF 文件名`
 
 ### 步骤 2：逐卷导出（现有 Edge）
@@ -138,7 +138,7 @@
   - `paperSectionIndex` / `paperNumber`
   - `hasImages` / `imageCount`
 - 多个试卷复用同一道题时，DTO 指纹相同；导入器只写一份题目，但为每套卷建立 `paper_questions` 关联。
-- 生成 `题库/.build/发布包/fenbi-real-papers`：
+- 生成 `历年试卷/题库/.build/发布包/fenbi-real-papers`：
   - manifest 增加 `papers[]`（元数据 + 章节 + PDF 路径 + 题量）
   - 分片仍为 `QuestionImportDto[]`
   - 每卷的题量 / 图片题数在导入后校验，不一致则失败，不静默丢题。
@@ -221,7 +221,7 @@
 ### 目录结构（下载后的源文件）
 
 ```
-gongkao-app/题库/
+gongkao-app/历年试卷/题库/
 ├─ catalog.json                         # 765 套的元数据 + 卷面结构 + questionIds
 ├─ 国考/副省级/2026/
 │  ├─ 2026 国考 副省级-5823069.json     # info + solutions + keypoints

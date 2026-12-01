@@ -94,9 +94,9 @@ $env:ELECTRON_BUILDER_CACHE="$PWD\.cache\electron-builder"
 **根因**：`smartscreen` / Defender 实时扫描持有文件句柄，普通权限无法释放（该进程可由用户停止，但句柄未必随之释放）。
 **正确做法**：
 - **不要每次打包新建 `release-v2/v3/...` 目录**（曾累计 3.5GB，且新目录的 asar 也会陆续被锁，删都删不掉）；
-- 配置里把 `directories.output` 固定为 **`release-final`**，每次覆盖同一个目录；
+- 配置里把 `directories.output` 固定为 **`release`**，每次覆盖同一个目录；
 - 若覆盖失败：①先 `Stop-Process -Name smartscreen,公考小究`；②仍失败时打包到临时 `dist`，只把 `setup.exe`
-  复制进 `release-final`（覆盖安装包不受已解包目录锁定影响）；
+  复制进 `release`（覆盖安装包不受已解包目录锁定影响）；
 - 已产生的残留目录：重启电脑后执行 `CLEANUP-RELEASES.md` 里的脚本清理（重启是唯一可靠解法）。
 **教训**：**打包目录只留一个**。多目录隔离看似能绕开占用，实际会让磁盘堆积一堆永远删不掉的 77MB asar。
 
@@ -320,14 +320,14 @@ $env:GONGKAO_DB_PATH   = "C:\...\gongkao-app\.cache\live-verify\live.db"
 **正确做法**：使用 `tools/uia-window.ps1`（按窗口标题匹配，只读文本/点击）操作**用户已经打开的窗口**；
 不要关闭/重启/新开 Edge，不要复制用户浏览器配置或读取 Cookie。用完把自己临时打开的窗口关掉（本次已关）。
 
-### C6. 题库落地位置是 `gongkao-app/题库/`，不在 content-sources 下
+### C6. 题库落地位置是 `gongkao-app/历年试卷/题库/`，不在 content-sources 下
 **现象**：第一版把 765 套卷放在 `content-sources/fenbi/papers/题库/`，用户指出应在应用目录下。
-**正确做法**：唯一位置为 `gongkao-app/题库/`（`国考/<卷别>/<年份>`、`省考/<省份>/<年份>`、`市考/<地方>/<年份>`、
+**正确做法**：唯一位置为 `gongkao-app/历年试卷/题库/`（`国考/<卷别>/<年份>`、`省考/<省份>/<年份>`、`市考/<地方>/<年份>`、
 `选调/<年份>`、`政法干警/<年份>`）。所有脚本根路径统一指向 `join(REPO, 'gongkao-app', '题库')`；
-`catalog.json` 的 `folder` 是相对该根的路径。打包只含 `out/**` + `题库/.build/发布包/fenbi-real-papers`（安装包内为 `resources/content-packs`），
+`catalog.json` 的 `folder` 是相对该根的路径。打包只含 `out/**` + `历年试卷/题库/.build/发布包/fenbi-real-papers`（安装包内为 `resources/content-packs`），
 所以这 775MB 源数据不会进安装包；目录未纳入 git（775MB），`git add .` 前需留意。
 **2026-11-27 追加**：`content-sources/` 已整体并入题库并删除，国考原卷 PDF、raw、assets、DTO
-全部收进 `题库/.build/`；项目里除了题库（含 `题库/.build/发布包/`）不再有第二份粉笔题目。
+全部收进 `历年试卷/题库/.build/`；项目里除了题库（含 `历年试卷/题库/.build/发布包/`）不再有第二份粉笔题目。
 
 ### C7. 国考行测不是一套卷：2015 起分副省级/地市级，2022 起加行政执法
 **现象**：粉笔地区目录里同一年有多条「YYYY 国考 行测」「行测 2」「行政执法卷」；旧整理只按年份建目录，
@@ -355,14 +355,14 @@ $env:GONGKAO_DB_PATH   = "C:\...\gongkao-app\.cache\live-verify\live.db"
 缺失必须为 0；共享卷用**硬链接**补进每个标签目录（同一份数据、不额外占盘），
 使每个标签目录的份数与该标签条目数一致。工具：
 `tools/fenbi-mirror-shared-papers.mjs`（补链接，可重复执行）、
-`tools/fenbi-audit-library.mjs`（生成 `题库/完整性核对.md`，任一份数不一致即退出非 0）。
+`tools/fenbi-audit-library.mjs`（生成 `历年试卷/题库/完整性核对.md`，任一份数不一致即退出非 0）。
 
 ### C10. 粉笔答案下标是 0 基；判断题可能没有选项字母
 **现象**：`correctAnswer.choice` 是 `"0"` 表示 A、`"3"` 表示 D，不是 1 基；直接当字母会整体偏移。
 另有 4 道判断题（type=12）粉笔不返回 choice，但解析首句明确写「该说法错误」。
 **正确做法**：`String.fromCharCode(65 + Number(choice))`；多选按逗号拆分。没有 choice 时先取
 `correctAnswer.answer`（HTML 文本，如 `<p>错误</p>`），再退到解析原文的「说法正确/错误」，不臆测。
-镜像脚本：`tools/fenbi-answers-mirror.mjs`（把题库原始 JSON 按相同结构镜像到 `题库答案及解析/`，不做格式转换）；它同时验证 88,918 个卷面题位的答案与解析覆盖率。
+镜像脚本：`tools/fenbi-answers-mirror.mjs`（把题库原始 JSON 按相同结构镜像到 `历年试卷/题库答案及解析/`，不做格式转换）；它同时验证 88,918 个卷面题位的答案与解析覆盖率。
 
 ---
 
@@ -397,7 +397,7 @@ npm run package
 
 - [ ] 改完源码：`npm run typecheck && npm run test && npm run build && npm run lint`
 - [ ] 界面改动：`npm run verify:ui`（须先 build）
-- [ ] 要出安装包：`npm run build` → `package`（新输出目录）→ `npm run verify:package`
+- [ ] 要出安装包：`npm run build` → `package`（固定 release 输出）→ `npm run verify:package`
 - [ ] **要验证「打包后能用」：`npm run verify:packaged-main`**（不开窗口跑真实 main bundle + IPC 端到端）
 - [ ] 一键全验证：`npm run verify:all`
 - [ ] 新增 save/get 配对：补一条往返测试
@@ -413,18 +413,18 @@ npm run package
 | 命令 | 覆盖什么 | 用例数 |
 | --- | --- | --- |
 | `npm run typecheck` | 主/渲染进程类型安全 | 0 错误 |
-| `npm run test` | 业务逻辑 + 真实 SQLite 集成 | 239 |
+| `npm run test` | 业务逻辑 + 真实 SQLite 集成 | 277 |
 | `npm run build` | 构建产物可生成 | — |
 | `npm run lint` | 代码规范 | 0 问题 |
 | `npm run verify:preview` | 静态截图 + pageerror 门禁（无头 Edge） | 14 页 |
 | `npm run verify:content` | 内容包 manifest / sha256 / 题量 / 题干唯一 | 2 包 |
 | `npm run verify:ui` | **界面真实渲染 + 交互行为断言**（浏览器 DOM + 真实鼠标点击/拖拽） | 26 |
 | `npm run verify:recovery` | **真实损坏 SQLite + 6 万题测试包**恢复成功/进度/取消/隔离（测试数据不随包） | 11 |
-| `npm run verify:live` | **真实 Electron 窗口 + 真实 SQLite 全链路点击**（含真实内容包首导） | 31 |
+| `npm run verify:live` | **真实 Electron 窗口 + 真实 SQLite 全链路点击**（含真实内容包首导） | 40 |
 | `npm run verify:package` | **安装包完整性**（版本/三件套/关键模块/原生模块/内容包） | 11 |
-| `npm run verify:packaged-main` | **打包后的主进程真实运行**（85 IPC + 内容包 + 端到端业务链路） | 20 |
+| `npm run verify:packaged-main` | **打包后的主进程真实运行**（93 IPC + 内容包 + 端到端业务链路） | 20 |
 
-> `verify:live` 用 `--exe=<打包后的 exe>` 还能对**安装包解包产物**跑同一套 31 项真实点击，
+> `verify:live` 用 `--exe=<打包后的 exe>` 还能对**安装包解包产物**跑同一套 40 项真实点击，
 > 这是「打包后实际运行验证」的直接证据。安装器快捷方式通过 `build/installer.nsh` 附加
 > `--no-sandbox --disable-gpu --disable-breakpad`，已实测桌面快捷方式可正常启动。
 
@@ -450,7 +450,7 @@ npm run package
    （不补列），紧接着建索引就会 `no such column: external_id`，整个应用启动失败。正确做法：新列索引只放在
    `MIGRATIONS` 的 v7 `up()` 里，等 `migrateColumns` 补列之后再建；BOOTSTRAP_DDL 只建新库已有的列。
 2. **源题库导入必须把「图片下载」放在写库之前**：地区卷 JSON 的 `<img src>` 是远程地址，若先写题再逐张下载，
-   一张失败就会产生「半套卷」。现在 `buildPaperDtos` 先收集整套卷图片并全部缓存到 `题库/.build/assets`，
+   一张失败就会产生「半套卷」。现在 `buildPaperDtos` 先收集整套卷图片并全部缓存到 `历年试卷/题库/.build/assets`，
    全部成功后才 `executeImport` + `paper_questions`；失败按套卷汇总，不写半套。
 3. **试卷页不要只按 `questions.source` 聚合**：地区卷未导入时没有 `papers` 行，如果只读 `paper:listSources`，
    用户会以为「只有 36 套」。现在 `PapersPage` 合并 `paper:listSources`（已入库）与 `source:library`（源数据），
@@ -465,3 +465,91 @@ npm run package
    必须看 `source.index.complete` 标记，而不是 `COUNT(*) > 0`，否则回源修复会找不到其余卷的题。
 7. **v3 老库迁移测试要同步 schema 版本**：加 v7 后 `migration.test.ts` / `dbRestore.test.ts` 的
    `user_version` 断言要改为 7，否则会把「迁移成功」误报成失败。
+
+---
+
+## 十、全按钮实测 / 运行逻辑复核轮的新坑（2026-11-30）
+
+1. **题组视图里非当前题的控件会作用到当前题**：`QuestionCard` 的选项/文本框/提交按钮都调用
+   store 的 `selectOption/submitCurrent`，而 store 只认 `index`。在多题分屏里点第 2 题的 B，
+   实际改的是第 1 题。修复：`QuestionCard` 的 `locked` 加入 `!active`，非当前题全部只读。
+2. **非显式提交路径重复发送已提交答案会刷新 `answered_at`**：切题/收藏/存疑/错因原来把
+   `per.userAnswer` 再发一次，主进程走 `attempted=true` 分支，把旧会话记录的时间刷新为现在，
+   会让已订正的错题重新变成「最近一次作答」。修复：这些路径一律传 `userAnswer: null`，
+   只有 `submitCurrent` 带真实答案。
+3. **编辑内容包题会丢掉 `fingerprintKey`**：`saveQuestion` 更新时无条件用普通题干指纹，
+   同题干题会撞唯一索引；内容包重导入按 keyed 指纹找不到，转而按 externalId 插入又撞唯一约束。
+   修复：更新时沿用 `row.externalId` 作为 fingerprintKey；回源修复题干时同步重算；
+   导入器/内容包建卷增加 externalId 兜底匹配。
+4. **错题变式组卷的种子题被避重窗口过滤**：错题本身必然在「最近作答」集合里，先过滤再找种子
+   会得到 0 题。修复：`wrong_variation` 不预先过滤题池，只对变式候选应用避重；该模式默认不避重。
+5. **组卷把全库整行读进主进程**：图片以 base64 内嵌在题干/材料里，整行 select 会加载数百 MB。
+   修复：只投影 id/type/module/subModule/difficulty/source/year/hasImages/region。
+6. **`weightedShuffle` 是 O(n²)**：每轮 reduce 权重和再 splice；8.8 万题会卡死。修复：改成
+   Efraimidis–Spirakis 加权抽样，只取前 k 个，O(n log n)。
+7. **内容包取消标志全局且永不复位**：取消一次后本次进程内 `restoreFromBundle/repoImport`
+   永久返回「已取消」。修复：新增 `beginContentOperation()` 在每个顶层操作入口复位。
+8. **恢复回滚会盲删原库**：`rollbackQuarantine` 无条件 `rmSync(dbPath/-wal/-shm)`；若隔离
+   rename 失败，原库仍在原位置，会被直接删除。修复：记录 preExisting 与成功隔离集合，
+   只删「本次确实新建」的文件。
+9. **导出丢 `externalId/region`**：JSON/CSV 重新导入后内容包题指纹变普通指纹，整批复制成
+   重复题。修复：导出携带 externalId/region/fingerprintKey，CSV 增加两列并补齐映射；
+   `jsonValueToDto` 读取 region。
+10. **全库查重按唯一指纹分组永远为空**：`fingerprint` 有唯一索引，正常库不可能重复。修复：
+    改为按 `normalizeStem(stem)` 分组，能扫出同题干但不同 fingerprintKey/普通指纹的重复题。
+11. **填空提示「多空用 | 分隔」但判分不拆**：正确答案是数组时按提示作答必然判错。修复：
+    `gradeAnswer` 对 fill_blank 先按 `|` 拆分再逐空比较。
+12. **默认单题模式不显示材料**：材料分屏只在 `viewMode==='multi'` 渲染，默认 single 下
+    资料分析题只看到题干。修复：单题模式把材料内联到题目卡内。
+13. **新建笔记保存后不回填 id**：连续点保存会不断插入新笔记。修复：保存后用返回 id 更新
+    `current`，后续保存走更新。
+14. **`[[question:id]]` 链接永远不触发**：react-markdown 默认 urlTransform 会清空自定义协议。
+    修复：urlTransform 放行 `gongkao-question://`。
+15. **结果页与分析页得分分母不一致**：结果页用答对/总题，分析/分布用答对/已答。修复：统一
+    为「有客观判分的题」正确率 × 100；主观题不计分，纯主观场次不进入得分分布。
+16. **暂停时间被计入总用时**：做题页计时扣除暂停，交卷用墙钟。修复：`session:finish` 接收
+    `pausedTotalMs`，主进程按墙钟减暂停计算。
+17. **提交后不重置 `enteredAt`**：切题会把提交前的同一段时长再计一次，本题用时翻倍。修复：
+    提交成功后 `enteredAt = Date.now()`。
+18. **题组解析面板固定在整个组底部**：用户会误认为属于最后一题。修复：解析面板跟随当前题
+    渲染在题组内。
+19. **PDF 路径可指向包内可执行文件**：manifest 的 `pdfFile` 未校验。修复：只允许包内
+    `.pdf` 相对路径，打开前按 realpath 包含关系与扩展名校验。
+20. **CSV 映射失败行被静默丢弃**：`csvRowsToDtos().errors` 没合并进导入结果。修复：
+    `import:execute` 把解析失败项合并进 `summary.failed`。
+21. **同批重复行不走 skip/overwrite/keep**：第一批插入后 `existingMap` 未更新，第二行撞
+    UNIQUE。修复：插入成功后把 fingerprint/externalId 写回批次映射。
+22. **只点固定按钮的 UI 验证会漏问题**：新增 `tools/verify-all-buttons.mjs`（`npm run
+    verify:all-buttons`），遍历每个页面，点击所有可见按钮/勾选框/折叠项，状态变化后继续
+    点击新出现的控件，并遍历每个 `<select>` 的所有选项，任何 pageerror 即失败。
+
+## 2026-11-30 粉笔一键更新器轮
+
+1. **PowerShell 5.1 把无 BOM UTF-8 脚本按 ANSI 读**：`uia-fenbi-inject.ps1` 里直接写「粉笔 / 新建标签页」正则会乱码。修复：用 `[char]0x7C89` 等码点拼字符串，脚本保持 ASCII；中文只放注释/输出仍可能乱码，关键判断不依赖中文。
+2. **Edge 地址栏内联补全会给 javascript: URL 追加字符**：`SetValue` 后必须 `ESC` 关闭建议，再确认 omnibox 值与目标完全相等、焦点仍在地址栏，才发 Enter；否则会被当搜索。
+3. **UIA 抓取必须只复用用户标签页**：更新器不新开/关闭/重启 Edge；没有粉笔/空白标签页时报 `E_NO_REUSABLE_TAB` 并提示用户手动打开，不能偷偷 Ctrl+T。
+4. **PowerShell stdout 编码不是 UTF-8**：`spawnSync` 读 PS 中文输出会乱码。修复：PS 把结果 JSON 以 UTF-8 写入 `-Out` 文件，Node 读文件解析；stdout 只作日志。
+5. **申论小模考用 `[materialid]311444[/materialid]` 引用材料**：只读 `materialIndexes` 会得到空材料且题干残留标记。修复：按 id 在 `solutions.materials` 里关联，题干去掉标记；没有标记的“认真阅读给定资料”导语题挂整卷材料。
+6. **行测/申论题目 id 会碰撞（如 23911）**：`questions.external_id` 有全局唯一索引，后导入的题会被静默跳过，试卷缺题。修复：申论 externalId/fingerprintKey 统一加 `shenlun-` 前缀；两包交集实测 0。
+7. **整个 `JSON.stringify(questions)` 超 V8 字符串上限**：申论内嵌 5,700+ 图片后单字符串 >512MB，报 `RangeError: Invalid string length`。修复：导入器按 150 题分片写 `.build/shenlun-questions/part-*.json`，内容包 `--source-dir` 合并。
+8. **答案镜像重建会删掉已生成 PDF**：`fenbi-answers-mirror.mjs` 原先 `rmSync` 整个答案目录；申论镜像也会每次复制 1,652 个 JSON。修复：两者都改为增量（目标存在则跳过），PDF 原样保留。
+9. **每次重跑申论导入都重新下载 5,731 张图**：无 URL→文件索引。修复：`shenlun-assets/index.json` 持久化；实测第二次导入 0 下载 / 5,731 复用，13 秒完成。
+10. **端口 8788 的旧回传服务会让新更新失败**：更新器预检端口，识别命令行含 `shenlun-capture-server.mjs` 的旧进程并停止；其他程序占用则报 `E_PORT_IN_USE`，不误杀。
+11. **fatal 直接 `process.exit` 会遗留回传服务子进程**：在登录失败/无标签页/注入失败前先 `stopServer()`，再退出；`finally` 也会清理。
+12. **内容包版本不递进，应用不会重新导入**：更新器用 `YYYY.MM.DD.HHmmss` 作为新版本号，保证 `content:ensureBundled` 识别变更。
+
+## 2026-11-30 确认框自动取消轮
+
+1. **原生 `window.confirm` 无法自动关闭**：它由 Chromium 原生对话框实现，会阻塞渲染进程，JS 定时器无法执行；用户不点就一直挂着。修复：新增 `components/common/confirm.ts` + `ConfirmHost.tsx`，所有删除/覆盖/关闭确认改为 `await confirmDialog({...})`，默认 12 秒倒计时自动取消，并支持 X / Esc / 点击遮罩取消。
+2. **`confirmDialog` 是异步的**：替换后所有 `if (!window.confirm(...))` 必须改为 `if (!(await confirmDialog(...)))`，同步 `requestClose` 改为 `async`；否则 Promise 永远为真值，确认框会被绕过。
+3. **新确认请求必须结算旧请求**：同一时间只保留一个确认框；`confirmDialog` 顶掉旧请求时让旧 Promise 以 `false` 结束，避免调用方永久挂起。
+4. **测试不能再等原生 dialog 事件**：`verify-live-app` 改为等待 `role=alertdialog`、点击其中的「删除」，并在练习历史步骤故意等待 12 秒验证自动取消后勾选仍保留。
+
+## 2026-11-30 后台导入 / 恢复测试残留轮
+
+1. **整页导入挡住应用**：首次启动 `boot.state='importing'` 直接返回全屏 BootShell，导入 60 秒内用户什么都点不了。修复：DB 健康即进入 Layout；导入放后台，右上角小进度卡，完成后响铃 + 重挂当前路由刷新数据。
+2. **内容包分片一次性展开会 OOM**：895MB 申论包 60 个分片全部 `jsonValueToDto` 常驻，Electron 默认 ~2GB 堆直接 `FATAL ERROR: Reached heap limit`（`app.commandLine.appendSwitch('js-flags', '--max-old-space-size=4096')` 实测也压不住）。修复：`createLazyShards` 惰性分片（数组 Proxy + has trap，兼容 tests 的 flat/reduce），一次只解析一个分片。
+3. **同步校验阻塞主线程**：`verifyContentPackDirectory` 一口气同步校验 60 个分片，界面按钮看似可见但点不动。修复：导入路径改用 `verifyContentPackDirectoryAsync`，每片 `yieldToEventLoop()`；导入循环本来就有 yield。
+4. **试卷关联/溯源仍会二次展开全部分片**：`importPackPapers`/`backfillProvenance` 原来遍历 shards 重新计算指纹。修复：导入时顺手收集 `externalId → fingerprint`，最后只用轻量 Map/rows。
+5. **单包 version 不能代表所有内置包**：`content:status.bundledPack` 只是最大的一个包，`lastPack` 匹配它时另一包可能还在导入。修复：状态增加 `bundledPacks/importedPacks/bundledImportRunning`；启动测试按「全部包 state 匹配 + running=false」或题目总数稳定判断。
+6. **恢复测试会留下“数据库恢复”窗口**：`verify-recovery` 中断时 Electron 主进程可能脱离启动器进程树，`taskkill /T child.pid` 杀不到；用户会误以为自己的库坏了（路径 `.cache/recovery-verify/corrupt.db`、recovery-stress 60000 题）。修复：`killRecoveryElectron()` 按命令行 `recovery-verify` 清理测试专用 Electron，启动前和 finally 都调用。

@@ -130,6 +130,11 @@ export const settingsHandlers: Partial<{
     return { ok: true };
   },
 
+  'app:beep': () => {
+    shell.beep();
+    return { ok: true };
+  },
+
   'app:info': () => {
     const ctx = getDb();
     return {

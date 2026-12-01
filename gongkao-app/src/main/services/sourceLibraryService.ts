@@ -1,5 +1,5 @@
 /**
- * services/sourceLibraryService.ts — 项目内源题库（题库/ 下的真实粉笔 JSON/PDF）。
+ * services/sourceLibraryService.ts — 项目内源题库（历年试卷/题库/ 下的真实粉笔 JSON/PDF）。
  *
  * 职责：
  * 1. 识别源题库根目录（环境变量 / 用户设置 / 开发态 appPath / cwd）；
@@ -10,7 +10,7 @@
  *
  * 数据原则：
  * - 题干/选项/答案/解析全部来自源 JSON，不生成、不补写；
- * - 图片下载到 题库/.build/assets 并以 data URI 内嵌，保证离线可用；
+ * - 图片下载到 历年试卷/题库/.build/assets 并以 data URI 内嵌，保证离线可用；
  * - 导入失败按套卷汇总，单套失败不影响其他套卷；失败原因直接展示中文。
  */
 import { createHash, randomUUID } from 'node:crypto';
@@ -33,7 +33,8 @@ import type {
 } from '@shared/types';
 import type { DbContext } from '@main/db/client';
 import { paperQuestions, papers, questions } from '@main/db/schema';
-import { getBundledPackDirectory } from './contentPackService';
+import { listBundledPackDirs } from './contentPackService';
+import { computeDtoFingerprint } from './fingerprint';
 import { countQuestionImages } from './imageStats';
 import { executeImport } from './importer';
 
@@ -84,44 +85,92 @@ function isValidSourceRoot(root: string): boolean {
   return existsSync(path.join(root, 'catalog.json'));
 }
 
+/**
+ * 兼容两种目录布局：
+ * - 新布局：历年试卷/题库/行测/catalog.json（行测与申论分开）；
+ * - 旧布局：题库/行测/catalog.json（历史数据）。
+ * 用户选择「题库」根目录时自动下钻到「行测」。
+ */
+function normalizeSourceRoot(root: string): string {
+  if (isValidSourceRoot(root)) return root;
+  const nested = path.join(root, '行测');
+  if (isValidSourceRoot(nested)) return nested;
+  return root;
+}
+
+/**
+ * 2026-11-30 目录迁移：题库/ 与 题库答案及解析/ 已整体移动到 gongkao-app/历年试卷/ 下。
+ * 旧数据库里保存的 source.library.root 仍是旧路径；只有当旧路径失效、新路径存在时才改写，
+ * 不碰用户自定义在其它位置的合法目录。
+ */
+function migrateLegacyLibraryPath(root: string): string {
+  const normalized = path.normalize(root);
+  if (!existsSync(normalized)) {
+    const marker = `${path.sep}题库`;
+    const index = normalized.lastIndexOf(marker);
+    if (index !== -1) {
+      const parent = normalized.slice(0, index);
+      if (path.basename(parent) !== '历年试卷') {
+        const candidate = path.join(parent, '历年试卷', normalized.slice(index + 1));
+        if (existsSync(candidate)) return candidate;
+      }
+    }
+  }
+  return normalized;
+}
+
 /** 读取用户设置的源题库目录（不校验存在性，用于 UI 展示 / 重新选择） */
 export function getConfiguredSourceRoot(ctx: DbContext): string | null {
-  return readKv(ctx, ROOT_KEY);
+  const configured = readKv(ctx, ROOT_KEY);
+  return configured === null ? null : migrateLegacyLibraryPath(configured);
 }
 
 /**
  * 当前生效的源题库根目录：
  * 1) 用户设置（必须仍有 catalog.json）；
  * 2) 环境变量 GONGKAO_SOURCE_LIBRARY_ROOT；
- * 3) 开发态 app.getAppPath()/题库；
- * 4) cwd/题库、cwd/gongkao-app/题库。
+ * 3) 开发态 app.getAppPath()/历年试卷/题库（旧题库/ 保留兼容）；
+ * 4) cwd 及 cwd/gongkao-app 下的历年试卷/题库（旧题库/ 保留兼容）。
  */
 export function resolveSourceRoot(ctx: DbContext): string | null {
-  const configured = readKv(ctx, ROOT_KEY);
-  if (configured !== null && isValidSourceRoot(configured)) return configured;
-  const envRoot = process.env['GONGKAO_SOURCE_LIBRARY_ROOT'];
-  if (envRoot !== undefined && envRoot !== '' && isValidSourceRoot(envRoot)) return envRoot;
+  const rawConfigured = readKv(ctx, ROOT_KEY);
+  const configured = rawConfigured === null ? null : migrateLegacyLibraryPath(rawConfigured);
+  if (configured !== null && isValidSourceRoot(normalizeSourceRoot(configured))) {
+    if (rawConfigured !== null && configured !== rawConfigured) {
+      writeKv(ctx, ROOT_KEY, configured);
+    }
+    return normalizeSourceRoot(configured);
+  }
+  const rawEnvRoot = process.env['GONGKAO_SOURCE_LIBRARY_ROOT'];
+  const envRoot = rawEnvRoot === undefined || rawEnvRoot === '' ? undefined : migrateLegacyLibraryPath(rawEnvRoot);
+  if (envRoot !== undefined && isValidSourceRoot(normalizeSourceRoot(envRoot))) return normalizeSourceRoot(envRoot);
   const candidates: string[] = [];
   try {
-    candidates.push(path.join(app.getAppPath(), '题库'));
+    candidates.push(
+      path.join(app.getAppPath(), '历年试卷', '题库'),
+      path.join(app.getAppPath(), '题库')
+    );
   } catch {
     // Node 测试环境没有 electron.app
   }
   candidates.push(
+    path.join(process.cwd(), '历年试卷', '题库'),
     path.join(process.cwd(), '题库'),
+    path.join(process.cwd(), 'gongkao-app', '历年试卷', '题库'),
     path.join(process.cwd(), 'gongkao-app', '题库')
   );
   for (const root of candidates) {
-    if (isValidSourceRoot(root)) return root;
+    const normalized = normalizeSourceRoot(root);
+    if (isValidSourceRoot(normalized)) return normalized;
   }
   return null;
 }
 
 /** 设置源题库目录；返回生效目录（路径不合法时抛中文错误） */
 export function setSourceRoot(ctx: DbContext, root: string): string {
-  const normalized = path.resolve(root.trim());
+  const normalized = normalizeSourceRoot(path.resolve(root.trim()));
   if (!isValidSourceRoot(normalized)) {
-    throw new Error(`目录里没有找到 catalog.json：${normalized}`);
+    throw new Error(`目录里没有找到 catalog.json（或 行测/catalog.json）：${path.resolve(root.trim())}`);
   }
   writeKv(ctx, ROOT_KEY, normalized);
   // 换源目录后旧索引必须失效，否则回源修复会把新库里的题指向旧 JSON。
@@ -132,11 +181,22 @@ export function setSourceRoot(ctx: DbContext, root: string): string {
 
 function readCatalog(root: string): SourceCatalog {
   const file = path.join(root, 'catalog.json');
-  const parsed: unknown = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch (error) {
+    throw new Error(`catalog.json 无法解析：${file}（${error instanceof Error ? error.message : String(error)}）`);
+  }
   if (typeof parsed !== 'object' || parsed === null || !Array.isArray((parsed as { papers?: unknown }).papers)) {
     throw new Error(`catalog.json 结构不正确：${file}`);
   }
-  return parsed as SourceCatalog;
+  const catalog = parsed as SourceCatalog;
+  for (const paper of catalog.papers) {
+    if (!Array.isArray(paper.questionIds) || typeof paper.questionCount !== 'number') {
+      throw new Error(`catalog.json 试卷条目缺少 questionIds/questionCount：${file}`);
+    }
+  }
+  return catalog;
 }
 
 function jsonPathOf(root: string, paper: CatalogPaper): string {
@@ -201,7 +261,27 @@ export function getSourceLibraryOverview(ctx: DbContext): SourceLibraryOverview 
       indexBuiltAt: readIndexBuiltAt(ctx)
     };
   }
-  const catalog = readCatalog(root);
+  let catalog: SourceCatalog;
+  try {
+    catalog = readCatalog(root);
+  } catch (error) {
+    console.warn('[source] catalog unreadable:', error);
+    // 目录存在但 catalog 损坏时，地区题库页明确显示不可用，不让 JSON SyntaxError 冲到渲染层。
+    return {
+      root,
+      available: false,
+      totalPapers: 0,
+      importedPapers: 0,
+      optionalPapers: 0,
+      totalQuestionSlots: 0,
+      uniqueQuestions: 0,
+      groups: [],
+      regions: [],
+      papers: [],
+      indexedQuestions: countSourceIndex(ctx),
+      indexBuiltAt: readIndexBuiltAt(ctx)
+    };
+  }
   const imported = importedPaperMap(ctx);
   const unique = new Set<number>();
   let totalQuestionSlots = 0;
@@ -219,7 +299,7 @@ export function getSourceLibraryOverview(ctx: DbContext): SourceLibraryOverview 
     const status = statusOf(paper, jsonAvailable, importedRow);
     const group = groups.get(paper.group) ?? { group: paper.group, total: 0, imported: 0 };
     group.total += 1;
-    if (status === 'imported') group.imported += 1;
+    if (status === 'imported' || status === 'partial') group.imported += 1;
     groups.set(paper.group, group);
     regions.add(paper.region);
     papersOut.push({
@@ -248,8 +328,10 @@ export function getSourceLibraryOverview(ctx: DbContext): SourceLibraryOverview 
     root,
     available: true,
     totalPapers: papersOut.length,
-    importedPapers: papersOut.filter((p) => p.status === 'imported').length,
-    optionalPapers: papersOut.filter((p) => p.status !== 'imported').length,
+    // partial（已入库但缺题）也算「已入库」：否则页头显示已入库 N 套，
+    // 列表里却有 N + partial 套状态为已入库，口径互相矛盾。
+    importedPapers: papersOut.filter((p) => p.status === 'imported' || p.status === 'partial').length,
+    optionalPapers: papersOut.filter((p) => p.status !== 'imported' && p.status !== 'partial').length,
     totalQuestionSlots,
     uniqueQuestions: unique.size,
     groups: [...groups.values()],
@@ -310,35 +392,55 @@ function sniffMime(bytes: Buffer, contentType: string, url: string): string {
   throw new Error(`无法识别图片类型：${url}`);
 }
 
-async function downloadImage(url: string, attempt = 1): Promise<{ bytes: Buffer; contentType: string }> {
+export const SOURCE_IMAGE_TIMEOUT_MS = 30_000;
+
+async function downloadImage(
+  url: string,
+  attempt = 1,
+  timeoutMs: number = SOURCE_IMAGE_TIMEOUT_MS
+): Promise<{ bytes: Buffer; contentType: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       headers: {
         'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36',
         referer: 'https://www.fenbi.com/'
-      }
+      },
+      signal: controller.signal
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const bytes = Buffer.from(await res.arrayBuffer());
     if (bytes.length === 0) throw new Error('响应为空');
     return { bytes, contentType: res.headers.get('content-type') ?? '' };
   } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error(`图片下载超时（${Math.round(timeoutMs / 1000)} 秒）：${url}`);
+    }
     if (attempt < 3) {
       await new Promise((r) => setTimeout(r, 300 * attempt));
-      return downloadImage(url, attempt + 1);
+      return downloadImage(url, attempt + 1, timeoutMs);
     }
     throw new Error(`图片下载失败 ${url}：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-/** 图片缓存：复用 题库/.build/assets/index.json，新图下载后写回同一目录 */
+/** 图片缓存：复用 历年试卷/题库/.build/assets/index.json，新图下载后写回同一目录 */
 class AssetStore {
   private readonly dir: string;
   private readonly indexPath: string;
   private readonly byUrl: Map<string, AssetEntry>;
+  private readonly timeoutMs: number;
 
-  constructor(root: string) {
-    this.dir = path.join(root, '.build', 'assets');
+  constructor(root: string, timeoutMs: number = SOURCE_IMAGE_TIMEOUT_MS) {
+    this.timeoutMs = timeoutMs;
+    // 构建缓存统一放在科目根目录（历年试卷/题库/.build/assets）；源根目录可能是其下的
+    // 行测 / 申论 子目录，优先复用上级共享缓存，旧的“科目内 .build”布局仍兼容。
+    const ownDir = path.join(root, '.build', 'assets');
+    const sharedDir = path.join(path.dirname(root), '.build', 'assets');
+    this.dir = !existsSync(ownDir) && existsSync(sharedDir) ? sharedDir : ownDir;
     this.indexPath = path.join(this.dir, 'index.json');
     this.byUrl = new Map();
     if (existsSync(this.indexPath)) {
@@ -358,7 +460,17 @@ class AssetStore {
   }
 
   async ensure(urls: readonly string[]): Promise<void> {
-    const todo = [...new Set(urls)].filter((url) => !this.byUrl.has(url));
+    // 索引里有记录 ≠ 文件还在：用户清理 .build/assets 或复制目录后，必须重新下载，
+    // 否则 dataUri() 会在导入中途才抛「图片未缓存」，整批导入失败。
+    const todo = [...new Set(urls)].filter((url) => {
+      const entry = this.byUrl.get(url);
+      if (entry === undefined) return true;
+      if (!existsSync(path.join(this.dir, entry.file))) {
+        this.byUrl.delete(url);
+        return true;
+      }
+      return false;
+    });
     let cursor = 0;
     const workers = Array.from({ length: Math.min(8, todo.length) }, async () => {
       while (true) {
@@ -366,7 +478,7 @@ class AssetStore {
         cursor += 1;
         const url = todo[index];
         if (url === undefined) return;
-        const { bytes, contentType } = await downloadImage(url);
+        const { bytes, contentType } = await downloadImage(url, 1, this.timeoutMs);
         const type = sniffMime(bytes, contentType, url);
         const sha256 = createHash('sha256').update(bytes).digest('hex');
         const ext = type === 'image/jpeg' ? 'jpg' : type.split('/')[1] ?? 'png';
@@ -397,6 +509,12 @@ function collectImageUrls(html: string, out: Set<string>): void {
     if (raw === undefined || raw.trim() === '') throw new Error('图片缺少 src');
     out.add(normalizeImageSrc(raw));
   }
+  // 源数据里也可能直接是 Markdown 图片：远程 http(s) 图片同样要下载并内嵌，
+  // 否则离线打开时图片全部裂开，且 has_images 与「离线可用」承诺不一致。
+  for (const match of html.matchAll(/!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/gi)) {
+    const raw = match[1];
+    if (raw !== undefined && raw.trim() !== '') out.add(raw.trim());
+  }
 }
 
 function htmlToMarkdown(html: string, assets: AssetStore): string {
@@ -408,6 +526,10 @@ function htmlToMarkdown(html: string, assets: AssetStore): string {
     if (raw === undefined || raw.trim() === '') throw new Error(`<img> 缺少 src：${tag.slice(0, 100)}`);
     const url = normalizeImageSrc(raw);
     return `\n\n![图片](${assets.dataUri(url)})\n\n`;
+  });
+  // Markdown 远程图片 -> 本地 data URI（离线可用）
+  text = text.replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/gi, (_full, alt: string, url: string) => {
+    return `![${alt}](${assets.dataUri(url.trim())})`;
   });
   text = text.replace(/<br\s*\/?>/gi, '\n');
   text = text.replace(/<\/p\s*>/gi, '\n\n');
@@ -736,10 +858,17 @@ function upsertPaper(
   ctx: DbContext,
   paper: CatalogPaper,
   questionIdsByExternal: Map<string, string>,
-  pdfPath: string
+  root: string
 ): number {
   const id = sourcePaperDbId(paper.paperId);
   const now = Date.now();
+  // 保存**相对路径**：换源题库根目录后仍能按新根解析；绝对路径会在移动目录后
+  // 指向旧位置（resolvePaperPdf 也不再接受当前根之外的绝对路径）。
+  const absolutePdf = pdfPathOf(root, paper);
+  const relativePdf =
+    existsSync(absolutePdf) && !path.isAbsolute(paper.pdfFile)
+      ? path.relative(root, absolutePdf).replace(/\\/g, '/')
+      : null;
   const linked = paper.questionIds
     .map((externalId) => questionIdsByExternal.get(String(externalId)))
     .filter((value): value is string => value !== undefined);
@@ -769,7 +898,7 @@ function upsertPaper(
         questionCount: paper.questionCount,
         imageQuestionCount: imageQuestions,
         chapters: paper.chapters,
-        pdfFile: pdfPath,
+        pdfFile: relativePdf,
         sourceUrl: null,
         createdAt: now,
         updatedAt: now
@@ -786,7 +915,8 @@ function upsertPaper(
           questionCount: paper.questionCount,
           imageQuestionCount: imageQuestions,
           chapters: paper.chapters,
-          pdfFile: pdfPath,
+          // 源 PDF 暂时缺失时保留数据库里已有的可用路径，不能用 null 覆盖
+          ...(relativePdf !== null ? { pdfFile: relativePdf } : {}),
           updatedAt: now
         }
       })
@@ -877,7 +1007,7 @@ async function importOnePaper(
       .filter((row): row is { id: string; externalId: string } => row.externalId !== null)
       .map((row) => [row.externalId, row.id])
   );
-  upsertPaper(ctx, paper, byExternal, pdfPathOf(root, paper));
+  upsertPaper(ctx, paper, byExternal, root);
   indexSinglePaper(ctx, root, paper);
   return { imported: summary.imported, skipped: summary.skipped };
 }
@@ -890,7 +1020,7 @@ export async function importSourcePapers(
 ): Promise<SourceImportResult> {
   const root = resolveSourceRoot(ctx);
   if (root === null) {
-    throw new Error('未找到源题库目录（需要包含 catalog.json 的 题库/），请先在「地区题库」选择目录');
+    throw new Error('未找到源题库目录（需要包含 catalog.json 的 历年试卷/题库/），请先在「地区题库」选择目录');
   }
   const catalog = readCatalog(root);
   const byId = new Map(catalog.papers.map((paper) => [paper.paperId, paper]));
@@ -1013,11 +1143,12 @@ function readIndexBuiltAt(ctx: DbContext): number | null {
 }
 
 /** 重建「粉笔题目 id -> 源 JSON」索引（只读 catalog + JSON，不写题目内容） */
-export function refreshSourceIndex(ctx: DbContext): { indexed: number } {
+export function refreshSourceIndex(ctx: DbContext): { indexed: number; errors: string[] } {
   const root = resolveSourceRoot(ctx);
   if (root === null) throw new Error('未找到源题库目录，无法建立索引');
   const catalog = readCatalog(root);
   const now = Date.now();
+  const errors: string[] = [];
   const insert = ctx.raw.prepare(
     `INSERT OR REPLACE INTO source_question_index
      (external_id, paper_id, paper_source, json_path, question_index, updated_at)
@@ -1029,7 +1160,14 @@ export function refreshSourceIndex(ctx: DbContext): { indexed: number } {
     for (const paper of catalog.papers) {
       const json = jsonPathOf(root, paper);
       if (!existsSync(json)) continue;
-      const bundle = readSourceBundle(json);
+      let bundle: SourceBundle;
+      try {
+        bundle = readSourceBundle(json);
+      } catch (error) {
+        // 单个坏文件不能中止整个索引刷新：其余卷仍然可回源修复，坏卷在结果中明确列出。
+        errors.push(`${paper.source}：${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
       const solutions = bundle.solutions.solutions;
       const positionById = new Map<number, number>();
       paper.questionIds.forEach((id, index) => positionById.set(Number(id), index));
@@ -1051,7 +1189,7 @@ export function refreshSourceIndex(ctx: DbContext): { indexed: number } {
   })();
   writeKv(ctx, INDEX_TIME_KEY, String(now));
   writeKv(ctx, INDEX_COMPLETE_KEY, '1');
-  return { indexed };
+  return { indexed, errors };
 }
 
 function ensureSourceIndex(ctx: DbContext): void {
@@ -1123,8 +1261,12 @@ function parseOptionsSafe(raw: string | null): Record<string, string> | null {
 function detectIssues(row: DbQuestionRow): string[] {
   const issues: string[] = [];
   if (row.stem.trim() === '') issues.push('stem');
+  // 只有内容包/源题库题才有「回源」语义：手工题允许不填解析、主观题允许空参考答案，
+  // 不能把手工作者正常保存的题判成坏题并写 unresolved 日志。
+  const sourced = row.external_id !== null && row.external_id.trim() !== '';
+  if (!sourced) return issues;
   if (row.explanation.trim() === '') issues.push('explanation');
-  if (row.external_id !== null && row.external_id !== '' && row.source.trim() === '') {
+  if (row.source.trim() === '') {
     issues.push('source');
   }
   let answer: unknown;
@@ -1260,6 +1402,22 @@ function repairLog(
   }
 ): QuestionRepairInfo {
   const repairedAt = Date.now();
+  // unresolved 日志按「题目+字段+源文件+原因」去重，避免每次开练都对同一坏字段追加一条。
+  if (input.status === 'unresolved') {
+    const existing = ctx.raw
+      .prepare(
+        `SELECT id, question_id AS questionId, external_id AS externalId, field,
+                before_value AS before, after_value AS after, source_file AS sourceFile,
+                status, message, repaired_at AS repairedAt
+         FROM question_repair_logs
+         WHERE question_id = ? AND field = ? AND status = 'unresolved'
+           AND COALESCE(source_file, '') = COALESCE(?, '')
+           AND COALESCE(message, '') = COALESCE(?, '')
+         ORDER BY repaired_at DESC LIMIT 1`
+      )
+      .get(input.questionId, input.field, input.sourceFile, input.message) as QuestionRepairInfo | undefined;
+    if (existing !== undefined) return existing;
+  }
   ctx.raw
     .prepare(
       `INSERT INTO question_repair_logs
@@ -1495,10 +1653,16 @@ async function repairQuestion(
       material: row.material,
       explanation: (updates['explanation'] as string | undefined) ?? row.explanation
     });
+    const repairedStem = updates['stem'] as string | undefined;
     ctx.orm
       .update(questions)
       .set({
         ...updates,
+        // 回源修复题干后必须沿用 externalId 作为 fingerprintKey 重算指纹；
+        // 否则该行会从「带 key 指纹」退化成普通指纹，内容和内容包不再一致。
+        ...(repairedStem !== undefined
+          ? { fingerprint: computeDtoFingerprint({ stem: repairedStem, fingerprintKey: externalId }) }
+          : {}),
         hasImages: imageCount > 0,
         imageCount,
         updatedAt: Date.now()
@@ -1591,7 +1755,20 @@ export async function repairQuestionIfNeeded(
     | undefined;
   if (row === undefined) return null;
   if (detectIssues(row).length === 0) return null;
-  return auditQuestions(ctx, { questionId, repair: true });
+  try {
+    return await auditQuestions(ctx, { questionId, repair: true });
+  } catch (error) {
+    // 源目录未配置 / catalog 损坏 / 源 JSON 不可读：详情页仍要能打开，
+    // 只把「无法回源」作为提示返回，不把整个 question:detail 打成 IPC 错误。
+    return {
+      checked: 1,
+      issues: 1,
+      repaired: 0,
+      unresolved: 1,
+      details: [],
+      message: `回源校验失败：${error instanceof Error ? error.message : String(error)}`
+    };
+  }
 }
 
 /* ============================== 试卷完整性 / PDF ============================== */
@@ -1713,6 +1890,29 @@ async function repairPaperQuestionFields(
   return { checked: rows.length, issues: issueCount, repaired, unresolved, message };
 }
 
+/** 只读检查卷内题目字段；不写库、不建索引、不回源下载。 */
+export function inspectPaperQuestionFields(
+  ctx: DbContext,
+  paperId: string
+): { checked: number; issues: number; message: string | null } {
+  const rows = ctx.raw
+    .prepare(
+      `SELECT q.* FROM paper_questions pq
+       JOIN questions q ON q.id = pq.question_id
+       WHERE pq.paper_id = ?`
+    )
+    .all(paperId) as DbQuestionRow[];
+  const issues = rows.reduce((sum, row) => sum + detectIssues(row).length, 0);
+  return {
+    checked: rows.length,
+    issues,
+    message:
+      issues > 0
+        ? `发现 ${issues} 个字段问题（空题干/空解析/答案或选项异常），开始练习时会尝试按源数据修复`
+        : null
+  };
+}
+
 /**
  * 试卷完整性：卷面题量 > 已关联题位时，从源 JSON 补回缺失题目并重建链接。
  * 返回实际补回数量；源不可用时给出明确中文原因（不猜测）。
@@ -1815,7 +2015,7 @@ export async function ensurePaperIntegrity(
       .filter((row): row is { id: string; externalId: string } => row.externalId !== null)
       .map((row) => [row.externalId, row.id])
   );
-  upsertPaper(ctx, catalogPaper, byExternal, pdfPathOf(root, catalogPaper));
+  upsertPaper(ctx, catalogPaper, byExternal, root);
   const after = ctx.raw
     .prepare('SELECT COUNT(*) AS c FROM paper_questions WHERE paper_id = ?')
     .get(paperId) as { c: number };
@@ -1832,24 +2032,56 @@ export async function ensurePaperIntegrity(
   };
 }
 
-/** 原卷 PDF 入口：优先使用文件内的绝对路径，其次安装包内容包，最后源题库目录 */
+/** 原卷 PDF 入口：优先使用内容包资产库，其次任意内置内容包，最后当前源题库目录 */
 export function resolvePaperPdf(ctx: DbContext, paperId: string): string | null {
   const row = ctx.orm.select().from(papers).where(eq(papers.id, paperId)).all()[0];
   if (row === undefined || row.pdfFile === null || row.pdfFile.trim() === '') return null;
-  if (path.isAbsolute(row.pdfFile) && existsSync(row.pdfFile)) return row.pdfFile;
+  const pdfFile = row.pdfFile.trim();
+  // 只允许 PDF 扩展名；内容包可以伪造 pdfFile 指向包内 .exe 等可执行文件，
+  // shell.openPath 会用系统默认程序执行，必须在打开前按扩展名与目录包含关系拦截。
+  if (!pdfFile.toLowerCase().endsWith('.pdf') || pdfFile.includes('\0')) return null;
+  const normalized = pdfFile.replace(/\\/g, '/');
+  const isSafeRelative = (value: string): boolean =>
+    !path.isAbsolute(value) && !value.split(/[\\/]/).includes('..');
+  const within = (root: string, candidate: string): boolean => {
+    const rel = path.relative(path.resolve(root), path.resolve(candidate));
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  };
 
-  const bundled = getBundledPackDirectory();
-  if (bundled !== null) {
-    const candidate = path.join(bundled, row.pdfFile);
-    if (existsSync(candidate)) return candidate;
+  // 本地/仓库导入包：PDF 已复制到 userData/content-assets/<packId>/ 下
+  const contentAssetsRoot = path.join(app.getPath('userData'), 'content-assets');
+  if (normalized.startsWith('content-assets/')) {
+    const candidate = path.join(app.getPath('userData'), ...normalized.split('/'));
+    return within(contentAssetsRoot, candidate) && existsSync(candidate) ? candidate : null;
   }
+
+  // 内置包：内容包里存的是包内相对路径（pdf/xxx.pdf）。必须搜索**全部**包，
+  // 旧实现只看题量最大的包，申论（较小包）的原卷 PDF 永远打不开。
+  if (isSafeRelative(normalized)) {
+    for (const bundled of listBundledPackDirs()) {
+      const candidate = path.join(bundled, ...normalized.split('/'));
+      if (within(bundled, candidate) && existsSync(candidate)) return candidate;
+    }
+  }
+
   const root = resolveSourceRoot(ctx);
   if (root !== null) {
     const catalogPaper = catalogPaperFor(ctx, paperId);
-    if (catalogPaper !== null) {
+    if (catalogPaper !== null && isSafeRelative(catalogPaper.pdfFile)) {
       const candidate = pdfPathOf(root, catalogPaper);
-      if (existsSync(candidate)) return candidate;
+      if (within(root, candidate) && existsSync(candidate)) return candidate;
+      // 旧库可能保存了绝对路径：只有它仍位于**当前**源题库目录内才接受，
+      // 换根目录后不会再打开旧目录里的过期 PDF。
+      const absolute = path.resolve(pdfFile);
+      if (path.isAbsolute(pdfFile) && within(root, absolute) && existsSync(absolute)) {
+        return absolute;
+      }
     }
+  }
+  // 兼容旧库：没有 catalog 归属时，绝对路径必须位于当前源题库根（或内容资产库）内。
+  if (path.isAbsolute(pdfFile)) {
+    if (root !== null && within(root, pdfFile) && existsSync(pdfFile)) return pdfFile;
+    if (within(contentAssetsRoot, pdfFile) && existsSync(pdfFile)) return pdfFile;
   }
   return null;
 }

@@ -8,17 +8,26 @@ import type { IpcMainInvokeEvent } from 'electron';
 import { app, dialog } from 'electron';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { ContentPackState, ContentProgress } from '@shared/types';
+import type { ContentImportResult, ContentPackState, ContentProgress } from '@shared/types';
 import { CONTENT_REPO_CONFIG_FILE } from '@shared/constants';
+import { hasAnswerValue } from '@shared/text';
 import type { IpcContract } from '../contract';
 import { getDb, resolveDatabasePath } from '@main/db/client';
 import { restoreDatabaseFromFile } from '@main/services/dbRestore';
 import {
+  beginContentOperation,
   ensureBundledContentPacks,
   ensureProvenanceBackfill,
-  getBundledPackDirectory,
   getBundledPackView,
+  getBundledPackViews,
+  bundledPacksNeedImport,
+  getImportedPackStates,
+  isBundledImportRunning,
+  isContentLockHeld,
   getLastPackState,
+  importOrRecoverFromAllBundledPacks,
+  importPackPaperById,
+  listPackPapers,
   importOrRecoverFromPackDirectory,
   requestContentCancel
 } from '@main/services/contentPackService';
@@ -51,6 +60,26 @@ function contentProgressSender(event: IpcMainInvokeEvent): (progress: ContentPro
     } catch {
       // 窗口关闭 / 无 renderer 时不影响导入
     }
+  };
+}
+
+/**
+ * 聚合多包导入结果：渲染层/APP 只能看到一个 result 时，任何后续包的失败或取消
+ * 都不能被第一个包的成功掩盖（旧实现 find(imported>0) 会把失败包隐藏）。
+ */
+function aggregateContentResults(
+  results: readonly ContentImportResult[]
+): ContentImportResult | null {
+  if (results.length === 0) return null;
+  const failures = results.flatMap((result) => result.failures ?? []);
+  return {
+    packId: results.map((result) => result.packId).join(','),
+    version: results.map((result) => result.version).join(','),
+    imported: results.reduce((sum, result) => sum + result.imported, 0),
+    skipped: results.reduce((sum, result) => sum + result.skipped, 0),
+    total: results.reduce((sum, result) => sum + result.total, 0),
+    cancelled: results.some((result) => result.cancelled),
+    ...(failures.length > 0 ? { failures } : {})
   };
 }
 
@@ -106,7 +135,16 @@ export const contentHandlers: Partial<{
     // P0-4 输入校验：渲染层传入的 userAnswer/isCorrect 不可信（可伪造从未发生的作答）。
     // 若数据库中存在该题的作答记录，一律以服务端数据为准；仅当从未作答时才采用渲染层传入值
     // （覆盖「正在做题页面、尚未落库就点 AI 讲解」的场景）。
-    const latest = detail.records[0];
+    // records 含仅浏览记录；AI 讲解必须取最近一条「真实作答」，否则会被空浏览记录遮蔽。
+    // 指定 sessionId 时只看当前会话：二刷未提交的新答案不能被历史会话的旧答案覆盖。
+    const isRealAttempt = (record: (typeof detail.records)[number]): boolean =>
+      record.isCorrect !== null || hasAnswerValue(record.userAnswer);
+    const latest =
+      payload.sessionId !== undefined
+        ? detail.records.find(
+            (record) => record.sessionId === payload.sessionId && isRealAttempt(record)
+          )
+        : detail.records.find(isRealAttempt);
     const userAnswer = latest !== undefined ? latest.userAnswer : payload.userAnswer;
     const isCorrect = latest !== undefined ? latest.isCorrect : payload.isCorrect;
     return explainQuestion(ctx, detail.question, userAnswer, isCorrect);
@@ -236,11 +274,15 @@ export const contentHandlers: Partial<{
     let error = health.error;
     let lastPack: ContentPackState | null = null;
 
+    let ctxForStatus = null;
     if (healthy) {
       try {
         // 文件不存在时 getDb() 会完成首次建库（幂等）
         const ctx = getDb();
-        ensureProvenanceBackfill(ctx);
+        ctxForStatus = ctx;
+        // 内置包正在后台导入时不要做全量溯源回填：它会同步读完全部分片，
+        // 把本来应该可点击的界面再次卡住。导入结束后的状态查询会补做。
+        if (!isBundledImportRunning()) ensureProvenanceBackfill(ctx);
         lastPack = getLastPackState(ctx);
       } catch (initError) {
         healthy = false;
@@ -257,6 +299,11 @@ export const contentHandlers: Partial<{
         error,
         dbPath,
         bundledPack: getBundledPackView(),
+        bundledPacks: getBundledPackViews(),
+        importedPacks: ctxForStatus !== null ? getImportedPackStates(ctxForStatus) : [],
+        bundledImportRunning: isBundledImportRunning(),
+        bundledPacksNeedImport:
+          ctxForStatus !== null ? bundledPacksNeedImport(ctxForStatus) : true,
         repoConfigured: isContentRepoConfigured(),
         lastPack
       }
@@ -268,11 +315,13 @@ export const contentHandlers: Partial<{
       throw new Error('数据库损坏，请使用恢复功能');
     }
     const results = await ensureBundledContentPacks(getDb(), contentProgressSender(event));
-    const result = results.find((item) => item.imported > 0) ?? results[0] ?? null;
-    return { result };
+    return { result: aggregateContentResults(results), results };
   },
 
   'content:pickPack': async (_payload, event) => {
+    if (isContentLockHeld()) {
+      throw new Error('内置题库正在后台导入，请等待完成后再选择内容包');
+    }
     const picked = await dialog.showOpenDialog({
       title: '选择题库内容包目录',
       properties: ['openDirectory']
@@ -291,16 +340,23 @@ export const contentHandlers: Partial<{
   },
 
   'content:restoreFromBundle': async (_payload, event) => {
-    const dir = getBundledPackDirectory();
-    if (dir === null) {
-      throw new Error('安装包内未找到题库内容包');
-    }
-    const result = await importOrRecoverFromPackDirectory(dir, {
+    // 新顶层操作：清除上一次「取消」遗留的标志，保证可以重试
+    beginContentOperation();
+    const results = await importOrRecoverFromAllBundledPacks({
       source: 'bundled',
       onProgress: contentProgressSender(event)
     });
-    return { result };
+    const result = aggregateContentResults(results);
+    if (result === null) {
+      throw new Error('安装包内未找到题库内容包');
+    }
+    return { result, results };
   },
+
+  'shenlun:listPapers': () => ({ papers: listPackPapers('fenbi-shenlun') }),
+
+  'shenlun:importPaper': (payload) =>
+    importPackPaperById(getDb(), 'fenbi-shenlun', payload.paperId),
 
   'content:cancel': () => {
     requestContentCancel();

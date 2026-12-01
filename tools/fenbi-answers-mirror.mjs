@@ -9,17 +9,18 @@
  *   - 判断题的答案可能是 `correctAnswer.answer`（如 `<p>错误</p>`）。
  *
  * 做法：硬链接（同一份数据，不额外占磁盘）；跨卷/只读场景失败时回退为复制。
- * 结构：与 gongkao-app/题库 完全对应（含联考/选调共享卷的目录位置）。
+ * 结构：与 gongkao-app/历年试卷/题库/行测 完全对应（含联考/选调共享卷的目录位置）。
  */
-import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const SRC = join(REPO, 'gongkao-app', '题库');
-const DST = join(REPO, 'gongkao-app', '题库答案及解析');
+const SRC = join(REPO, 'gongkao-app', '历年试卷', '题库', '行测');
+const DST = join(REPO, 'gongkao-app', '历年试卷', '题库答案及解析', '行测');
 
-if (existsSync(DST)) rmSync(DST, { recursive: true, force: true });
+// 增量镜像：不删除目标目录，保留已生成的「-答案与解析.pdf」。
+// 申论镜像由 shenlun-answers-mirror.mjs 独立维护。
 mkdirSync(DST, { recursive: true });
 
 let linked = 0;
@@ -28,6 +29,8 @@ let skipped = 0;
 
 function walk(rel) {
   for (const entry of readdirSync(join(SRC, rel), { withFileTypes: true })) {
+    // 申论镜像由 shenlun-answers-mirror.mjs 负责，避免行测镜像重建时覆盖/删除它
+    if (rel === '' && entry.name === '申论') continue;
     const relPath = join(rel, entry.name);
     const src = join(SRC, relPath);
     const dst = join(DST, relPath);
@@ -42,6 +45,10 @@ function walk(rel) {
     if (entry.name === 'catalog.json') {
       copyFileSync(src, dst);
       copied += 1;
+      continue;
+    }
+    if (existsSync(dst)) {
+      skipped += 1;
       continue;
     }
     try {

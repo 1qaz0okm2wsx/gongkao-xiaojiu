@@ -17,6 +17,7 @@ import {
 import type { ExamModule, Question, Tag } from '@shared/types';
 import type { TaxonomyEntryView } from '@main/ipc/contract';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
+import { confirmDialog } from '@renderer/components/common/confirm';
 import { Plus, X } from 'lucide-react';
 
 interface FormState {
@@ -64,6 +65,7 @@ function toForm(question: Question | null): FormState {
     question.options !== null
       ? Object.entries(question.options).map(([letter, text]) => ({ letter, text }))
       : [];
+  const choice = question.type === 'single_choice' || question.type === 'multiple_choice';
   return {
     type: question.type,
     stem: question.stem,
@@ -71,7 +73,8 @@ function toForm(question: Question | null): FormState {
     correctAnswer:
       typeof question.correctAnswer === 'string'
         ? question.correctAnswer
-        : question.correctAnswer.join(','),
+        : // 多空填空/非选择题的数组答案用 | 连接（与作答框提示一致），保存时再拆回数组
+          question.correctAnswer.join(choice ? ',' : '|'),
     explanation: question.explanation,
     module: question.module,
     subModule: question.subModule,
@@ -81,8 +84,7 @@ function toForm(question: Question | null): FormState {
     cognitiveLevel: question.cognitiveLevel ?? '',
     material: question.material ?? '',
     groupId: question.groupId ?? '',
-    tags: question.tags.join('、'),
-    ...{}
+    tags: question.tags.join('、')
   };
 }
 
@@ -207,7 +209,21 @@ export function QuestionEditor({
       ? Object.fromEntries(
           form.options.filter((o) => o.text.trim().length > 0).map((o) => [o.letter, o.text])
         )
-      : null;
+      : // 非选择题也可能带选项（如判断题 A=正确 / B=错误）：编辑时保留表单里的选项，
+        // 否则保存后选项被清空，后续判分只能按 A=对/B=错兜底，可能反转对错。
+        form.options.length > 0
+        ? Object.fromEntries(
+            form.options.filter((o) => o.text.trim().length > 0).map((o) => [o.letter, o.text])
+          )
+        : null;
+
+    const nonChoiceAnswer: string | string[] =
+      form.type === 'fill_blank' && form.correctAnswer.includes('|')
+        ? form.correctAnswer
+            .split('|')
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0)
+        : form.correctAnswer;
 
     setSaving(true);
     try {
@@ -221,7 +237,7 @@ export function QuestionEditor({
               .split(/[,\s、]+/)
               .map((s) => s.trim().toUpperCase())
               .filter((s) => s.length > 0)
-          : form.correctAnswer,
+          : nonChoiceAnswer,
         explanation: form.explanation,
         module: form.module as Question['module'],
         subModule: form.subModule,
@@ -235,7 +251,7 @@ export function QuestionEditor({
         material: form.material === '' ? null : form.material,
         groupId: form.groupId === '' ? null : form.groupId,
         tags: form.tags
-          .split(/[、,;；]/)
+          .split(/[、,;；\s]+/)
           .map((s) => s.trim())
           .filter((s) => s.length > 0)
       });
@@ -247,15 +263,31 @@ export function QuestionEditor({
     }
   };
 
+  /** 关闭前提示未保存修改：遮罩/X/取消都走这里，避免误触丢失编辑内容 */
+  const requestClose = async (): Promise<void> => {
+    const dirty = JSON.stringify(form) !== JSON.stringify(toForm(initial));
+    if (
+      dirty &&
+      !(await confirmDialog({
+        title: '关闭编辑器',
+        message: '关闭将丢弃未保存的修改，确定关闭吗？',
+        confirmText: '关闭'
+      }))
+    ) {
+      return;
+    }
+    onClose();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={requestClose}>
       <div
         className="card flex max-h-[92vh] w-[860px] max-w-full flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
           <h3 className="font-semibold">{initial === null ? '新建题目' : '编辑题目'}</h3>
-          <button type="button" className="btn-ghost" onClick={onClose}>
+          <button type="button" className="btn-ghost" onClick={requestClose}>
             <X size={16} />
           </button>
         </div>
@@ -264,7 +296,21 @@ export function QuestionEditor({
           {/* 表单列 */}
           <div className="space-y-3">
             <div className="flex flex-wrap gap-2">
-              <select className="input w-28" value={form.type} onChange={(e) => patch({ type: e.target.value })}>
+              <select
+                className="input w-28"
+                value={form.type}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  const wasChoice = form.type === 'single_choice' || form.type === 'multiple_choice';
+                  const nextChoice = next === 'single_choice' || next === 'multiple_choice';
+                  // 选择题 ↔ 非选择题切换时清空不适用字段，避免把 "A" 当作参考答案保存
+                  patch(
+                    wasChoice && !nextChoice
+                      ? { type: next, options: [], correctAnswer: '' }
+                      : { type: next }
+                  );
+                }}
+              >
                 {QUESTION_TYPES.map((t) => (
                   <option key={t} value={t}>
                     {QUESTION_TYPE_LABELS[t]}
@@ -492,7 +538,7 @@ export function QuestionEditor({
         <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 dark:border-slate-700">
           <span className="text-sm text-red-600">{error}</span>
           <div className="flex gap-2">
-            <button type="button" className="btn-ghost" onClick={onClose}>
+            <button type="button" className="btn-ghost" onClick={requestClose}>
               取消
             </button>
             <button type="button" className="btn-primary" disabled={saving} onClick={() => void save()}>

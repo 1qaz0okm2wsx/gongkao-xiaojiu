@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { composeName, safeSegment } from './fenbi-paper-naming.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const ROOT = join(REPO, 'gongkao-app', '题库');
+const ROOT = join(REPO, 'gongkao-app', '历年试卷', '题库', '行测');
 const CATALOG = join(ROOT, 'catalog.json');
 
 const catalog = JSON.parse(readFileSync(CATALOG, 'utf8'));

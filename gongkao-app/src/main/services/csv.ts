@@ -176,6 +176,12 @@ export function parseCsv(text: string): string[][] {
     field += ch;
     i += 1;
   }
+  if (inQuotes) {
+    // 未闭合引号会把文件剩余内容全部吞成一条记录（后续行静默丢失），必须报错。
+    throw new Error(
+      `CSV 存在未闭合的引号（第 ${rows.length + 1} 行附近）。请检查该行引号是否成对，或改用 JSON 导入。`
+    );
+  }
   if (field.length > 0 || row.length > 0) pushRow();
   return rows;
 }
@@ -265,6 +271,15 @@ export function csvRowsToDtos(
   for (let i = 1; i < rows.length; i += 1) {
     const row = rows[i];
     if (row === undefined) continue;
+    // 列数严格校验：多出的单元格通常意味着某行有未转义逗号，继续按下标映射会把
+    // 后续列整体错位（答案列读到解析列），必须让用户看到具体行。
+    if (row.length > headers.length) {
+      result.errors.push({
+        index: i - 1,
+        reason: `列数 ${row.length} 多于表头 ${headers.length}（检查该行是否有未转义的逗号或引号）`
+      });
+      continue;
+    }
     const record: Record<string, string> = {};
     for (let c = 0; c < headers.length; c += 1) {
       const header = headers[c];
@@ -361,9 +376,34 @@ export function recordToDto(record: Readonly<Record<string, string>>): QuestionI
     cognitiveLevel: parseCognitive(record['cognitive_level'] ?? '') ?? undefined,
     material: record['material'],
     groupId: record['group_id'],
+    // 导出 CSV 新增的溯源列：保留后重新导入才能命中内容包/源题库的原指纹
+    externalId:
+      record['externalId'] !== undefined && record['externalId'].trim() !== ''
+        ? record['externalId'].trim()
+        : record['external_id']?.trim() || undefined,
+    region: record['region']?.trim() || undefined,
+    fingerprintKey:
+      record['fingerprintKey']?.trim() ||
+      (record['externalId'] !== undefined && record['externalId'].trim() !== ''
+        ? record['externalId'].trim()
+        : record['external_id']?.trim() || undefined),
+    dedupeKey:
+      record['dedupeKey']?.trim() ||
+      record['fingerprint']?.trim() ||
+      undefined,
     tags: tags.length > 0 ? tags : undefined
   };
   return dto;
+}
+
+/** 溯源 id 归一化：内容包/导出文件里可能是数字或字符串，必须统一成字符串。 */
+function normalizeExternalId(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed === '' ? undefined : trimmed;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return undefined;
 }
 
 /** JSON 导入校验：结构合法返回 DTO，否则抛错（错误信息含下标） */
@@ -432,6 +472,7 @@ export function jsonValueToDto(value: unknown, index: number): QuestionImportDto
   const difficulty = record['difficulty'];
   const year = record['year'];
   const cognitive = record['cognitiveLevel'];
+  const externalId = normalizeExternalId(record['externalId']);
   const dto: QuestionImportDto = {
     type: type as QuestionType,
     stem,
@@ -454,15 +495,14 @@ export function jsonValueToDto(value: unknown, index: number): QuestionImportDto
     material: typeof record['material'] === 'string' ? record['material'] : undefined,
     groupId: typeof record['groupId'] === 'string' ? record['groupId'] : undefined,
     tags,
-    externalId:
-      typeof record['externalId'] === 'string'
-        ? record['externalId']
-        : typeof record['externalId'] === 'number'
-          ? String(record['externalId'])
-          : undefined,
+    externalId,
+    // 地区是专题筛选与回源定位的一部分；JSON 导出/导入必须保留
+    region: typeof record['region'] === 'string' ? record['region'] : undefined,
     paperKey: typeof record['paperKey'] === 'string' ? record['paperKey'] : undefined,
-    fingerprintKey:
-      typeof record['fingerprintKey'] === 'string' ? record['fingerprintKey'] : undefined,
+    // 数字 id 也必须生成稳定指纹键：否则同题干不同 id 会被静默合并成一道题。
+    fingerprintKey: normalizeExternalId(record['fingerprintKey']) ?? externalId,
+    dedupeKey:
+      normalizeExternalId(record['dedupeKey']) ?? normalizeExternalId(record['fingerprint']),
     hasImages: typeof record['hasImages'] === 'boolean' ? record['hasImages'] : undefined,
     imageCount: typeof record['imageCount'] === 'number' ? record['imageCount'] : undefined
   };

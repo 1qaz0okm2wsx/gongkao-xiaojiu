@@ -42,8 +42,12 @@ vi.mock('electron', () => ({
 }));
 
 vi.mock('@main/services/contentPackService', () => ({
+  beginContentOperation: vi.fn(),
   importOrRecoverFromPackDirectory: importMock,
+  importOrRecoverFromPackDirectoryUnlocked: importMock,
   isContentCancelRequested: (): boolean => cancelRequestedRef.value,
+  isContentLockHeld: (): boolean => false,
+  withContentLock: async <T>(run: () => Promise<T>): Promise<T> => run(),
   requestContentCancel: vi.fn()
 }));
 

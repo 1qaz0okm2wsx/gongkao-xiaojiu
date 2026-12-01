@@ -13,7 +13,7 @@
 
 import { eq, inArray } from 'drizzle-orm';
 import type { DbContext } from '@main/db/client';
-import { questionLatestOutcome } from '@main/db/schema';
+import { questionLatestFlags, questionLatestOutcome } from '@main/db/schema';
 import { ATTEMPTED_SQL, queryOne } from '@main/db/sql';
 
 /**
@@ -67,6 +67,55 @@ export function refreshLatestOutcome(ctx: DbContext, questionId: string): void {
 export function dropLatestOutcomes(ctx: DbContext, questionIds: readonly string[]): void {
   if (questionIds.length === 0) return;
   ctx.orm.delete(questionLatestOutcome).where(inArray(questionLatestOutcome.questionId, [...questionIds])).run();
+  ctx.orm.delete(questionLatestFlags).where(inArray(questionLatestFlags.questionId, [...questionIds])).run();
+}
+
+/** 收藏/存疑是每题全局状态；显式切换时写入，普通浏览落盘不得覆盖。 */
+export function setLatestFlag(
+  ctx: DbContext,
+  questionId: string,
+  kind: 'favorite' | 'uncertain',
+  value: boolean
+): void {
+  const now = Date.now();
+  const current = ctx.orm.select().from(questionLatestFlags).where(eq(questionLatestFlags.questionId, questionId)).all()[0];
+  const next = {
+    questionId,
+    markedFavorite: current?.markedFavorite ?? false,
+    markedUncertain: current?.markedUncertain ?? false,
+    favoriteAt: current?.favoriteAt ?? null,
+    uncertainAt: current?.uncertainAt ?? null,
+    updatedAt: now
+  };
+  if (kind === 'favorite') {
+    next.markedFavorite = value;
+    // 已收藏的题被切题/提交再次经过这里时不能刷新 favoriteAt：
+    // 收藏时间筛选依赖它表示「用户最后一次显式收藏」。
+    if (!value) next.favoriteAt = null;
+    else if (current === undefined || current.markedFavorite !== true || next.favoriteAt === null) {
+      next.favoriteAt = now;
+    }
+  } else {
+    next.markedUncertain = value;
+    if (!value) next.uncertainAt = null;
+    else if (current === undefined || current.markedUncertain !== true || next.uncertainAt === null) {
+      next.uncertainAt = now;
+    }
+  }
+  ctx.orm
+    .insert(questionLatestFlags)
+    .values(next)
+    .onConflictDoUpdate({
+      target: questionLatestFlags.questionId,
+      set: {
+        markedFavorite: next.markedFavorite,
+        markedUncertain: next.markedUncertain,
+        favoriteAt: next.favoriteAt,
+        uncertainAt: next.uncertainAt,
+        updatedAt: next.updatedAt
+      }
+    })
+    .run();
 }
 
 /** 全量重建（迁移/修复用；正常路径不需要） */

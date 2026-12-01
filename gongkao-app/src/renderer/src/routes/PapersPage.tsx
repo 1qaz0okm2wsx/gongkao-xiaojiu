@@ -6,18 +6,24 @@
  * 行内展示 难度 / 题量 / 做过几次 / 最高分，右侧是状态胶囊与「开始练习 / 继续做题 / 查看报告」。
  * 整卷开练不抽样、不洗牌，按行测模块顺序排列；同卷可反复练习，历史记录保留。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, FileText, Play, Search, X } from 'lucide-react';
 import { invoke } from '@renderer/lib/ipc';
+import { MarkdownView } from '@renderer/components/common/MarkdownView';
+import { ComposeDialog } from '@renderer/components/practice/ComposeDialog';
+import type { ComposeYearRange } from '@renderer/components/practice/ComposeDialog';
 import { useSourceProgress } from '@renderer/lib/useSourceProgress';
+import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
 import type {
+  ContentPackPaper,
   PaperDetail,
   PaperSourceSummary,
   Question,
   SourceLibraryPaper
 } from '@shared/types';
 import { EXAM_MODULE_LABELS, EXAM_MODULES, QUESTION_TYPE_LABELS } from '@shared/types';
+import { summarizeStem } from '@shared/text';
 
 /** 历年试卷行：已入库来自数据库，未导入来自项目内源题库（并明确标记） */
 type PaperRow = PaperSourceSummary & {
@@ -25,6 +31,9 @@ type PaperRow = PaperSourceSummary & {
   sourcePaperId?: number;
   sourceStatus?: SourceLibraryPaper['status'];
   pdfAvailable?: boolean;
+  /** 申论：直接来自内容包 JSON 的卷（点击时按需导入该卷） */
+  packPaperId?: string;
+  subject?: 'xingce' | 'shenlun';
 };
 
 const PAGE_SIZE = 10;
@@ -50,6 +59,15 @@ function categorize(source: string): SourceCategory {
   return '其他';
 }
 
+/** 申论试卷判定：模块分布里有申论模块，或来源名称含「申论」 */
+function isShenlunPaper(paper: PaperRow): boolean {
+  if (paper.subject === 'shenlun') return true;
+  if (Object.keys(paper.moduleCounts).some((module) => module.startsWith('shenlun_'))) {
+    return true;
+  }
+  return /申论/.test(paper.source);
+}
+
 type PaperStatus = 'new' | 'unfinished' | 'done';
 
 const STATUS_META: Readonly<Record<PaperStatus, { label: string; cls: string }>> = {
@@ -57,8 +75,6 @@ const STATUS_META: Readonly<Record<PaperStatus, { label: string; cls: string }>>
   unfinished: { label: '进行中', cls: 'bg-blue-50 text-[#4775FE] dark:bg-blue-900/40 dark:text-blue-300' },
   done: { label: '已完成', cls: 'bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300' }
 };
-
-const MODULE_ORDER_TEXT = EXAM_MODULES.map((m) => EXAM_MODULE_LABELS[m]).join(' → ');
 
 function yearOf(p: PaperSourceSummary): number | null {
   if (p.year !== null) return p.year;
@@ -107,6 +123,14 @@ function answerText(question: Question): string {
 
 export function PapersPage(): JSX.Element {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  // 首页「申论 → 历年试卷」带 ?section=shenlun 进入，只显示申论卷
+  const rawSection = searchParams.get('section');
+  const section: 'xingce' | 'shenlun' | '' =
+    rawSection === 'shenlun' ? 'shenlun' : rawSection === 'xingce' ? 'xingce' : '';
+  // 智能组卷弹窗（点击试卷分布图 / 按年份智能组卷）
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [composeRange, setComposeRange] = useState<ComposeYearRange>('all');
   const [papers, setPapers] = useState<PaperRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -122,16 +146,29 @@ export function PapersPage(): JSX.Element {
   const [detailLoading, setDetailLoading] = useState(false);
   const [preview, setPreview] = useState<Question | null>(null);
   const [pdfMessage, setPdfMessage] = useState<string | null>(null);
+  // 只有「本次操作确实在导入源卷」时才展示进度条；否则 useSourceProgress 会保留
+  // 上一次导入的 done 事件，点已入库试卷时短暂显示过期进度。
+  const [importingSource, setImportingSource] = useState(false);
+  // 防止快速双击「开始练习」创建两套会话（busySource 的 setState 是异步的）
+  const startingRef = useRef(false);
+  // 预览/详情请求序号：慢响应不能覆盖用户后点开的试卷/题目
+  const detailSeqRef = useRef(0);
+  const previewSeqRef = useRef(0);
+  const loadSeqRef = useRef(0);
   const [scope, setScope] = useState<{ total: number; imported: number } | null>(null);
+  const [shenlunTotal, setShenlunTotal] = useState(0);
   const importProgress = useSourceProgress();
 
   const load = useCallback(async (): Promise<void> => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     try {
-      const [dbRes, libRes] = await Promise.all([
+      const [dbRes, libRes, shenlunRes] = await Promise.all([
         invoke('paper:listSources', {}).catch(() => null),
-        invoke('source:library', {}).catch(() => null)
+        invoke('source:library', {}).catch(() => null),
+        invoke('shenlun:listPapers', {}).catch(() => null)
       ]);
+      if (seq !== loadSeqRef.current) return;
       const dbPapers: PaperRow[] = Array.isArray(dbRes?.papers) ? dbRes.papers : [];
       const overview =
         libRes !== null && typeof libRes === 'object' && Array.isArray(libRes.papers)
@@ -161,13 +198,43 @@ export function PapersPage(): JSX.Element {
       const extraRows: PaperRow[] = (overview?.papers ?? [])
         .filter((paper) => !paper.imported && !dbIds.has(paper.id) && !dbSources.has(paper.source))
         .map(sourceToPaperRow);
-      setPapers([...importedRows, ...extraRows]);
+      // 申论卷直接从内容包 JSON 读取目录；点击某套卷时才按需导入该卷题目。
+      const shenlunPapers: ContentPackPaper[] = Array.isArray(shenlunRes?.papers)
+        ? (shenlunRes.papers as ContentPackPaper[])
+        : [];
+      const shenlunRows: PaperRow[] = shenlunPapers
+        .filter((paper) => !dbIds.has(paper.id) && !dbSources.has(paper.source))
+        .map((paper) => ({
+          id: paper.id,
+          source: paper.source,
+          year: paper.year,
+          region: paper.region,
+          examType: paper.examType,
+          variant: paper.variant,
+          difficulty: paper.difficulty,
+          questionCount: paper.questionCount,
+          imageQuestionCount: 0,
+          chapters: paper.chapters,
+          pdfFile: paper.pdfFile ?? null,
+          avgDifficulty: paper.difficulty,
+          moduleCounts: {},
+          attempts: 0,
+          finishedAttempts: 0,
+          bestScore: null,
+          lastSessionId: null,
+          lastFinished: false,
+          sourceOnly: true,
+          packPaperId: paper.id,
+          subject: 'shenlun'
+        }));
+      setShenlunTotal(shenlunPapers.length);
+      setPapers([...importedRows, ...extraRows, ...shenlunRows]);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setPapers([]);
+      // 读取失败时保留上一次的列表：清空后会显示成「没有试卷」，把真实错误藏起来。
+      if (seq === loadSeqRef.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, []);
 
@@ -175,10 +242,35 @@ export function PapersPage(): JSX.Element {
     void load();
   }, [load]);
 
+  useReloadOnContentChange(load);
+
   const years = useMemo(
     () => [...new Set(papers.map(yearOf).filter((y): y is number => y !== null))].sort((a, b) => b - a),
     [papers]
   );
+
+  /** 试卷分布图：各年份的试卷套数（点击柱子按年份生成智能组卷） */
+  const yearStats = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const paper of papers) {
+      if (section === 'shenlun' && !isShenlunPaper(paper)) continue;
+      if (section === 'xingce' && isShenlunPaper(paper)) continue;
+      const y = yearOf(paper);
+      if (y === null) continue;
+      map.set(y, (map.get(y) ?? 0) + 1);
+    }
+    return [...map.entries()].sort((a, b) => b[0] - a[0]);
+  }, [papers, section]);
+  const maxYearCount = Math.max(1, ...yearStats.map(([, count]) => count));
+
+  /** 点击分布图某一年：按该年份所在的最近范围打开「设置出题年份」 */
+  const openComposeForYear = (targetYear: number): void => {
+    const nowYear = new Date().getFullYear();
+    const range: ComposeYearRange =
+      targetYear >= nowYear - 4 ? '5y' : targetYear >= nowYear - 9 ? '10y' : 'all';
+    setComposeRange(range);
+    setComposeOpen(true);
+  };
   const regions = useMemo(
     () =>
       [...new Set(papers.map((paper) => paper.region).filter((value) => value !== ''))].sort((a, b) =>
@@ -206,16 +298,24 @@ export function PapersPage(): JSX.Element {
   const visible = useMemo(() => {
     const k = keyword.trim().toLowerCase();
     return papers.filter((p) => {
+      // 科目页签：行测 / 申论互斥（首页申论卡直达申论卷）
+      if (section === 'shenlun' && !isShenlunPaper(p)) return false;
+      if (section === 'xingce' && isShenlunPaper(p)) return false;
       if (category !== '推荐' && categorize(p.source) !== category) return false;
       if (region !== '全部' && p.region !== region) return false;
       if (year !== 'all' && yearOf(p) !== year) return false;
       if (k !== '' && !p.source.toLowerCase().includes(k)) return false;
       return true;
     });
-  }, [papers, category, region, year, keyword]);
+  }, [papers, category, region, year, keyword, section]);
 
   const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   const pageItems = visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  // 数据刷新后筛选结果变短时，页码可能超出范围；把它夹回最后一页，避免空白列表
+  useEffect(() => {
+    setPage((prev) => Math.min(prev, totalPages));
+  }, [totalPages]);
 
   const selectCategory = (c: PaperCategory): void => {
     setCategory(c);
@@ -223,49 +323,95 @@ export function PapersPage(): JSX.Element {
   };
 
   const openDetail = async (paper: PaperRow): Promise<void> => {
-    if (paper.id === '') return;
+    if (paper.id === '') {
+      // 旧库按 source 聚合的伪试卷没有稳定 paperId，无法读取章节/逐题详情
+      setError('这套卷来自旧版聚合数据（没有稳定试卷 id），无法查看详情；可直接开始练习，或到「地区题库」重新导入源卷。');
+      return;
+    }
+    const seq = ++detailSeqRef.current;
     setDetailLoading(true);
     setPdfMessage(null);
     setError(null);
     try {
       const paperId = await ensureImported(paper);
       const res = await invoke('paper:detail', { paperId });
+      if (seq !== detailSeqRef.current) return;
       setDetail(res);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (seq === detailSeqRef.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setDetailLoading(false);
+      if (seq === detailSeqRef.current) setDetailLoading(false);
     }
   };
 
+  const closeDetail = useCallback((): void => {
+    // 使在途详情请求失效：否则关闭后慢响应会把弹窗重新打开
+    detailSeqRef.current += 1;
+    setDetail(null);
+    setDetailLoading(false);
+  }, []);
+
+  const closePreview = useCallback((): void => {
+    previewSeqRef.current += 1;
+    setPreview(null);
+  }, []);
+
   const openQuestion = async (questionId: string): Promise<void> => {
+    const seq = ++previewSeqRef.current;
+    setPreview(null);
     try {
       const res = await invoke('question:detail', { id: questionId });
+      if (seq !== previewSeqRef.current) return;
       setPreview(res.question);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (seq === previewSeqRef.current) setError(e instanceof Error ? e.message : String(e));
     }
   };
 
   const openPdf = async (): Promise<void> => {
     if (detail === null) return;
-    const res = await invoke('paper:openPdf', { paperId: detail.paper.id });
-    if (!res.opened) setPdfMessage(res.error ?? '打开 PDF 失败');
-    else setPdfMessage(`已用系统默认阅读器打开：${res.path ?? ''}`);
+    try {
+      const res = await invoke('paper:openPdf', { paperId: detail.paper.id });
+      if (!res.opened) setPdfMessage(res.error ?? '打开 PDF 失败');
+      else setPdfMessage(`已用系统默认阅读器打开：${res.path ?? ''}`);
+    } catch (e) {
+      setPdfMessage(`打开 PDF 失败：${e instanceof Error ? e.message : String(e)}`);
+    }
   };
 
   const ensureImported = async (paper: PaperRow): Promise<string> => {
     if (paper.sourceOnly !== true) return paper.id;
-    if (paper.sourcePaperId === undefined) throw new Error('缺少源卷 paperId，无法导入');
-    const res = await invoke('source:importPapers', { paperIds: [paper.sourcePaperId] });
-    if (res.failures.length > 0) {
-      throw new Error(`${res.message}：${res.failures.map((f) => f.reason).join('；')}`);
+    if (paper.packPaperId !== undefined) {
+      setImportingSource(true);
+      try {
+        const res = await invoke('shenlun:importPaper', { paperId: paper.packPaperId });
+        await load();
+        return res.paperId;
+      } finally {
+        setImportingSource(false);
+      }
     }
-    await load();
-    return paper.id;
+    if (paper.sourcePaperId === undefined) throw new Error('缺少源卷 paperId，无法导入');
+    setImportingSource(true);
+    try {
+      const res = await invoke('source:importPapers', { paperIds: [paper.sourcePaperId] });
+      if (res.failures.length > 0) {
+        throw new Error(`${res.message}：${res.failures.map((f) => f.reason).join('；')}`);
+      }
+      await load();
+      return paper.id;
+    } finally {
+      setImportingSource(false);
+    }
   };
 
   const start = async (paper: PaperRow): Promise<void> => {
+    if (startingRef.current) return;
+    if (paper.sourceOnly === true && paper.sourceStatus === 'missing') {
+      setError(`「${paper.source}」的源文件缺失，无法导入或开始练习。`);
+      return;
+    }
+    startingRef.current = true;
     const busyKey = paper.id !== '' ? paper.id : paper.source;
     setError(null);
     setBusySource(busyKey);
@@ -279,6 +425,7 @@ export function PapersPage(): JSX.Element {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      startingRef.current = false;
       setBusySource(null);
     }
   };
@@ -287,27 +434,27 @@ export function PapersPage(): JSX.Element {
     <div className="mx-auto max-w-6xl space-y-4 p-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold" title={`模块顺序：${MODULE_ORDER_TEXT}`}>
-            历年试卷
-          </h1>
-          <p className="mt-1 text-sm text-slate-500">
+          <h1 className="text-xl font-bold text-slate-800 dark:text-slate-100">历年试卷</h1>
+          <p className="mt-0.5 text-sm text-slate-500">
             按题目来源整理成卷，整卷练习不抽样；做过几次、最高多少分都会记在这里。
           </p>
-          {scope !== null && (
+          {scope !== null && section !== 'shenlun' && (
             <p className="mt-1 text-xs text-slate-400">
-              当前已入库 {scope.imported} / 源数据 {scope.total} 套。
-              {scope.total > scope.imported && (
-                <>
-                  其余 {scope.total - scope.imported} 套也列在下方（标记「未导入·源数据可用」），点击行会先导入再练习；
-                  <button
-                    type="button"
-                    className="ml-1 text-[#4775FE] hover:underline"
-                    onClick={() => navigate('/source-library')}
-                  >
-                    批量管理地区题库
-                  </button>
-                </>
-              )}
+              行测已入库 {scope.imported} / 源卷 {scope.total} 套 · 申论 JSON 卷 {shenlunTotal} 套。
+              所有卷子都直接读取源 JSON；点击某套卷时只读取该卷题目。
+              <button
+                type="button"
+                className="ml-1 text-[#4775FE] hover:underline"
+                onClick={() => navigate('/source-library')}
+              >
+                批量管理地区题库
+              </button>
+            </p>
+          )}
+          {section === 'shenlun' && (
+            <p className="mt-1 text-xs text-slate-400">
+              申论历年试卷直接读取「粉笔申论题库（全部年份）」的 JSON 目录（共 {shenlunTotal} 套）；
+              点击某套卷时才按需导入该卷题目。试卷题只在这里按卷练习，不计入专题练习。
             </p>
           )}
           {studyMode && (
@@ -338,7 +485,7 @@ export function PapersPage(): JSX.Element {
           {error}
         </div>
       )}
-      {busySource !== null && importProgress !== null && importProgress.questionsTotal > 0 && (
+      {importingSource && importProgress !== null && importProgress.questionsTotal > 0 && (
         <div className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-700 dark:border-blue-800 dark:bg-blue-900/30 dark:text-blue-300" aria-live="polite">
           {importProgress.message} · 已处理 {importProgress.questionsProcessed}/{importProgress.questionsTotal} 题 ·{' '}
           {importProgress.questionsPerSecond === undefined
@@ -347,6 +494,69 @@ export function PapersPage(): JSX.Element {
           · 已用 {Math.floor(importProgress.elapsedMs / 1000)} 秒
         </div>
       )}
+
+      {/* 历年试卷分布图：点击任意年份柱 → 设置出题年份 → 生成试卷（粉笔同款流程） */}
+      <section className="card p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1">
+            <span className="mr-2 text-sm font-semibold">试卷分布</span>
+            {(
+              [
+                ['', '全部'],
+                ['xingce', '行测'],
+                ['shenlun', '申论']
+              ] as const
+            ).map(([value, label]) => (
+              <Link
+                key={label}
+                to={value === '' ? '/papers' : `/papers?section=${value}`}
+                className={`rounded-md px-3 py-1 text-xs transition-colors ${
+                  section === value
+                    ? 'bg-[#4775FE] font-medium text-white'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+              >
+                {label}
+              </Link>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="btn-outline text-xs"
+            onClick={() => {
+              setComposeRange('all');
+              setComposeOpen(true);
+            }}
+          >
+            按年份智能组卷
+          </button>
+        </div>
+        {yearStats.length === 0 ? (
+          <p className="py-6 text-center text-xs text-slate-400">暂无年份数据，导入带来源的试卷后这里会生成分布图。</p>
+        ) : (
+          <div className="flex h-28 items-end gap-1.5 overflow-x-auto pb-1">
+            {yearStats.map(([targetYear, count]) => (
+              <button
+                key={targetYear}
+                type="button"
+                onClick={() => openComposeForYear(targetYear)}
+                title={`${targetYear} 年 ${count} 套 · 点击按年份组卷`}
+                className="group flex min-w-[36px] flex-1 flex-col items-center justify-end gap-1"
+              >
+                <span className="text-[10px] tabular-nums text-slate-400">{count}</span>
+                <span
+                  className="w-full rounded-t bg-[#A9C0FF] transition-colors group-hover:bg-[#4775FE]"
+                  style={{ height: `${Math.max(8, Math.round((count / maxYearCount) * 76))}px` }}
+                />
+                <span className="text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                  {targetYear}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        <p className="mt-1 text-[11px] text-slate-400">点击分布图上的年份柱，即可按年份范围立即生成一套试卷。</p>
+      </section>
 
       {/* 分类胶囊 + 年份 / 搜索 */}
       <section className="card overflow-hidden">
@@ -366,23 +576,40 @@ export function PapersPage(): JSX.Element {
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-4 py-2.5 dark:border-slate-700/60">
-          <select
-            className="input w-32"
-            aria-label="按地区筛选"
-            value={region}
-            onChange={(e) => {
-              setRegion(e.target.value);
+        <div className="flex flex-wrap items-center gap-1 border-t border-slate-100 px-4 py-2 dark:border-slate-700/60">
+          <button
+            type="button"
+            onClick={() => {
+              setRegion('全部');
               setPage(1);
             }}
+            className={`rounded-full px-3 py-0.5 text-xs transition-colors ${
+              region === '全部'
+                ? 'bg-blue-50 font-medium text-[#4775FE] dark:bg-blue-900/40 dark:text-blue-300'
+                : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-700'
+            }`}
           >
-            <option value="全部">全部地区</option>
-            {regions.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
+            全部地区
+          </button>
+          {regions.map((r) => (
+            <button
+              key={r}
+              type="button"
+              onClick={() => {
+                setRegion(r);
+                setPage(1);
+              }}
+              className={`rounded-full px-2.5 py-0.5 text-xs transition-colors ${
+                region === r
+                  ? 'bg-blue-50 font-medium text-[#4775FE] dark:bg-blue-900/40 dark:text-blue-300'
+                  : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-700'
+              }`}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 px-4 py-2.5 dark:border-slate-700/60">
           <select
             className="input w-28"
             aria-label="按年份筛选"
@@ -419,8 +646,35 @@ export function PapersPage(): JSX.Element {
       {loading ? (
         <p className="py-10 text-center text-sm text-slate-500">加载试卷…</p>
       ) : papers.length === 0 ? (
-        <div className="card p-10 text-center text-sm text-slate-500">
-          题库里还没有带「来源」的题目。导入时填写 source（如「2024 国考行测」）即可在这里成卷。
+        <div className="card space-y-2 p-10 text-center text-sm text-slate-500">
+          {section === 'shenlun' ? (
+            <>
+              <p>
+                申论历年试卷还没有导入。到「设置 → 内容包」手动导入「粉笔申论题库（全部年份）」后，
+                这里会显示 1,652 套申论卷；试卷题只在历年试卷中练习，不会进入专题练习。
+              </p>
+              <Link to="/settings" className="inline-block text-[#4775FE] hover:underline">
+                去设置 → 内容包导入
+              </Link>
+            </>
+          ) : scope === null ? (
+            <>
+              <p>
+                没有找到可用的源题库目录（历年试卷/题库/行测）。可以选择源目录，或在设置 → 内容包手动导入
+                行测内容包。
+              </p>
+              <div className="flex justify-center gap-4">
+                <Link to="/source-library" className="text-[#4775FE] hover:underline">
+                  选择源题库目录
+                </Link>
+                <Link to="/settings" className="text-[#4775FE] hover:underline">
+                  去设置 → 内容包
+                </Link>
+              </div>
+            </>
+          ) : (
+            <p>当前没有可显示的试卷。导入源卷或内容包后，这里会按年份/地区列出整卷。</p>
+          )}
         </div>
       ) : pageItems.length === 0 ? (
         <div className="card p-10 text-center text-sm text-slate-500">当前筛选条件下没有试卷。</div>
@@ -438,15 +692,17 @@ export function PapersPage(): JSX.Element {
             const unfinished = !sourceOnly && status === 'unfinished';
             const done = !sourceOnly && status === 'done';
             const rowTitle = sourceOnly
-              ? '未导入的地区卷：点击先按源 JSON 导入，再开始练习'
+              ? '直接读取该卷 JSON，并开始练习'
               : '点击整行开始练习';
             const busyKey = p.id !== '' ? p.id : p.source;
             const startLabel = busySource === busyKey
               ? p.sourceOnly === true
-                ? '导入中…'
+                ? '读取中…'
                 : '准备中…'
               : p.sourceOnly === true
-                ? '导入并练习'
+                ? studyMode
+                  ? '读取并背题'
+                  : '读取并练习'
                 : studyMode
                   ? p.attempts > 0
                     ? unfinished
@@ -494,26 +750,6 @@ export function PapersPage(): JSX.Element {
                       <>
                         <span className="text-slate-300 dark:text-slate-600">·</span>
                         <span>{p.variant}</span>
-                      </>
-                    )}
-                    {!sourceOnly && (
-                      <>
-                        <span className="text-slate-300 dark:text-slate-600">·</span>
-                        <span className={p.imageQuestionCount > 0 ? 'text-amber-600 dark:text-amber-300' : undefined}>
-                          图片题 {p.imageQuestionCount}
-                        </span>
-                      </>
-                    )}
-                    {sourceOnly && (
-                      <>
-                        <span className="text-slate-300 dark:text-slate-600">·</span>
-                        <span className="text-slate-400">图片题导入后统计</span>
-                      </>
-                    )}
-                    {p.pdfAvailable === true && (
-                      <>
-                        <span className="text-slate-300 dark:text-slate-600">·</span>
-                        <span className="text-emerald-600 dark:text-emerald-300">PDF 可用</span>
                       </>
                     )}
                     {!sourceOnly && (
@@ -591,7 +827,11 @@ export function PapersPage(): JSX.Element {
                           : 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
                       }`}
                     >
-                      {p.sourceStatus === 'missing' ? '源文件缺失' : '未导入·源数据可用'}
+                      {p.sourceStatus === 'missing'
+                        ? '源文件缺失'
+                        : p.packPaperId !== undefined
+                          ? 'JSON 可练'
+                          : '源 JSON 可练'}
                     </span>
                   )}
                   {!sourceOnly && (
@@ -657,7 +897,7 @@ export function PapersPage(): JSX.Element {
                   {detail.paper.region} · {detail.paper.year ?? '年份未知'} ·{' '}
                   {detail.paper.variant === '' ? detail.paper.examType : detail.paper.variant} · 难度{' '}
                   {(detail.paper.difficulty > 0 ? detail.paper.difficulty : detail.paper.avgDifficulty).toFixed(1)} ·{' '}
-                  {detail.paper.questionCount} 题 · 图片题 {detail.paper.imageQuestionCount} · 完成{' '}
+                  {detail.paper.questionCount} 题 · 完成{' '}
                   {detail.paper.finishedAttempts} 次（练习 {detail.paper.attempts} 次）
                 </p>
                 {detail.integrity.message !== null && (
@@ -674,17 +914,17 @@ export function PapersPage(): JSX.Element {
                   className="btn-primary text-xs"
                   onClick={() => {
                     const paper = detail.paper;
-                    setDetail(null);
+                    closeDetail();
                     void start(paper);
                   }}
                 >
-                  <Play size={13} /> 开始整卷练习
+                  <Play size={13} /> {studyMode ? '开始整卷背题' : '开始整卷练习'}
                 </button>
                 <button
                   type="button"
                   className="btn-ghost px-2 py-1"
                   onClick={() => {
-                    setDetail(null);
+                    closeDetail();
                     setPdfMessage(null);
                   }}
                 >
@@ -730,7 +970,7 @@ export function PapersPage(): JSX.Element {
                       <td className="px-4 py-2 text-xs text-slate-500">{question.sectionName}</td>
                       <td className="px-4 py-2">
                         <div className="max-w-xl text-sm text-slate-700 dark:text-slate-200">
-                          {question.stem}
+                          {summarizeStem(question.stem)}
                         </div>
                         <div className="mt-0.5 text-[11px] text-slate-400">
                           {QUESTION_TYPE_LABELS[question.type]}
@@ -767,7 +1007,7 @@ export function PapersPage(): JSX.Element {
       {preview !== null && (
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4"
-          onClick={() => setPreview(null)}
+          onClick={closePreview}
         >
           <div
             className="max-h-[85vh] w-full max-w-3xl overflow-auto rounded-xl bg-white p-5 shadow-xl dark:bg-slate-800"
@@ -780,18 +1020,25 @@ export function PapersPage(): JSX.Element {
                 </div>
                 <h3 className="mt-1 text-base font-semibold">题目与解析</h3>
               </div>
-              <button type="button" className="btn-ghost px-2 py-1" onClick={() => setPreview(null)}>
+              <button type="button" className="btn-ghost px-2 py-1" onClick={closePreview}>
                 <X size={16} />
               </button>
             </div>
-            <div className="mt-4 whitespace-pre-wrap text-sm leading-6 text-slate-700 dark:text-slate-200">
-              {preview.stem}
+            {preview.material !== null && preview.material.trim() !== '' && (
+              <div className="mt-4 rounded-md border border-amber-100 bg-amber-50/70 p-3 dark:border-slate-700 dark:bg-slate-800/60">
+                <div className="mb-1 text-xs font-semibold text-slate-500">材料</div>
+                <MarkdownView content={preview.material} className="text-sm" />
+              </div>
+            )}
+            <div className="mt-4 text-sm leading-6 text-slate-700 dark:text-slate-200">
+              <MarkdownView content={preview.stem} />
             </div>
             {preview.options !== null && (
               <ul className="mt-3 space-y-1 text-sm text-slate-600 dark:text-slate-300">
                 {Object.entries(preview.options).map(([letter, text]) => (
-                  <li key={letter}>
-                    <span className="font-medium">{letter}.</span> {text}
+                  <li key={letter} className="flex gap-1">
+                    <span className="font-medium">{letter}.</span>
+                    <MarkdownView content={text} />
                   </li>
                 ))}
               </ul>
@@ -799,13 +1046,20 @@ export function PapersPage(): JSX.Element {
             <div className="mt-4 rounded-md bg-emerald-50 p-3 text-sm text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
               答案：{answerText(preview)}
             </div>
-            <div className="mt-3 whitespace-pre-wrap text-sm leading-6 text-slate-600 dark:text-slate-300">
+            <div className="mt-3 text-sm leading-6 text-slate-600 dark:text-slate-300">
               <span className="font-medium">解析：</span>
-              {preview.explanation}
+              <MarkdownView content={preview.explanation} />
             </div>
           </div>
         </div>
       )}
+
+      <ComposeDialog
+        open={composeOpen}
+        section={section === 'shenlun' ? 'shenlun' : 'xingce'}
+        initialRange={composeRange}
+        onClose={() => setComposeOpen(false)}
+      />
     </div>
   );
 }

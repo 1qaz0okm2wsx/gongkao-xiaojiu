@@ -29,7 +29,7 @@ import {
   importSourcePapers,
   setSourceRoot
 } from '@main/services/sourceLibraryService';
-import { deleteQuestions } from '@main/services/questionService';
+import { deleteQuestions, saveQuestion } from '@main/services/questionService';
 
 let tmpDir: string;
 let sourceRoot: string;
@@ -270,7 +270,7 @@ describe('地区源题库', () => {
   });
 
   it('真实源卷：2023 山东选调（50 题、无图片）可完整导入并保留题号', async () => {
-    const realRoot = path.join(process.cwd(), '题库');
+    const realRoot = path.join(process.cwd(), '历年试卷', '题库');
     if (!existsSync(path.join(realRoot, 'catalog.json'))) return;
     const realPaperId = 5737916;
     const ctx = getDb();
@@ -290,6 +290,63 @@ describe('地区源题库', () => {
       .get(entry.source) as { c: number };
     expect(count.c).toBe(entry.questionCount);
     expect(linkedCountFor(ctx, realPaperId)).toBe(entry.questionCount);
+  });
+
+  it('编辑源题库题目不会把带 key 指纹改成普通指纹（否则内容包重导入会失败）', async () => {
+    const ctx = getDb();
+    setSourceRoot(ctx, sourceRoot);
+    await importSourcePapers(ctx, [PAPER_ID]);
+    const row = ctx.raw
+      .prepare(
+        `SELECT id, external_id, fingerprint, stem, options, correct_answer, explanation,
+                module, sub_module, difficulty, source, year, cognitive_level, material, group_id
+         FROM questions WHERE external_id = ?`
+      )
+      .get(String(Q1)) as {
+      id: string;
+      external_id: string;
+      fingerprint: string;
+      stem: string;
+      options: string | null;
+      correct_answer: string;
+      explanation: string;
+      module: string;
+      sub_module: string;
+      difficulty: number;
+      source: string;
+      year: number | null;
+      cognitive_level: string | null;
+      material: string | null;
+      group_id: string | null;
+    };
+    expect(row.external_id).toBe(String(Q1));
+
+    const saved = saveQuestion(ctx, {
+      id: row.id,
+      type: 'single_choice',
+      stem: row.stem,
+      options: row.options !== null ? (JSON.parse(row.options) as Record<string, string>) : null,
+      correctAnswer: (() => {
+        const parsed: unknown = JSON.parse(row.correct_answer);
+        return Array.isArray(parsed) ? (parsed as string[]) : [String(parsed)];
+      })(),
+      explanation: `${row.explanation}（仅编辑解析）`,
+      module: row.module as 'verbal',
+      subModule: row.sub_module,
+      difficulty: row.difficulty,
+      source: row.source,
+      year: row.year,
+      cognitiveLevel: null,
+      material: row.material,
+      groupId: row.group_id,
+      tags: []
+    });
+    expect(saved).not.toBe('duplicate');
+    const after = ctx.raw
+      .prepare('SELECT fingerprint, external_id FROM questions WHERE id = ?')
+      .get(row.id) as { fingerprint: string; external_id: string };
+    expect(after.fingerprint).toBe(row.fingerprint);
+    expect(after.external_id).toBe(String(Q1));
   });
 
   it('判断题题型：源 type=5（choice 0/1）与 type=12（文字答案）都落为 true_false', async () => {
@@ -362,6 +419,16 @@ describe('地区源题库', () => {
     expect(rows.map((r) => r.type)).toEqual(['true_false', 'true_false']);
     expect(rows.map((r) => JSON.parse(r.correct_answer) as string)).toEqual(['true', 'false']);
   });
+  it('catalog.json 损坏时总览安全降级为不可用，不抛裸 SyntaxError', () => {
+    const ctx = getDb();
+    setSourceRoot(ctx, sourceRoot);
+    writeFileSync(path.join(sourceRoot, 'catalog.json'), '{not json', 'utf8');
+    expect(() => getSourceLibraryOverview(ctx)).not.toThrow();
+    const overview = getSourceLibraryOverview(ctx);
+    expect(overview.available).toBe(false);
+    expect(overview.papers).toEqual([]);
+  });
+
 });
 
 function linkedCountFor(ctx: DbContext, paperId: number): number {

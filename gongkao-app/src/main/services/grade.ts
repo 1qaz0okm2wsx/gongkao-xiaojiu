@@ -73,7 +73,8 @@ export function gradeAnswer(
       return normalizeText(userAnswer).toUpperCase() === normalizeText(correct).toUpperCase();
     }
     case 'multiple_choice': {
-      if (!Array.isArray(userAnswer)) return false;
+      if (userAnswer === null || userAnswer === undefined) return false;
+      const rawUser = Array.isArray(userAnswer) ? [...userAnswer] : [String(userAnswer)];
       // 兼容历史脏数据：多选题答案曾被存成字符串（"AB" / "A,B"）。
       // 新导入已在 DTO 层拦截，但旧库可能仍有；这里统一拆成字母数组再逐项比较。
       const rawCorrect = Array.isArray(correctAnswer) ? correctAnswer : [correctAnswer];
@@ -83,7 +84,12 @@ export function gradeAnswer(
           return /^[A-H]+$/.test(text) ? [...text] : text.split(/[,，、\s]+/).filter(Boolean);
         })
         .sort();
-      const user = [...userAnswer].map((s) => s.trim().toUpperCase()).sort();
+      const user = rawUser
+        .flatMap((item) => {
+          const text = item.trim().toUpperCase();
+          return /^[A-H]+$/.test(text) ? [...text] : text.split(/[,，、\s]+/).filter(Boolean);
+        })
+        .sort();
       if (correct.length !== user.length) return false;
       return correct.every((letter, i) => letter === user[i]);
     }
@@ -96,9 +102,12 @@ export function gradeAnswer(
       return user === correct;
     }
     case 'fill_blank': {
-      // 支持多空：正确答案与作答均可为 JSON 数组
-      const userParts = Array.isArray(userAnswer) ? userAnswer : [userAnswer ?? ''];
-      const correctParts = Array.isArray(correctAnswer) ? correctAnswer : [correctAnswer];
+      // 支持多空：正确答案与作答均可为 JSON 数组；作答框提示「多空用 | 分隔」，
+      // 字符串里的 | 必须先拆成多空再逐空比较，否则按提示作答必然判错。
+      const splitBlank = (value: string | readonly string[]): readonly string[] =>
+        Array.isArray(value) ? value : String(value).split('|');
+      const userParts = splitBlank(userAnswer ?? '');
+      const correctParts = splitBlank(correctAnswer);
       if (userParts.length !== correctParts.length) return false;
       return correctParts.every((cp, i) => {
         const up = userParts[i];

@@ -15,7 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const ROOT = join(REPO, 'gongkao-app', '题库');
+const ROOT = join(REPO, 'gongkao-app', '历年试卷', '题库', '行测');
 const CATALOG = join(ROOT, 'catalog.json');
 
 // 已被 fenbi-clarify-paper-names.mjs 取代：本脚本按白名单重算名字，

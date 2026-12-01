@@ -26,7 +26,7 @@ const FULL_TO_HALF: Record<string, string> = {
 
 /** 去除题干首部的题号前缀，如 “1.” “12、” “（3）” “(3)” “第1题：” “一、” “十二．” */
 const QUESTION_NUMBER_PREFIX =
-  /^\s*(?:[（(]\s*\d{1,3}\s*[)）][.、．:：\s]?|[（(]?\d{1,3}[)）]?[.、．:：\s]|第\s*\d{1,3}\s*题[.、．:：\s]?|[一二三四五六七八九十]{1,3}[、.．]\s*)/;
+  /^\s*(?:[（(]\s*\d{1,3}\s*[)）][.、．:：]?|[（(]?\d{1,3}[)）][.、．:：]?|\d{1,3}[.、．:：](?!\d)\s*|第\s*\d{1,3}\s*题[.、．:：\s]?|[一二三四五六七八九十]{1,3}[、.．]\s*)/;
 
 /** 统一全角标点为半角 */
 export function normalizePunctuation(text: string): string {
@@ -87,6 +87,26 @@ export function countEssayWords(text: string): number {
 export function truncate(text: string, maxLen: number): string {
   if (text.length <= maxLen) return text;
   return `${text.slice(0, maxLen)}…`;
+}
+
+/**
+ * 题干预览：保留文字，把内嵌图片（data URI 的 Markdown 图片 / 原始 <img>）替换为 [图片]。
+ * 列表、试卷详情表格等纯文本位置必须走这里，否则会把整段 base64 当正文展示。
+ */
+const DATA_IMAGE_MARKDOWN_RE = /!\[[^\]]*\]\(data:image\/[^)]*\)/g;
+
+export function summarizeStem(stem: string): string {
+  const textOnly = stem
+    .replace(DATA_IMAGE_MARKDOWN_RE, ' ')
+    .replace(/<img\b[^>]*>/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (textOnly === '') return '[图片题]';
+  return stem
+    .replace(DATA_IMAGE_MARKDOWN_RE, '[图片]')
+    .replace(/<img\b[^>]*>/gi, '[图片]')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /**

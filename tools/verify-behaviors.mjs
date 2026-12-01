@@ -149,8 +149,8 @@ if (sepCount === 1) {
   await page.waitForTimeout(350);
   const reset = await widthPct();
   record(
-    'A3 双击分隔条复位到 42%',
-    reset !== null && Math.abs(reset - 42) < 2,
+    'A3 双击分隔条复位到 52%',
+    reset !== null && Math.abs(reset - 52) < 2,
     `${reset?.toFixed(1)}%`
   );
 }
@@ -263,7 +263,7 @@ if ((await aiExplainBtn.count()) > 0) {
 }
 record('F2 做题页 AI 错题讲解可用', aiExplainOk, aiExplainDetail);
 
-// ---------- G. 应用图标（侧边栏 logo 必须真的加载出来，不能是碎图标） ----------
+// ---------- G. 应用图标（顶栏 logo 必须真的加载出来，不能是碎图标） ----------
 await goto('#/home', 1600, 'home-icon');
 const iconInfo = await page.evaluate(() => {
   const imgs = [...document.querySelectorAll('img')];
@@ -277,7 +277,7 @@ const iconInfo = await page.evaluate(() => {
   };
 });
 record(
-  'G1 侧边栏应用图标已加载',
+  'G1 顶栏应用图标已加载',
   iconInfo.found && iconInfo.loaded && iconInfo.w > 0,
   `found=${iconInfo.found} loaded=${iconInfo.loaded} natural=${iconInfo.w}x${iconInfo.h}`
 );
@@ -287,23 +287,14 @@ record(
 await goto('#/home', 1600, 'nav-home');
 const NAV_EXPECT = [
   ['首页', '#/home'],
-  ['题库', '#/questions'],
-  ['考点目录', '#/catalog'],
-  ['历年试卷', '#/papers'],
-  ['地区题库', '#/source-library'],
-  ['错题本', '#/wrongbook'],
-  ['组卷练习', '#/compose'],
-  ['专题练习', '#/drills'],
-  ['分析诊断', '#/analysis'],
-  ['笔记', '#/notes'],
-  ['设置', '#/settings']
+  ['学习报告', '#/analysis']
 ];
 let navOk = 0;
 const navFail = [];
 for (const [label, expectedHash] of NAV_EXPECT) {
   // 用 el.click() 直接触发（不依赖可见性/滚动位置），并通过 href 精确匹配
   const clicked = await page.evaluate((h) => {
-    const a = document.querySelector(`aside a[href="${h}"]`);
+    const a = document.querySelector(`header a[href="${h}"]`);
     if (a === null) return { ok: false, reason: 'no-link' };
     const text = (a.textContent ?? '').trim();
     a.click();
@@ -324,9 +315,9 @@ for (const [label, expectedHash] of NAV_EXPECT) {
   else navFail.push(`${label}(hash=${hash},len=${bodyLen})`);
 }
 record(
-  'H1 侧边栏 11 个导航按钮逐一可点且路由正确',
+  'H1 顶栏导航按钮逐一可点且路由正确',
   navOk === NAV_EXPECT.length,
-  navFail.length === 0 ? `${navOk}/11 全部通过` : `失败: ${navFail.join(', ')}`
+  navFail.length === 0 ? `${navOk}/${NAV_EXPECT.length} 全部通过` : `失败: ${navFail.join(', ')}`
 );
 
 // ---------- I. 做题页核心按钮：选答案 → 自动判分 → 解析面板出现 ----------
@@ -387,20 +378,20 @@ if ((await submitBtn.count()) > 0) {
 }
 record('J1 交卷按钮弹出确认框且取消可关闭', submitOk, submitDetail);
 
-// ---------- K. 健壮性：IPC 返回异常结构时页面不能崩（保留侧边栏以便导航） ----------
+// ---------- K. 健壮性：IPC 返回异常结构时页面不能崩（保留顶栏以便导航） ----------
 // mock 的 default 分支返回 {}，drill:list 等通道若缺 mock 会得到 undefined 字段。
 // 曾经的缺陷：DrillsPage 直接把 undefined 塞进 state → drills.map 抛错 →
-// ErrorBoundary 替换整个界面（含侧边栏）→ 用户被困在错误页无法导航。
+// ErrorBoundary 替换整个界面（含导航）→ 用户被困在错误页无法导航。
 await goto('#/drills', 2000, 'drills-robust');
 const drillsState = await page.evaluate(() => ({
-  asideCount: document.querySelectorAll('aside').length,
+  headerCount: document.querySelectorAll('header').length,
   hasErrorPage: document.body.innerText.includes('页面出错了'),
   hasHeading: document.body.innerText.includes('专题练习')
 }));
 record(
-  'K1 专题页正常渲染（不崩、侧边栏在）',
-  drillsState.asideCount === 1 && !drillsState.hasErrorPage && drillsState.hasHeading,
-  `aside=${drillsState.asideCount} 错误页=${drillsState.hasErrorPage} 标题=${drillsState.hasHeading}`
+  'K1 专题页正常渲染（不崩、顶栏在）',
+  drillsState.headerCount >= 1 && !drillsState.hasErrorPage && drillsState.hasHeading,
+  `header=${drillsState.headerCount} 错误页=${drillsState.hasErrorPage} 标题=${drillsState.hasHeading}`
 );
 
 // ---------- L. 练习历史：勾选后出现批量操作条，取消可清除 ----------
@@ -549,7 +540,7 @@ record('P4 设置页同时提供备份与恢复入口', restoreCount > 0 && back
 const settingsText = await page.evaluate(() => document.body.innerText);
 const hasPackPanel =
   settingsText.includes('内容包') &&
-  settingsText.includes('校验并导入内置题库') &&
+  /校验并导入内置题库|内置题库已是最新/.test(settingsText) &&
   settingsText.includes('从文件夹导入内容包');
 const hasRepoPanel =
   settingsText.includes('GitHub 私有仓库') &&

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * tools/verify-answer-pdfs.mjs — 校验 题库答案及解析/ 的 JSON 与答案 PDF 完整性。
+ * tools/verify-answer-pdfs.mjs — 校验 历年试卷/题库答案及解析/行测/ 的 JSON 与答案 PDF 完整性。
  *
  * 检查：
  *   - 每个试卷目录里 JSON 与 -答案与解析.pdf 成对存在（903 个位置）；
@@ -13,8 +13,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const LIBRARY = join(REPO, 'gongkao-app', '题库');
-const ROOT = join(REPO, 'gongkao-app', '题库答案及解析');
+const LIBRARY = join(REPO, 'gongkao-app', '历年试卷', '题库', '行测');
+const ROOT = join(REPO, 'gongkao-app', '历年试卷', '题库答案及解析', '行测');
 const catalog = JSON.parse(readFileSync(join(LIBRARY, 'catalog.json'), 'utf8'));
 
 const issues = [];

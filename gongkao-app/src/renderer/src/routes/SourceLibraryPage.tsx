@@ -1,11 +1,11 @@
 /**
- * routes/SourceLibraryPage.tsx — 地区题库（项目内 题库/ 源 JSON 与 PDF）。
+ * routes/SourceLibraryPage.tsx — 地区题库（项目内 历年试卷/题库/ 源 JSON 与 PDF）。
  *
  * 关键口径：这里列的是「源数据是否具备」，不是「已经在题库里」。
  * 只有 sourceStatus=imported 的卷才会出现在「历年试卷」并可练习；
  * 其余显示为「可导入 / 部分缺题 / 源文件缺失」，不参与任何题量统计。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -18,6 +18,9 @@ import {
 } from 'lucide-react';
 import { invoke } from '@renderer/lib/ipc';
 import { useSourceProgress } from '@renderer/lib/useSourceProgress';
+import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
+import { confirmDialog } from '@renderer/components/common/confirm';
+import { BankTabs } from '@renderer/components/bank/BankTabs';
 import type {
   SourceAuditResult,
   SourceImportResult,
@@ -85,6 +88,8 @@ export function SourceLibraryPage(): JSX.Element {
   const [audit, setAudit] = useState<SourceAuditResult | null>(null);
   const [rootInput, setRootInput] = useState('');
   const importProgress = useSourceProgress();
+  // setState 是异步的：快速双击「导入所选」仍可能发出两次导入请求，用同步 ref 防重入
+  const importingRef = useRef(false);
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -109,6 +114,8 @@ export function SourceLibraryPage(): JSX.Element {
     void load();
   }, [load]);
 
+  useReloadOnContentChange(load);
+
   const papers = useMemo(() => overview?.papers ?? [], [overview]);
   const visible = useMemo(() => {
     const k = keyword.trim().toLowerCase();
@@ -119,6 +126,23 @@ export function SourceLibraryPage(): JSX.Element {
       return true;
     });
   }, [papers, group, region, keyword]);
+
+  // 筛选变化时把「当前筛选外」的选择清掉：否则用户切到别的分组后点导入，
+  // 会静默导入当前列表里看不到的试卷。
+  useEffect(() => {
+    const allowed = new Set(
+      visible
+        .filter(
+          (paper) =>
+            (paper.status === 'available' || paper.status === 'partial') && paper.jsonAvailable
+        )
+        .map((paper) => paper.paperId)
+    );
+    setSelected((prev) => {
+      const next = new Set([...prev].filter((id) => allowed.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [visible]);
 
   const groups = useMemo(() => {
     const map = new Map<string, { total: number; imported: number }>();
@@ -154,16 +178,19 @@ export function SourceLibraryPage(): JSX.Element {
   };
 
   const importIds = async (ids: readonly number[]): Promise<void> => {
-    if (ids.length === 0) return;
+    if (ids.length === 0 || busy !== null || importing || importingRef.current) return;
     if (
       ids.length > 20 &&
-      !window.confirm(
-        `将导入 ${ids.length} 套卷。首次导入会下载这些卷的图片，可能需要几分钟。继续？`
-      )
+      !(await confirmDialog({
+        title: '导入多套试卷',
+        message: `将导入 ${ids.length} 套卷。首次导入会下载这些卷的图片，可能需要几分钟。继续？`,
+        confirmText: '继续导入'
+      }))
     ) {
       return;
     }
     setBusy(`正在导入 ${ids.length} 套卷（含图片下载，请勿关闭应用）…`);
+    importingRef.current = true;
     setImporting(true);
     setResult(null);
     setError(null);
@@ -175,6 +202,7 @@ export function SourceLibraryPage(): JSX.Element {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      importingRef.current = false;
       setImporting(false);
       setBusy(null);
     }
@@ -183,12 +211,14 @@ export function SourceLibraryPage(): JSX.Element {
   const importSelected = (): Promise<void> => importIds([...selected]);
 
   const pickRoot = async (): Promise<void> => {
+    if (busy !== null || importing) return;
     setBusy('正在检测源题库目录…');
     setError(null);
     try {
       const data = await invoke('source:pickRoot', {});
       setOverview(data);
-      setRootInput(data.root ?? '');
+      // 取消对话框时主进程返回 root=null：不要覆盖用户已输入的路径
+      if (data.root !== null) setRootInput(data.root);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -197,12 +227,13 @@ export function SourceLibraryPage(): JSX.Element {
   };
 
   const applyRoot = async (): Promise<void> => {
-    if (rootInput.trim() === '') return;
+    if (rootInput.trim() === '' || busy !== null || importing) return;
     setBusy('正在检测源题库目录…');
     setError(null);
     try {
       const data = await invoke('source:setRoot', { root: rootInput.trim() });
       setOverview(data);
+      if (data.root !== null) setRootInput(data.root);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -211,6 +242,7 @@ export function SourceLibraryPage(): JSX.Element {
   };
 
   const refreshIndex = async (): Promise<void> => {
+    if (busy !== null || importing) return;
     setBusy('正在建立题目索引（第一次会读取全部源 JSON，可能需要几十秒）…');
     setError(null);
     try {
@@ -227,6 +259,17 @@ export function SourceLibraryPage(): JSX.Element {
   };
 
   const runAudit = async (): Promise<void> => {
+    if (busy !== null || importing) return;
+    if (
+      !(await confirmDialog({
+        title: '回源校验',
+        message:
+          '回源校验会扫描全库，并自动修复空题干 / 空解析 / 答案越界等字段（只按源 JSON 修复，不猜测内容）。\n\n确定继续吗？',
+        confirmText: '开始校验'
+      }))
+    ) {
+      return;
+    }
     setBusy('正在回源校验数据库（只修复空题干/空解析/答案越界，不猜测内容）…');
     setError(null);
     try {
@@ -241,23 +284,40 @@ export function SourceLibraryPage(): JSX.Element {
   };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 p-6">
+    <div className="flex h-full min-h-0 flex-col">
+      <BankTabs active="source" />
+      <div className="min-h-0 flex-1 overflow-auto">
+      <div className="mx-auto max-w-6xl space-y-4 p-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">地区题库</h1>
-          <p className="mt-1 text-sm text-slate-500">
+          <p className="text-sm text-slate-500">
             这里显示项目内源 JSON / PDF 的真实覆盖情况。历年试卷会同时列出已入库卷和源数据可用的地区卷；
             未导入的卷明确标记「未导入·源数据可用」，导入后才计入题库题量、正确率与练习统计。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="btn-outline" onClick={() => void pickRoot()}>
+          <button
+            type="button"
+            className="btn-outline"
+            disabled={busy !== null || importing}
+            onClick={() => void pickRoot()}
+          >
             <FolderOpen size={14} /> 选择源目录
           </button>
-          <button type="button" className="btn-outline" onClick={() => void refreshIndex()}>
+          <button
+            type="button"
+            className="btn-outline"
+            disabled={busy !== null || importing}
+            onClick={() => void refreshIndex()}
+          >
             <RefreshCw size={14} /> 重建索引
           </button>
-          <button type="button" className="btn-outline" onClick={() => void runAudit()}>
+          <button
+            type="button"
+            className="btn-outline"
+            disabled={busy !== null || importing}
+            onClick={() => void runAudit()}
+          >
             <ShieldCheck size={14} /> 回源校验
           </button>
         </div>
@@ -315,12 +375,12 @@ export function SourceLibraryPage(): JSX.Element {
         <section className="card space-y-3 p-4">
           <p className="text-sm text-slate-600 dark:text-slate-300">
             没有找到源题库目录。请选择包含 <code className="rounded bg-slate-100 px-1">catalog.json</code>{' '}
-            的「题库」文件夹（通常位于项目 <code className="rounded bg-slate-100 px-1">gongkao-app/题库</code>）。
+            的「历年试卷/题库」文件夹（通常位于项目 <code className="rounded bg-slate-100 px-1">gongkao-app/历年试卷/题库</code>）。
           </p>
           <div className="flex gap-2">
             <input
               className="input flex-1"
-              placeholder="例如 C:\Users\...\公考小究\gongkao-app\题库"
+              placeholder="例如 C:\Users\...\公考小究\gongkao-app\历年试卷\题库"
               value={rootInput}
               onChange={(e) => setRootInput(e.target.value)}
             />
@@ -529,12 +589,6 @@ export function SourceLibraryPage(): JSX.Element {
                       <span>{paper.questionCount} 题</span>
                       <span>·</span>
                       <span>难度 {paper.difficulty.toFixed(1)}</span>
-                      {paper.pdfAvailable && (
-                        <>
-                          <span>·</span>
-                          <span className="text-emerald-600">PDF 可用</span>
-                        </>
-                      )}
                     </div>
                   </div>
                   <span className={`shrink-0 rounded-full border px-2 py-0.5 text-xs ${meta.cls}`}>
@@ -565,6 +619,8 @@ export function SourceLibraryPage(): JSX.Element {
       )}
 
       {loading && <p className="py-10 text-center text-sm text-slate-500">正在读取源题库目录…</p>}
+      </div>
+      </div>
     </div>
   );
 }

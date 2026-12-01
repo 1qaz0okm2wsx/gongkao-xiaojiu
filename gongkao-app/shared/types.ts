@@ -307,6 +307,12 @@ export interface QuestionImportDto {
   paperKey?: string | undefined;
   /** 内容包内部：题干相同时用于区分不同题目（Fenbi id），不进入 UI */
   fingerprintKey?: string | undefined;
+  /**
+   * 稳定去重身份（题库内 questions.fingerprint）。
+   * 导出时写入、导入时原样作为指纹使用：keep 副本没有 externalId，
+   * 没有它就无法在重新导入时命中同一条记录。
+   */
+  dedupeKey?: string | undefined;
   /** 由导入器按实际内容重新计算；内容包里可携带，但不会直接信任 */
   hasImages?: boolean | undefined;
   imageCount?: number | undefined;
@@ -410,8 +416,11 @@ export interface PracticeSessionSummary {
   startedAt: number;
   finishedAt: number | null;
   totalQuestions: number;
+  /** 已作答（含主观题非空文本） */
   answeredCount: number;
   correctCount: number;
+  /** 有客观判分的作答数：得分/正确率的分母；纯申论场次为 0，界面显示「—」 */
+  judgedCount: number;
   totalTimeSeconds: number;
   studyMode: boolean;
 }
@@ -420,11 +429,16 @@ export interface PracticeSessionSummary {
 export interface SaveAnswerReq {
   sessionId: string;
   questionId: string;
+  /** 已确认提交的标准答案；未确认的草稿只允许存在渲染层，不落库、不判分 */
   userAnswer: string | readonly string[] | null;
   timeSpentSeconds: number;
   markedUncertain: boolean;
   markedFavorite: boolean;
-  errorReasonTag?: string | undefined;
+  /** undefined=不修改；null=清除错因标记 */
+  errorReasonTag?: string | null | undefined;
+  /** 收藏/存疑状态是否由用户显式切换；普通浏览或切题不携带，避免覆盖全局状态 */
+  favoriteChanged?: boolean | undefined;
+  uncertainChanged?: boolean | undefined;
 }
 
 export interface SaveAnswerRes {
@@ -438,15 +452,22 @@ export interface SessionFinishRes {
   totalQuestions: number;
   answeredCount: number;
   correctCount: number;
+  /** 有客观判分的作答数（得分分母；纯主观场次为 0） */
+  judgedCount: number;
   totalTimeSeconds: number;
 }
 
 /* ============================== 组卷 DTO ============================== */
 
+/** 组卷题源：auto=专题题库有题用专题，否则用历年试卷；topic=只用专题；paper=只用历年试卷 */
+export type ComposePoolScope = 'auto' | 'topic' | 'paper';
+
 export interface ModuleBalanceConfig {
   mode: 'module_balance';
   /** 模块 -> 题量 */
   moduleCounts: Record<string, number>;
+  /** 题源；缺省 auto（专题有题用专题，否则历年试卷） */
+  poolScope?: ComposePoolScope | undefined;
   /** 出题年份下限（含）：只抽 year >= yearFrom 的题；缺省不限（对标粉笔「不限/近3年/近5年/近10年」） */
   yearFrom?: number | undefined;
   excludeRecentDays?: number | undefined;
@@ -464,6 +485,8 @@ export interface DifficultyGradientConfig {
   totalQuestions: number;
   ratio: DifficultyRatio;
   modules?: ExamModule[] | undefined; // 缺省为全部行测模块
+  /** 题源；缺省 auto（专题有题用专题，否则历年试卷） */
+  poolScope?: ComposePoolScope | undefined;
   yearFrom?: number | undefined;
   excludeRecentDays?: number | undefined;
   seed?: number | undefined;
@@ -482,6 +505,8 @@ export interface WeaknessConfig {
   mode: 'weakness';
   totalQuestions: number;
   weaknesses: ModuleWeaknessInput[];
+  /** 题源；缺省 auto（专题有题用专题，否则历年试卷） */
+  poolScope?: ComposePoolScope | undefined;
   yearFrom?: number | undefined;
   excludeRecentDays?: number | undefined;
   seed?: number | undefined;
@@ -492,6 +517,8 @@ export interface WrongVariationConfig {
   totalQuestions: number;
   /** 错题（is_correct = 0 且未掌握）的 question id 列表 */
   wrongQuestionIds: string[];
+  /** 题源；缺省 auto（专题有题用专题，否则历年试卷） */
+  poolScope?: ComposePoolScope | undefined;
   /** 混合模式（错题重做）：把原错题本身也混入练习（前置重做，变式题填充剩余名额） */
   includeOriginal?: boolean | undefined;
   yearFrom?: number | undefined;
@@ -695,6 +722,8 @@ export interface RadarDimension {
 
 export interface OverviewStats {
   totalQuestions: number;
+  /** 专题题库题量：不包含任何历年试卷里的题目（试卷题只在「历年试卷」练习） */
+  topicQuestionCount: number;
   totalSessions: number;
   totalAnswers: number;
   overallAccuracy: number; // 0–1，无数据为 0
@@ -770,6 +799,8 @@ export interface SaveAiConfigReq {
   baseUrl: string;
   model: string;
   apiKey: string;
+  /** 显式清除已保存密钥；留空 apiKey 仍表示「不修改」 */
+  clearApiKey?: boolean | undefined;
 }
 
 export interface AiDiagnoseRes {
@@ -1027,7 +1058,7 @@ export interface ContentPackState {
 
 export type SourcePaperStatus = 'imported' | 'partial' | 'available' | 'missing';
 
-/** 源题库中的一套卷（来自项目内 题库/catalog.json，不等于已入库） */
+/** 源题库中的一套卷（来自项目内 历年试卷/题库/行测/catalog.json，不等于已入库） */
 export interface SourceLibraryPaper {
   paperId: number;
   /** 稳定试卷 id，与 papers.id 一致（fenbi-xingce-<paperId>） */
@@ -1219,6 +1250,14 @@ export interface RecoveryStatus {
   dbPath: string;
   /** 内置内容包（安装包 resources/content-packs 下最大的那个） */
   bundledPack: ContentPackView | null;
+  /** 全部内置内容包（用于后台导入完成后判断是否全部落库） */
+  bundledPacks?: ContentPackView[] | undefined;
+  /** 已落库的全部内置内容包状态（与 bundledPacks 对应） */
+  importedPacks?: ContentPackState[] | undefined;
+  /** 是否仍有内置内容包在后台导入 */
+  bundledImportRunning?: boolean | undefined;
+  /** 是否有内置包缺失/半套，需要后台补齐 */
+  bundledPacksNeedImport?: boolean | undefined;
   repoConfigured: boolean;
   lastPack: ContentPackState | null;
 }

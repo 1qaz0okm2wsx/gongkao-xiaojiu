@@ -57,4 +57,11 @@ describe('weightedShuffle', () => {
     const out = weightedShuffle([1, 2, 3], () => 0, mulberry32(3));
     expect([...out].sort((a, b) => a - b)).toEqual([1, 2, 3]);
   });
+
+  it('limit 只返回目标题量且不重复（避免整池排序）', () => {
+    const items = Array.from({ length: 1000 }, (_, i) => ({ id: i, weight: (i % 5) + 1 }));
+    const picked = weightedShuffle(items, (item) => item.weight, mulberry32(42), 10);
+    expect(picked).toHaveLength(10);
+    expect(new Set(picked.map((item) => item.id)).size).toBe(10);
+  });
 });

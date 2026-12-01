@@ -224,7 +224,13 @@ describe('CSV 导出（转义 + 反向解析）', () => {
     // 多选答案用逗号分隔，导入端按 [\s、,，/+|] 拆分可还原
     expect(multiRow?.[8]).toBe('A,C');
     // 标签按导入端识别的顿号分隔；标签自身的逗号不受影响（标签顺序由 SQLite 排序决定）
-    expect(multiRow?.[18]?.split('、').sort()).toEqual(['多选', '含逗号,标签'].sort());
+    const tagColumn = EXPORT_CSV_HEADERS.indexOf('tags');
+    expect(multiRow?.[tagColumn]?.split('、').sort()).toEqual(['多选', '含逗号,标签'].sort());
+    // 溯源列：externalId / region 必须导出，重新导入才能命中内容包原指纹
+    const externalIdColumn = EXPORT_CSV_HEADERS.indexOf('externalId');
+    const regionColumn = EXPORT_CSV_HEADERS.indexOf('region');
+    expect(externalIdColumn).toBeGreaterThan(0);
+    expect(regionColumn).toBeGreaterThan(0);
 
     const singleRow = rows.find((row) => row[1] === STEM_CHOICE);
     expect(singleRow?.[8]).toBe('B');
@@ -307,7 +313,10 @@ describe('CSV 导出（转义 + 反向解析）', () => {
         year: null,
         cognitiveLevel: null,
         material: null,
-        groupId: null
+        groupId: null,
+        externalId: '900001',
+        region: '国考',
+        fingerprint: 'fp-stable-900001'
       }
     ];
     const dtos = questionsToExportDtos(rows, new Map([['q-synthetic', ['标签一', '标签二']]]));
@@ -315,6 +324,11 @@ describe('CSV 导出（转义 + 反向解析）', () => {
     expect(dtos[0]?.tags).toEqual(['标签一', '标签二']);
     expect(dtos[0]?.material).toBeNull();
     expect(dtos[0]?.groupId).toBeNull();
+    // 溯源字段必须保留：重新导入时 fingerprintKey=externalId 才能命中内容包原指纹
+    expect(dtos[0]?.externalId).toBe('900001');
+    expect(dtos[0]?.fingerprintKey).toBe('900001');
+    expect(dtos[0]?.dedupeKey).toBe('fp-stable-900001');
+    expect(dtos[0]?.region).toBe('国考');
   });
 
   it('选项超过 A-F 时 CSV 明确报错（导入端只认 option_a..option_f）', () => {

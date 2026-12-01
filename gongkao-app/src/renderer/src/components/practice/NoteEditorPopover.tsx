@@ -2,9 +2,10 @@
  * components/practice/NoteEditorPopover.tsx — 解析面板内的题目笔记入口（提示词 8）。
  * 笔记与 question_id 关联；支持 Markdown 源码编辑与实时预览；自动加载已有笔记。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@renderer/lib/ipc';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
+import { confirmDialog } from '@renderer/components/common/confirm';
 import { X } from 'lucide-react';
 import type { Note } from '@shared/types';
 
@@ -23,8 +24,21 @@ export function NoteEditorPopover({
   const [showPreview, setShowPreview] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  // 同步保存锁：setSaving 是异步的，双击「保存」会发出两个 id: undefined 请求并插入两条笔记。
+  const savingRef = useRef(false);
+  const questionIdRef = useRef(questionId);
+  questionIdRef.current = questionId;
 
   useEffect(() => {
+    let cancelled = false;
+    // 切题后必须先清空上一题的笔记状态：否则 Q2 没有笔记时会保留 Q1 的 id/标题/内容，
+    // 保存时会把 Q1 笔记改挂到 Q2 并覆盖内容。
+    setNote(null);
+    setTitle('');
+    setContent('');
+    setSaved(false);
+    setError(null);
     const load = async (): Promise<void> => {
       try {
         const res = await invoke('notes:list', {
@@ -35,37 +49,73 @@ export function NoteEditorPopover({
         const first = res.items[0];
         if (first !== undefined) {
           const full = await invoke('notes:get', { id: first.id });
+          if (cancelled) return;
           setNote(full.note);
           setTitle(full.note.title);
           setContent(full.note.contentMarkdown);
         }
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
       }
     };
     void load();
+    return () => {
+      cancelled = true;
+    };
   }, [questionId]);
 
   const save = async (): Promise<void> => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    const targetQuestionId = questionId;
     try {
       const res = await invoke('notes:save', {
         id: note?.id,
         targetType: 'question',
-        targetId: questionId,
+        targetId: targetQuestionId,
         title: title === '' ? `笔记：${questionStem}` : title,
         contentMarkdown: content
       });
       const full = await invoke('notes:get', { id: res.id });
+      // 保存期间切题：旧题响应不能把笔记挂到新题上
+      if (questionIdRef.current !== targetQuestionId) return;
       setNote(full.note);
       setSaved(true);
       setTimeout(() => setSaved(false), 1500);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (questionIdRef.current === targetQuestionId) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
+  const isDirty =
+    note === null
+      ? title.trim() !== '' || content.trim() !== ''
+      : title !== note.title || content !== note.contentMarkdown;
+
+  /** 关闭前检查未保存内容：X / 遮罩 / 关闭按钮都不能静默丢弃用户输入。 */
+  const requestClose = async (): Promise<void> => {
+    if (savingRef.current) return;
+    if (isDirty) {
+      const discard = await confirmDialog({
+        title: '放弃未保存的笔记？',
+        message: '当前笔记有未保存的修改，关闭后将丢失。',
+        confirmText: '放弃并关闭',
+        cancelText: '继续编辑',
+        danger: true
+      });
+      if (!discard) return;
+    }
+    onClose();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => void requestClose()}>
       <div
         className="card flex max-h-[88vh] w-[680px] max-w-full flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
@@ -75,7 +125,7 @@ export function NoteEditorPopover({
             <h3 className="text-sm font-semibold">题目笔记</h3>
             <p className="truncate text-xs text-slate-400">{questionStem}…</p>
           </div>
-          <button type="button" className="btn-ghost" onClick={onClose}>
+          <button type="button" className="btn-ghost" onClick={() => void requestClose()}>
             <X size={16} />
           </button>
         </div>
@@ -120,11 +170,16 @@ export function NoteEditorPopover({
         <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 dark:border-slate-700">
           <span className="text-xs text-green-600">{saved ? '已保存 ✓' : ''}</span>
           <div className="flex gap-2">
-            <button type="button" className="btn-ghost" onClick={onClose}>
+            <button type="button" className="btn-ghost" onClick={() => void requestClose()}>
               关闭
             </button>
-            <button type="button" className="btn-primary" onClick={() => void save()}>
-              保存笔记
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={saving}
+              onClick={() => void save()}
+            >
+              {saving ? '保存中…' : '保存笔记'}
             </button>
           </div>
         </div>

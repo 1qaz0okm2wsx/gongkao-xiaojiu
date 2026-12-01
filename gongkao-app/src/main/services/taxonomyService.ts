@@ -137,6 +137,8 @@ function levenshtein(a: string, b: string): number {
 export interface AlignmentSuggestion {
   /** 题库里现有的 subModule 名称 */
   current: string;
+  /** 该名称当前所属模块（定位源题必须用它，而不是建议的目标模块） */
+  currentModule: ExamModule;
   /** 该名称下的题目数 */
   questionCount: number;
   /** 建议对齐到的标准考点路径（null = 没找到可信匹配） */
@@ -209,6 +211,7 @@ export function suggestAlignments(
 
     out.push({
       current: raw,
+      currentModule: item.module,
       questionCount: item.questionCount,
       suggestedPath: best !== null && bestScore > 0.3 ? best.path : null,
       suggestedModule: best !== null && bestScore > 0.3 ? best.module : null,
@@ -234,6 +237,7 @@ export function matchSingle(subModule: string, module: ExamModule): AlignmentSug
   return (
     suggestAlignments([{ subModule, module, questionCount: 1 }])[0] ?? {
       current: subModule,
+      currentModule: module,
       questionCount: 1,
       suggestedPath: null,
       suggestedModule: null,
@@ -277,18 +281,30 @@ export function scanBankAlignments(ctx: DbContext): AlignmentSuggestion[] {
  */
 export function applyAlignments(
   ctx: DbContext,
-  renames: ReadonlyArray<{ from: string; to: string; module: ExamModule }>
+  renames: ReadonlyArray<{
+    from: string;
+    to: string;
+    /** 兼容旧调用：既当来源模块也当目标模块 */
+    module?: ExamModule;
+    fromModule?: ExamModule;
+    toModule?: ExamModule;
+  }>
 ): number {
   let updated = 0;
   ctx.orm.transaction(() => {
     for (const r of renames) {
       const from = r.from.trim();
       const to = r.to.trim();
-      if (from === '' || to === '' || from === to) continue;
+      const fromModule = r.fromModule ?? r.module;
+      const toModule = r.toModule ?? fromModule;
+      if (from === '' || to === '' || fromModule === undefined || toModule === undefined) continue;
+      if (from === to && fromModule === toModule) continue;
+      // 用**原模块**定位源题；跨模块对齐时同时改写 module 与 subModule。
+      // 旧实现用 suggestedModule（目标模块）做来源筛选，跨模块建议永远命中 0 道题。
       const result = ctx.orm
         .update(questions)
-        .set({ subModule: to, updatedAt: Date.now() })
-        .where(and(eq(questions.module, r.module), eq(questions.subModule, from)))
+        .set({ module: toModule, subModule: to, updatedAt: Date.now() })
+        .where(and(eq(questions.module, fromModule), eq(questions.subModule, from)))
         .run();
       updated += result.changes;
     }

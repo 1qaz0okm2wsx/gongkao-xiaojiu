@@ -11,6 +11,8 @@ import { invoke } from '@renderer/lib/ipc';
 import { EXAM_MODULE_LABELS, type ExamModule, type SubModuleCatalogRow, type SubModuleStatus } from '@shared/types';
 import { SHENLUN_TAXONOMY, XINGCE_TAXONOMY, type TaxonomyNode } from '@shared/fenbiTaxonomy';
 import type { AlignmentSuggestion } from '@main/ipc/contract';
+import { confirmDialog } from '@renderer/components/common/confirm';
+import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
 
 const STATUS_META: Record<
   SubModuleStatus,
@@ -45,6 +47,8 @@ const STATUS_META: Record<
 const STATUS_ORDER: Record<SubModuleStatus, number> = { weak: 0, watch: 1, unpracticed: 2, good: 3 };
 
 const COUNT_OPTIONS = [5, 10, 15, 20] as const;
+/** 与主进程 composeConfigSchema 的 totalQuestions 上限保持一致：单次专项最多 500 题 */
+const MAX_DRILL_QUESTIONS = 500;
 const SCOPE_OPTIONS = [
   { value: 'all', label: '全部题' },
   { value: 'undone', label: '仅未做' },
@@ -71,7 +75,9 @@ function DrillDialog({
   onClose: () => void;
   onStart: (count: number, scope: 'all' | 'undone' | 'wrong') => void;
 }): JSX.Element {
-  const [count, setCount] = useState<number>(Math.min(15, Math.max(1, row.total)));
+  const [count, setCount] = useState<number>(
+    Math.min(MAX_DRILL_QUESTIONS, Math.max(1, row.total))
+  );
   const [scope, setScope] = useState<'all' | 'undone' | 'wrong'>('all');
   const [busy, setBusy] = useState(false);
 
@@ -144,12 +150,17 @@ function DrillDialog({
             ))}
             <button
               type="button"
-              onClick={() => setCount(Math.max(1, row.total))}
-              className={`rounded-md border py-1.5 text-sm ${count === Math.max(1, row.total) ? 'border-[#4775FE] bg-blue-50 font-medium text-[#4775FE] dark:bg-blue-900/40' : 'border-slate-300 text-slate-600 dark:border-slate-600 dark:text-slate-300'}`}
+              onClick={() => setCount(Math.max(1, Math.min(MAX_DRILL_QUESTIONS, row.total)))}
+              className={`rounded-md border py-1.5 text-sm ${count === Math.max(1, Math.min(MAX_DRILL_QUESTIONS, row.total)) ? 'border-[#4775FE] bg-blue-50 font-medium text-[#4775FE] dark:bg-blue-900/40' : 'border-slate-300 text-slate-600 dark:border-slate-600 dark:text-slate-300'}`}
             >
               全部
             </button>
           </div>
+          {row.total > MAX_DRILL_QUESTIONS && (
+            <p className="mt-1.5 text-[11px] text-slate-400">
+              该考点共 {row.total} 题，单次最多抽 {MAX_DRILL_QUESTIONS} 题；可重复练习覆盖全部题目。
+            </p>
+          )}
         </div>
 
         <div className="mt-5 flex justify-end gap-2">
@@ -213,16 +224,19 @@ export function CatalogPage(): JSX.Element {
   const [alignLoading, setAlignLoading] = useState(false);
   const [alignApplying, setAlignApplying] = useState(false);
   const [alignMessage, setAlignMessage] = useState<string | null>(null);
+  const [alignMessageTone, setAlignMessageTone] = useState<'success' | 'error' | null>(null);
 
   const scanAlignments = useCallback(async (): Promise<void> => {
     setAlignLoading(true);
     setAlignMessage(null);
+    setAlignMessageTone(null);
     try {
       const res = await invoke('taxonomy:alignSuggestions', {});
       setAlignSuggestions(res.suggestions);
       setSelectedRenames(new Set());
     } catch (e) {
       setAlignMessage(`扫描失败：${e instanceof Error ? e.message : String(e)}`);
+      setAlignMessageTone('error');
     } finally {
       setAlignLoading(false);
     }
@@ -245,6 +259,8 @@ export function CatalogPage(): JSX.Element {
     void load();
   }, [load]);
 
+  useReloadOnContentChange(load);
+
   /** 应用勾选的对齐：把题库里的知识点名改写为标准考点名（需用户确认） */
   const applySelected = useCallback(async (): Promise<void> => {
     if (alignSuggestions === null || selectedRenames.size === 0) return;
@@ -255,27 +271,35 @@ export function CatalogPage(): JSX.Element {
         from: s.current,
         // 题库只存叶子名，层级信息保留在标准考点树里
         to: s.suggestedPath?.[s.suggestedPath.length - 1] ?? s.current,
-        module: s.suggestedModule ?? 'verbal'
+        // 必须用「当前所在模块」定位源题；suggestedModule 是目标模块
+        fromModule: s.currentModule,
+        toModule: s.suggestedModule ?? s.currentModule,
+        module: s.suggestedModule ?? s.currentModule
       }));
     if (renames.length === 0) return;
     if (
-      !window.confirm(
-        `将把 ${renames.length} 种知识点命名改写为标准考点名。\n\n只改「知识点」字段，不动题干 / 答案 / 作答记录 / 笔记，是否继续？`
-      )
+      !(await confirmDialog({
+        title: '对齐知识点',
+        message: `将把 ${renames.length} 种知识点命名改写为标准考点名。\n\n只改「知识点」字段，不动题干 / 答案 / 作答记录 / 笔记，是否继续？`,
+        confirmText: '开始对齐'
+      }))
     ) {
       return;
     }
     setAlignApplying(true);
     setAlignMessage(null);
+    setAlignMessageTone(null);
     try {
       const res = await invoke('taxonomy:applyAlignment', { renames });
       setAlignMessage(`已对齐 ${res.updated} 道题的知识点命名。`);
+      setAlignMessageTone('success');
       const fresh = await invoke('taxonomy:alignSuggestions', {});
       setAlignSuggestions(fresh.suggestions);
       setSelectedRenames(new Set());
       await load();
     } catch (e) {
       setAlignMessage(`对齐失败：${e instanceof Error ? e.message : String(e)}`);
+      setAlignMessageTone('error');
     } finally {
       setAlignApplying(false);
     }
@@ -324,13 +348,14 @@ export function CatalogPage(): JSX.Element {
   const summary = useMemo(() => {
     const practiced = rows.filter((r) => r.answered > 0);
     const weak = rows.filter((r) => r.status === 'weak').length;
-    const answered = rows.reduce((s, r) => s + r.answered, 0);
+    const judged = rows.reduce((s, r) => s + r.judged, 0);
     const correct = rows.reduce((s, r) => s + r.correct, 0);
     return {
       posts: rows.length,
       practiced: practiced.length,
       weak,
-      accuracy: answered > 0 ? correct / answered : 0
+      // 与单行卡片同口径：正确率分母是「有客观判分的作答」，只有主观草稿时显示 —
+      accuracy: judged > 0 ? correct / judged : 0
     };
   }, [rows]);
 
@@ -346,6 +371,18 @@ export function CatalogPage(): JSX.Element {
         // 考点专项以「练会这个考点」为目标，不做避重（否则小考点会抽不到题）
         excludeRecentDays: 0
       });
+      if (res.warnings.length > 0) {
+        const proceed = await confirmDialog({
+          title: '组卷提示',
+          message: `${res.warnings.join('\n')}\n\n是否仍按当前结果开始练习？`,
+          confirmText: '开始练习',
+          cancelText: '返回调整'
+        });
+        if (!proceed) {
+          await invoke('session:delete', { ids: [res.sessionId] }).catch(() => undefined);
+          return;
+        }
+      }
       setDialogRow(null);
       navigate(`/practice/${res.sessionId}`);
     } catch (e) {
@@ -675,7 +712,16 @@ export function CatalogPage(): JSX.Element {
           </div>
         )}
         {alignMessage !== null && (
-          <p className="mt-2 text-xs text-emerald-600 dark:text-emerald-400">{alignMessage}</p>
+          <p
+            role={alignMessageTone === 'error' ? 'alert' : 'status'}
+            className={`mt-2 text-xs ${
+              alignMessageTone === 'error'
+                ? 'text-red-600 dark:text-red-400'
+                : 'text-emerald-600 dark:text-emerald-400'
+            }`}
+          >
+            {alignMessage}
+          </p>
         )}
 
         <ul className="mt-3 columns-2 gap-6 lg:columns-3">

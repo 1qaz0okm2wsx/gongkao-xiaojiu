@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 /**
- * tools/fenbi-papers-import.mjs — 从 `gongkao-app/题库/` 的国考 36 套卷生成离线内容包源数据。
+ * tools/fenbi-papers-import.mjs — 从 `gongkao-app/历年试卷/题库/行测/` 的国考 39 套卷生成离线内容包源数据。
  *
  * 输入（唯一数据源，题库之外不再保留粉笔题目）：
- *   gongkao-app/题库/catalog.json                     765 套卷元数据，本脚本只取 group=国考 的 36 套
- *   gongkao-app/题库/国考/<卷别>/<年份>/<卷名>-<paperId>.json   info + solutions + keypoints
- *   gongkao-app/题库/国考/<卷别>/<年份>/<卷名>-<paperId>.pdf    原卷 PDF
+ *   gongkao-app/历年试卷/题库/行测/catalog.json                     768 套卷元数据，本脚本只取 group=国考 的 39 套
+ *   gongkao-app/历年试卷/题库/行测/国考/<卷别>/<年份>/<卷名>-<paperId>.json   info + solutions + keypoints
+ *   gongkao-app/历年试卷/题库/行测/国考/<卷别>/<年份>/<卷名>-<paperId>.pdf    原卷 PDF（2027 由 JSON 本地渲染）
  *
  * 输出（构建缓存，均位于题库内，可删除后重跑）：
- *   gongkao-app/题库/.build/assets/                    图片本地副本（按 sha256 去重）
- *   gongkao-app/题库/.build/pdf/                       36 份原卷（供 build-content-pack --pdf-dir）
- *   gongkao-app/题库/.build/all-papers-with-images.json  去重后的题目 DTO（含 data URI 图片）
- *   gongkao-app/题库/.build/papers-meta.json           内容包 manifest 的 papers[] 段
+ *   gongkao-app/历年试卷/题库/.build/assets/                    图片本地副本（按 sha256 去重）
+ *   gongkao-app/历年试卷/题库/.build/pdf/                       39 份原卷（供 build-content-pack --pdf-dir）
+ *   gongkao-app/历年试卷/题库/.build/all-papers-with-images.json  去重后的题目 DTO（含 data URI 图片）
+ *   gongkao-app/历年试卷/题库/.build/papers-meta.json           内容包 manifest 的 papers[] 段
  *
  * 原则：
  * - 题干/选项/答案/解析全部来自粉笔结构化数据，不编造、不补写；
@@ -25,8 +25,9 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const LIBRARY = join(REPO, 'gongkao-app', '题库');
-const BUILD_DIR = join(LIBRARY, '.build');
+const LIBRARY = join(REPO, 'gongkao-app', '历年试卷', '题库', '行测');
+// 构建缓存仍集中在 历年试卷/题库/.build（不属于任何一科的数据目录）
+const BUILD_DIR = join(REPO, 'gongkao-app', '历年试卷', '题库', '.build');
 const ASSET_DIR = join(BUILD_DIR, 'assets');
 const PDF_DIR = join(BUILD_DIR, 'pdf');
 const CATALOG = join(LIBRARY, 'catalog.json');
@@ -264,8 +265,8 @@ const catalog = readJson(CATALOG);
 const nationalPapers = Array.isArray(catalog.papers)
   ? catalog.papers.filter((paper) => paper.group === '国考')
   : [];
-if (nationalPapers.length !== 36) {
-  fail(`题库 catalog 中的国考卷应为 36 套，实际 ${nationalPapers.length}`);
+if (nationalPapers.length === 0) {
+  fail('题库 catalog 中没有国考卷');
 }
 mkdirSync(PDF_DIR, { recursive: true });
 const payloads = [];

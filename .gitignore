@@ -15,7 +15,11 @@ builder-debug.yml
 *.blockmap
 
 # 题库派生缓存（图片副本 / DTO / 内容包 manifest 段，可由 tools/fenbi-papers-import.mjs 重建）
-gongkao-app/题库/.build/
+gongkao-app/历年试卷/题库/.build/
+
+# 申论题库原始数据（约 730MB，保留本地按需使用，不入库）
+gongkao-app/历年试卷/题库/申论/
+gongkao-app/历年试卷/题库答案及解析/申论/
 
 # ===== 安装包 / 可执行二进制 =====
 *.exe

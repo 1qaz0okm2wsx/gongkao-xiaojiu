@@ -5,7 +5,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@renderer/lib/ipc';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
+import { confirmDialog } from '@renderer/components/common/confirm';
 import { QuestionPreviewDialog } from '@renderer/components/common/QuestionPreviewDialog';
+import { ReportTabs } from '@renderer/components/report/ReportTabs';
 import type { Note, NoteSummary, NoteTargetType } from '@shared/types';
 import { Download, Eye, FilePlus2, Pencil, Search, Trash2 } from 'lucide-react';
 import { EditorContent, useEditor } from '@tiptap/react';
@@ -55,9 +57,14 @@ export function NotesPage(): JSX.Element {
   const [message, setMessage] = useState<string | null>(null);
   const [previewQuestionId, setPreviewQuestionId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
+  const [saving, setSaving] = useState(false);
+  const loadSeqRef = useRef(0);
+  /** 编辑器代次：打开/新建/删除笔记后，旧的保存响应不能改写当前编辑器 */
+  const editorEpochRef = useRef(0);
 
   const load = useCallback(
     async (targetPage: number): Promise<void> => {
+      const seq = ++loadSeqRef.current;
       try {
         setError(null);
         const res = await invoke('notes:list', {
@@ -68,11 +75,12 @@ export function NotesPage(): JSX.Element {
             keyword: keyword === '' ? undefined : keyword
           }
         });
+        if (seq !== loadSeqRef.current) return;
         setItems(res.items);
         setTotal(res.total);
         setPage(targetPage);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (seq === loadSeqRef.current) setError(e instanceof Error ? e.message : String(e));
       }
     },
     [keyword, targetType]
@@ -83,20 +91,25 @@ export function NotesPage(): JSX.Element {
   }, [load]);
 
   const openNote = async (id: string): Promise<void> => {
+    const epoch = ++editorEpochRef.current;
     try {
       const res = await invoke('notes:get', { id });
+      // 用户可能又点了另一篇：慢响应不能覆盖后打开的内容
+      if (epoch !== editorEpochRef.current) return;
       setCurrent(res.note);
       setTitle(res.note.title);
       setContent(res.note.contentMarkdown);
       setContentJson(res.note.contentJson);
       setTab('markdown');
     } catch (e) {
+      if (epoch !== editorEpochRef.current) return;
       setError(`笔记已不存在（可能被清理）：${e instanceof Error ? e.message : String(e)}`);
       await load(page).catch(() => undefined);
     }
   };
 
   const newNote = (): void => {
+    editorEpochRef.current += 1;
     setCurrent(null);
     setTitle('');
     setContent('');
@@ -105,25 +118,64 @@ export function NotesPage(): JSX.Element {
   };
 
   const save = async (): Promise<void> => {
+    if (saving) return;
+    setSaving(true);
+    // 保存期间允许用户切换笔记，但响应回来时代次已变，绝不能用旧载荷改写新编辑器
+    // （旧实现 setCurrent(prev => ...) 会把 A 的 id 与 B 的目标字段合成，后续保存把 A 改挂到 B）。
+    const epoch = editorEpochRef.current;
+    const savedNoteId = current?.id ?? null;
+    const targetType = current?.targetType ?? 'free';
+    const targetId = current?.targetId ?? undefined;
+    const createdAt = current?.createdAt;
     try {
-      await invoke('notes:save', {
-        id: current?.id,
-        targetType: current?.targetType ?? 'free',
-        targetId: current?.targetId ?? undefined,
+      const res = await invoke('notes:save', {
+        id: savedNoteId ?? undefined,
+        targetType,
+        targetId,
         title,
         contentMarkdown: content,
         contentJson: contentJson ?? undefined
       });
+      if (epoch !== editorEpochRef.current) {
+        setMessage('已保存（当前已切换到其他笔记）');
+        return;
+      }
+      // 新建笔记第一次保存后必须回填 id：否则 current 永远是 null，
+      // 再点保存会不断插入新笔记（每次都是「新建」）。
+      const now = Date.now();
+      setCurrent({
+        id: res.id,
+        targetType,
+        targetId: targetId ?? null,
+        title,
+        contentMarkdown: content,
+        contentJson: contentJson ?? null,
+        createdAt: createdAt ?? now,
+        updatedAt: now
+      });
       setMessage('已保存 ✓');
       await load(page);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (epoch === editorEpochRef.current) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    } finally {
+      setSaving(false);
     }
   };
 
   const remove = async (id: string): Promise<void> => {
     // 笔记删除无回收站，误删不可恢复，加确认
-    if (!window.confirm('删除该笔记？（不可恢复）')) return;
+    if (
+      !(await confirmDialog({
+        title: '确认删除',
+        message: '删除该笔记？（不可恢复）',
+        confirmText: '删除',
+        danger: true
+      }))
+    ) {
+      return;
+    }
     try {
       await invoke('notes:delete', { ids: [id] });
       if (current?.id === id) newNote();
@@ -162,7 +214,12 @@ export function NotesPage(): JSX.Element {
   const totalPages = Math.max(1, Math.ceil(total / 20));
 
   return (
-    <div className="flex h-full min-h-0">
+    <div className="flex h-full min-h-0 flex-col">
+      {/* 学习报告一级页签：笔记属于「用户报告」体系，不再占用左侧主导航 */}
+      <div className="shrink-0 bg-white px-4 pt-3 dark:bg-slate-800">
+        <ReportTabs active="notes" />
+      </div>
+      <div className="flex min-h-0 flex-1">
       {/* 列表 */}
       <div className="flex w-80 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
         <div className="space-y-2 border-b border-slate-200 p-3 dark:border-slate-700">
@@ -171,6 +228,7 @@ export function NotesPage(): JSX.Element {
             <input
               className="input w-full pl-7"
               placeholder="全文搜索（FTS5）"
+              maxLength={200}
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
             />
@@ -267,8 +325,13 @@ export function NotesPage(): JSX.Element {
             <Eye size={12} className="mr-1" /> 富文本（TipTap）
           </button>
           <div className="ml-auto flex gap-2">
-            <button type="button" className="btn-outline py-1 text-xs" onClick={() => void save()}>
-              保存
+            <button
+              type="button"
+              className="btn-outline py-1 text-xs"
+              disabled={saving}
+              onClick={() => void save()}
+            >
+              {saving ? '保存中…' : '保存'}
             </button>
           </div>
         </div>
@@ -279,7 +342,11 @@ export function NotesPage(): JSX.Element {
               className="input h-full min-h-[300px] w-full font-mono"
               placeholder="Markdown 笔记…"
               value={content}
-              onChange={(e) => setContent(e.target.value)}
+              onChange={(e) => {
+                setContent(e.target.value);
+                // 手改 Markdown 后旧 TipTap JSON 已不对应，保存前清掉避免双份内容不一致
+                setContentJson(null);
+              }}
             />
           ) : (
             <div className="h-full overflow-auto">
@@ -301,6 +368,7 @@ export function NotesPage(): JSX.Element {
             <MarkdownView content={content} onQuestionLink={setPreviewQuestionId} />
           </div>
         )}
+      </div>
       </div>
 
       {previewQuestionId !== null && (

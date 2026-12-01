@@ -17,6 +17,7 @@ import type {
   ComposeConfig,
   ComposeResult,
   ContentImportResult,
+  ContentPackPaper,
   ContentProgress,
   ContentRepoConfigView,
   DedupeGroup,
@@ -75,6 +76,8 @@ import type {
 /** 考点对齐建议视图（与 services/taxonomyService 的 AlignmentSuggestion 同形） */
 export interface AlignmentSuggestion {
   current: string;
+  /** 该名称当前所属模块（跨模块对齐必须用它定位源题） */
+  currentModule: ExamModule;
   questionCount: number;
   suggestedPath: string[] | null;
   suggestedModule: ExamModule | null;
@@ -92,6 +95,8 @@ export interface TaxonomyEntryView {
 
 export interface ListQuestionsReq extends PageReq {
   filters: {
+    /** topic=只含专题题库（排除历年试卷题）；paper=只看试卷题；all/缺省=全部 */
+    scope?: 'topic' | 'paper' | 'all' | undefined;
     modules?: string[] | undefined;
     types?: string[] | undefined;
     difficultyMin?: number | undefined;
@@ -175,6 +180,8 @@ export interface SessionGetRes {
   session: PracticeSession;
   questions: Question[];
   records: AnswerRecordView[];
+  /** 每题全局收藏/存疑状态，不因新会话没有该 session 的记录而丢失 */
+  flags: Record<string, { favorite: boolean; uncertain: boolean }>;
 }
 
 /** 会话聚合计数（轻量：只回计数与状态，不带题目与作答记录） */
@@ -182,6 +189,8 @@ export interface SessionSummaryRes {
   sessionId: string;
   answeredCount: number;
   correctCount: number;
+  /** 有客观判分的作答数（得分分母） */
+  judgedCount: number;
   totalQuestions: number;
   finishedAt: number | null;
 }
@@ -319,7 +328,14 @@ export interface IpcContract {
   /* 练习会话 */
   'session:start': { req: SessionStartReq; res: { sessionId: string; startedAt: number } };
   'session:saveAnswer': { req: SaveAnswerReq; res: SaveAnswerRes };
-  'session:finish': { req: { sessionId: string }; res: SessionFinishRes };
+  'session:finish': {
+    req: {
+      sessionId: string;
+      /** 渲染层累计的暂停时长（毫秒）：总用时扣除暂停段，与做题页计时器口径一致 */
+      pausedTotalMs?: number | undefined;
+    };
+    res: SessionFinishRes;
+  };
   'session:get': { req: { id: string }; res: SessionGetRes };
   'session:summary': { req: { id: string }; res: SessionSummaryRes };
   'session:list': { req: SessionListReq; res: PageRes<PracticeSessionSummary> };
@@ -330,7 +346,8 @@ export interface IpcContract {
   'paper:compose': { req: ComposeConfig; res: ComposeResult };
   'paper:composeAndStart': {
     req: ComposeConfig & { durationSeconds?: number | undefined; studyMode?: boolean | undefined };
-    res: { sessionId: string };
+    /** warnings：题量不足/避重/软上限等组卷警告，开卷前由界面展示 */
+    res: { sessionId: string; warnings: string[] };
   };
   'paper:wrongPool': { req: { limit: number }; res: { questionIds: string[] } };
   'paper:sources': { req: Record<string, never>; res: { sources: string[] } };
@@ -346,12 +363,12 @@ export interface IpcContract {
   /** 打开原卷 PDF（系统默认阅读器）；pdf 不存在时返回中文错误 */
   'paper:openPdf': { req: { paperId: string }; res: { opened: boolean; path: string | null; error: string | null } };
 
-  /* 地区源题库（项目内 题库/ 源 JSON/PDF，未导入时不可练习） */
+  /* 地区源题库（项目内 历年试卷/题库/ 源 JSON/PDF，未导入时不可练习） */
   'source:library': { req: Record<string, never>; res: SourceLibraryOverview };
   'source:setRoot': { req: { root: string }; res: SourceLibraryOverview };
   'source:pickRoot': { req: Record<string, never>; res: SourceLibraryOverview };
   /** 重建「粉笔题目 id -> 源 JSON」索引（回源修复用） */
-  'source:refreshIndex': { req: Record<string, never>; res: { indexed: number } };
+  'source:refreshIndex': { req: Record<string, never>; res: { indexed: number; errors?: string[] | undefined } };
   /** 导入指定源卷（按 catalog.paperId）；失败清单逐条返回 */
   'source:importPapers': {
     req: { paperIds: number[] };
@@ -414,7 +431,18 @@ export interface IpcContract {
   'taxonomy:alignSuggestions': { req: Record<string, never>; res: { suggestions: AlignmentSuggestion[] } };
   /** 批量把指定 subModule 改写为标准考点名（用户确认后执行） */
   'taxonomy:applyAlignment': {
-    req: { renames: Array<{ from: string; to: string; module: ExamModule }> };
+    req: {
+      renames: Array<{
+        from: string;
+        to: string;
+        /** 兼容旧调用：来源与目标模块相同 */
+        module?: ExamModule | undefined;
+        /** 源题当前模块（跨模块对齐时用于精确定位） */
+        fromModule?: ExamModule | undefined;
+        /** 目标模块（缺省 = 源模块） */
+        toModule?: ExamModule | undefined;
+      }>;
+    };
     res: { updated: number };
   };
   /** 某模块的标准考点清单（含层级，供选择器/参考展示） */
@@ -425,7 +453,13 @@ export interface IpcContract {
   'ai:setConfig': { req: SaveAiConfigReq; res: OkRes };
   'ai:diagnose': { req: { days?: number | undefined }; res: AiDiagnoseRes };
   'ai:explainQuestion': {
-    req: { questionId: string; userAnswer: string | readonly string[] | null; isCorrect: boolean | null };
+    req: {
+      questionId: string;
+      /** 当前练习会话：二刷未提交的新答案优先于历史会话旧答案 */
+      sessionId?: string | undefined;
+      userAnswer: string | readonly string[] | null;
+      isCorrect: boolean | null;
+    };
     res: AiExplainRes;
   };
   'ai:analysisHistory': { req: PageReq; res: PageRes<AiAnalysisRecordView> };
@@ -467,16 +501,24 @@ export interface IpcContract {
   'app:openDataDir': { req: Record<string, never>; res: OkRes };
   'dialog:openFile': { req: OpenFileReq; res: OpenFileRes };
   'app:info': { req: Record<string, never>; res: { info: AppInfo } };
+  /** 播放系统提示音（后台导入完成等非阻塞提醒） */
+  'app:beep': { req: Record<string, never>; res: OkRes };
 
   /* 题库内容包 / 数据库恢复 */
   /** 启动门禁：数据库健康状态 + 内置内容包/仓库配置概览 */
   'content:status': { req: Record<string, never>; res: { status: RecoveryStatus } };
   /** 校验并导入内置内容包（幂等；已导入的版本会跳过） */
-  'content:ensureBundled': { req: Record<string, never>; res: { result: ContentImportResult | null } };
+  'content:ensureBundled': {
+    req: Record<string, never>;
+    res: { result: ContentImportResult | null; results?: ContentImportResult[] | undefined };
+  };
   /** 选择一个内容包目录（manifest.json 所在目录）并导入 */
   'content:pickPack': { req: Record<string, never>; res: { result: ContentImportResult | null } };
   /** 恢复：数据库不可用时隔离旧库并用内置内容包重建题库；健康时仅补齐缺失题目 */
-  'content:restoreFromBundle': { req: Record<string, never>; res: { result: ContentImportResult } };
+  'content:restoreFromBundle': {
+    req: Record<string, never>;
+    res: { result: ContentImportResult; results?: ContentImportResult[] | undefined };
+  };
   /** GitHub 私有仓库配置（令牌加密、只写不读） */
   'content:repoConfigGet': { req: Record<string, never>; res: { config: ContentRepoConfigView } };
   'content:repoConfigSet': { req: SaveContentRepoConfigReq; res: { config: ContentRepoConfigView } };
@@ -484,6 +526,13 @@ export interface IpcContract {
   'content:repoImport': { req: Record<string, never>; res: { result: ContentImportResult } };
   /** 取消正在进行的校验/下载/导入 */
   'content:cancel': { req: Record<string, never>; res: OkRes };
+  /** 申论历年试卷：直接读取内容包 JSON 的试卷目录（不要求先导入数据库） */
+  'shenlun:listPapers': { req: Record<string, never>; res: { papers: ContentPackPaper[] } };
+  /** 按需只导入一套申论卷（读取内容包 JSON 分片，写题目 + paper_questions） */
+  'shenlun:importPaper': {
+    req: { paperId: string };
+    res: { paperId: string; imported: number; skipped: number; total: number; questionCount: number };
+  };
   /** 恢复页专用：不依赖当前数据库连接，从本地备份文件恢复 */
   'recovery:restoreBackup': { req: Record<string, never>; res: { restored: boolean; dbPath: string | null } };
 }

@@ -21,5 +21,8 @@ describe('题目图片属性（与题型正交）', () => {
   it('历史 raw <img> 也计入，但不会与 data URI 重复计数', () => {
     expect(countQuestionImages({ stem: '<img src="https://example.com/a.png">' })).toBe(1);
     expect(countQuestionImages({ stem: '<img src="data:image/png;base64,abc">' })).toBe(1);
+    // 无引号写法也是 1 次，不能 data + raw 双计
+    expect(countQuestionImages({ stem: '<img src=data:image/png;base64,abc>' })).toBe(1);
+    expect(countQuestionImages({ stem: '<img src="data:image/png;base64,abc">\n![x](data:image/png;base64,abc)' })).toBe(2);
   });
 });

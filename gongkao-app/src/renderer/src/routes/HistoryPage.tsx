@@ -9,6 +9,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import { invoke } from '@renderer/lib/ipc';
+import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
+import { confirmDialog } from '@renderer/components/common/confirm';
+import { ReportTabs } from '@renderer/components/report/ReportTabs';
 import type { PracticeSessionSummary } from '@shared/types';
 
 const PAGE_SIZE = 20;
@@ -119,6 +122,15 @@ export function HistoryPage(): JSX.Element {
     void load(page);
   }, [load, page]);
 
+  useReloadOnContentChange(() => load(page));
+
+  // 删除成功后必须用「最新一次渲染」的筛选条件重载：removeSessions 的闭包可能是
+  // 用户点删除那一刻的旧筛选，若期间切换了类型/时间，旧筛选结果会覆盖新筛选。
+  const loadRef = useRef(load);
+  useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+
   /** 筛选变化：回到第 1 页并清空已选（effect 会按新筛选重新拉取） */
   const changeKindFilter = (value: SessionKindFilter): void => {
     if (value === kindFilter) return;
@@ -137,6 +149,10 @@ export function HistoryPage(): JSX.Element {
   const isFiltered = kindFilter !== 'all' || timeFilter !== 'all';
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  // 删除/筛选后总数变短时，把页码夹回最后一页，避免落在空页
+  useEffect(() => {
+    setPage((prev) => Math.min(prev, totalPages));
+  }, [totalPages]);
   const allSelected = items.length > 0 && items.every((s) => selected.has(s.id));
   const someSelected = items.some((s) => selected.has(s.id));
 
@@ -163,13 +179,22 @@ export function HistoryPage(): JSX.Element {
   /** 批量/单条共用删除逻辑：二次确认 → session:delete → 清空选择并重载当前页 */
   const removeSessions = async (ids: string[]): Promise<void> => {
     if (deleting || ids.length === 0) return;
-    if (!window.confirm(deleteConfirmMessage(ids.length))) return;
+    if (
+      !(await confirmDialog({
+        title: '确认删除',
+        message: deleteConfirmMessage(ids.length),
+        confirmText: '删除',
+        danger: true
+      }))
+    ) {
+      return;
+    }
     setDeleting(true);
     setError(null);
     try {
       await invoke('session:delete', { ids });
       setSelected(new Set());
-      await load(page);
+      await loadRef.current(page);
     } catch (e) {
       setError(`删除失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -179,9 +204,9 @@ export function HistoryPage(): JSX.Element {
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 p-6">
+      <ReportTabs active="history" />
       <header>
-        <h1 className="text-2xl font-bold">练习历史</h1>
-        <p className="mt-1 text-sm text-slate-500">共 {total} 场练习，按开始时间倒序。</p>
+        <p className="text-sm text-slate-500">共 {total} 场练习，按开始时间倒序。</p>
         {/* 粉笔式筛选行：类型 + 录入时间 */}
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           <span className="text-xs text-slate-400">类型</span>
@@ -286,10 +311,11 @@ export function HistoryPage(): JSX.Element {
           <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
             {items.map((s) => {
               const done = s.finishedAt !== null;
-              // 背题模式不判分、不写作答记录，得分列固定显示「—」
+              // 背题模式不判分、不写作答记录，得分列固定显示「—」；
+              // 纯主观（申论）场次没有客观判分，也显示「—」而不是 0 分。
               const score =
-                done && !s.studyMode && s.answeredCount > 0
-                  ? Math.round((s.correctCount / s.answeredCount) * 100)
+                done && !s.studyMode && s.judgedCount > 0
+                  ? Math.round((s.correctCount / s.judgedCount) * 100)
                   : null;
               const checked = selected.has(s.id);
               return (

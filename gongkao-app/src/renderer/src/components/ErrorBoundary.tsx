@@ -15,6 +15,8 @@ interface Props {
   children: ReactNode;
   /** 页面级模式：更紧凑的布局，且不占满整屏（留给外层侧边栏） */
   compact?: boolean;
+  /** 全屏路由（做题页）没有侧边栏：错误页提供回首页/历史的出口，避免用户被困住 */
+  showNav?: boolean;
 }
 
 interface State {
@@ -69,6 +71,16 @@ export class ErrorBoundary extends Component<Props, State> {
               重新加载应用
             </button>
           </div>
+          {this.props.showNav === true && (
+            <div className="flex gap-4 text-sm">
+              <a href="#/home" className="text-blue-600 underline dark:text-blue-400">
+                返回首页
+              </a>
+              <a href="#/history" className="text-blue-600 underline dark:text-blue-400">
+                练习历史
+              </a>
+            </div>
+          )}
         </div>
       );
     }

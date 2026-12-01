@@ -24,12 +24,11 @@ import {
   practiceSessions,
   questions,
   type AnswerRecordRow,
-  type PracticeSessionRow,
-  type QuestionRow
+  type PracticeSessionRow
 } from '@main/db/schema';
 import { gradeAnswer } from './grade';
 import { captureSessionEndSnapshot } from './goalService';
-import { refreshLatestOutcome } from './latestOutcome';
+import { refreshLatestOutcome, setLatestFlag } from './latestOutcome';
 import { rowToQuestion } from './questionService';
 import { ATTEMPTED_SQL, queryAll, queryOne } from '@main/db/sql';
 import { hasAnswerValue } from '@shared/text';
@@ -169,8 +168,19 @@ export function saveAnswer(
   if (session === undefined) throw new Error(`会话不存在: ${req.sessionId}`);
 
   // 背题模式硬防线：即使渲染层误调 saveAnswer，也绝不写入作答记录（不污染错题本 / 正确率 / 趋势）。
+  // 必须放在「已交卷」检查之前：背题会话交卷后仍可能触发自动保存，直接返回空结果即可。
   if (session.studyMode) {
     return { isCorrect: null, correctAnswer: question.correctAnswer, redoCount: 0 };
+  }
+
+  // 交卷后的迟到请求（自动保存、切题落盘、旧窗口重试）绝不能改写会话计数与统计快照。
+  if (session.finishedAt !== null) {
+    throw new Error('本次练习已交卷，不能再修改作答');
+  }
+  // 只允许写入本会话包含的题目：否则可给任意题制造一条「属于该会话」的隐藏作答记录，
+  // 污染正确率/错题本，且该记录永远不会出现在会话题目列表里。
+  if (!Array.isArray(session.questionIds) || !session.questionIds.includes(req.questionId)) {
+    throw new Error('题目不属于本次练习会话');
   }
 
   // 未作答（仅浏览后切走 / 空提交）：不判分、不存答案，只记录用时与标记。
@@ -195,60 +205,83 @@ export function saveAnswer(
     [req.questionId, req.sessionId]
   );
 
-  const existing = ctx.orm
-    .select()
-    .from(answerRecords)
-    .where(
-      and(eq(answerRecords.sessionId, req.sessionId), eq(answerRecords.questionId, req.questionId))
-    )
-    .all();
+  // 兼容直接调用服务层的旧路径 / 测试：普通保存若带 true，也同步到全局收藏/存疑表；
+  // 渲染层的浏览保存带 false 且无 Changed 标记，不会覆盖全局状态。
+  const favoriteChanged = req.favoriteChanged === true || (req.favoriteChanged === undefined && req.markedFavorite);
+  const uncertainChanged = req.uncertainChanged === true || (req.uncertainChanged === undefined && req.markedUncertain);
+  const result = ctx.raw.transaction(() => {
+    const existing = ctx.orm
+      .select()
+      .from(answerRecords)
+      .where(
+        and(eq(answerRecords.sessionId, req.sessionId), eq(answerRecords.questionId, req.questionId))
+      )
+      .all();
 
-  if (existing[0] !== undefined) {
-    ctx.orm
-      .update(answerRecords)
-      .set({
-        userAnswer: userAnswerForDb,
-        isCorrect,
-        timeSpentSeconds: req.timeSpentSeconds,
-        errorReasonTag: req.errorReasonTag,
-        markedUncertain: req.markedUncertain,
-        markedFavorite: req.markedFavorite,
-        redoCount: redoRow?.c ?? 0,
-        lastRedoAt: (redoRow?.c ?? 0) > 0 ? now : null,
-        answeredAt: now
-      })
-      .where(eq(answerRecords.id, existing[0].id))
-      .run();
-  } else {
-    ctx.orm
-      .insert(answerRecords)
-      .values({
-        id: randomUUID(),
-        sessionId: req.sessionId,
-        questionId: req.questionId,
-        userAnswer: userAnswerForDb ?? undefined,
-        isCorrect,
-        timeSpentSeconds: req.timeSpentSeconds,
-        errorReasonTag: req.errorReasonTag,
-        markedUncertain: req.markedUncertain,
-        markedFavorite: req.markedFavorite,
-        redoCount: redoRow?.c ?? 0,
-        lastRedoAt: (redoRow?.c ?? 0) > 0 ? now : null,
-        answeredAt: now
-      })
-      .run();
-  }
+    if (existing[0] !== undefined) {
+      ctx.orm
+        .update(answerRecords)
+        .set(
+          attempted
+            ? {
+                userAnswer: userAnswerForDb,
+                isCorrect,
+                timeSpentSeconds: req.timeSpentSeconds,
+                errorReasonTag:
+                  req.errorReasonTag === undefined ? existing[0].errorReasonTag : req.errorReasonTag,
+                markedUncertain: req.markedUncertain,
+                markedFavorite: req.markedFavorite,
+                redoCount: redoRow?.c ?? 0,
+                lastRedoAt: (redoRow?.c ?? 0) > 0 ? now : null,
+                answeredAt: now
+              }
+            : {
+                // 仅浏览/切换标记：保留已提交答案、判分与原有作答时间，只更新时间与标记。
+                timeSpentSeconds: Math.max(existing[0].timeSpentSeconds, req.timeSpentSeconds),
+                errorReasonTag:
+                  req.errorReasonTag === undefined ? existing[0].errorReasonTag : req.errorReasonTag,
+                markedUncertain: req.markedUncertain,
+                markedFavorite: req.markedFavorite
+              }
+        )
+        .where(eq(answerRecords.id, existing[0].id))
+        .run();
+    } else {
+      ctx.orm
+        .insert(answerRecords)
+        .values({
+          id: randomUUID(),
+          sessionId: req.sessionId,
+          questionId: req.questionId,
+          userAnswer: userAnswerForDb ?? undefined,
+          isCorrect,
+          timeSpentSeconds: req.timeSpentSeconds,
+          errorReasonTag: req.errorReasonTag,
+          markedUncertain: req.markedUncertain,
+          markedFavorite: req.markedFavorite,
+          redoCount: redoRow?.c ?? 0,
+          lastRedoAt: (redoRow?.c ?? 0) > 0 ? now : null,
+          answeredAt: now
+        })
+        .run();
+    }
 
-  syncSessionCounts(ctx, req.sessionId);
-  // 同步「每题最近一次作答」物化表（与写入同事务语义：saveAnswer 由 handler 直接调用，未包事务，
-  // 这里紧随记录写入执行；失败会让整个调用抛出，避免物化表与真实记录长期不一致）
-  refreshLatestOutcome(ctx, req.questionId);
-
-  return {
-    isCorrect,
-    correctAnswer: question.correctAnswer,
-    redoCount: redoRow?.c ?? 0
-  };
+    if (favoriteChanged) {
+      setLatestFlag(ctx, req.questionId, 'favorite', req.markedFavorite);
+    }
+    if (uncertainChanged) {
+      setLatestFlag(ctx, req.questionId, 'uncertain', req.markedUncertain);
+    }
+    syncSessionCounts(ctx, req.sessionId);
+    // 记录、会话计数、每题最近作答、每题收藏/存疑状态全部在同一事务内提交或回滚。
+    refreshLatestOutcome(ctx, req.questionId);
+    return {
+      isCorrect,
+      correctAnswer: question.correctAnswer,
+      redoCount: redoRow?.c ?? 0
+    };
+  })();
+  return result;
 }
 
 /** 重算并同步会话的 answered/correct 计数（已作答口径见 ATTEMPTED_SQL） */
@@ -269,8 +302,35 @@ function syncSessionCounts(ctx: DbContext, sessionId: string): void {
     .run();
 }
 
+interface SessionAnswerCounts {
+  answered: number;
+  correct: number;
+  /** 有客观判分的作答数（主观题 is_correct 为 NULL，不计入得分分母） */
+  judged: number;
+}
+
+function countSessionAnswers(ctx: DbContext, sessionId: string): SessionAnswerCounts {
+  const agg = queryOne<{ answered: number; correct: number; judged: number }>(
+    ctx.raw,
+    `SELECT COUNT(*) AS answered,
+            COALESCE(SUM(is_correct), 0) AS correct,
+            COALESCE(SUM(CASE WHEN is_correct IS NOT NULL THEN 1 ELSE 0 END), 0) AS judged
+     FROM answer_records WHERE session_id = ? AND ${ATTEMPTED_SQL}`,
+    [sessionId]
+  );
+  return {
+    answered: agg?.answered ?? 0,
+    correct: agg?.correct ?? 0,
+    judged: agg?.judged ?? 0
+  };
+}
+
 /** 交卷：主进程时间校正总用时；同时写入一行统计快照（预测分趋势图数据源） */
-export function finishSession(ctx: DbContext, sessionId: string): SessionFinishRes {
+export function finishSession(
+  ctx: DbContext,
+  sessionId: string,
+  pausedTotalMs = 0
+): SessionFinishRes {
   const rows = ctx.orm
     .select()
     .from(practiceSessions)
@@ -281,68 +341,88 @@ export function finishSession(ctx: DbContext, sessionId: string): SessionFinishR
 
   // 幂等：重复交卷（渲染层重试 / 二次调用）直接返回已落库的计数，不再写第二条快照。
   if (session.finishedAt !== null) {
+    const counts = countSessionAnswers(ctx, sessionId);
+    // 旧版本可能在「快照失败被吞掉」后留下已交卷但无快照的会话；这里补写一次。
+    if (!session.studyMode && counts.judged > 0) {
+      backfillSnapshotIfMissing(ctx, sessionId, counts);
+    }
     return {
       sessionId,
       totalQuestions: session.totalQuestions,
       answeredCount: session.answeredCount,
       correctCount: session.correctCount,
+      judgedCount: counts.judged,
       totalTimeSeconds: session.totalTimeSeconds
     };
   }
 
   const now = Date.now();
-  const serverElapsed = Math.max(0, Math.round((now - session.startedAt) / 1000));
+  const wallElapsedMs = Math.max(0, now - session.startedAt);
+  // 暂停期间计时停走：总用时扣除渲染层累计的暂停时长（不能超过墙钟总时长）。
+  const pausedMs = Math.max(0, Math.min(wallElapsedMs, Math.round(pausedTotalMs)));
+  const serverElapsed = Math.max(0, Math.round((wallElapsedMs - pausedMs) / 1000));
   // 背题模式不计时：浏览墙钟时间不写入 total_time_seconds（历史页显示「—」）
   const effectiveElapsed = session.studyMode ? 0 : serverElapsed;
 
-  syncSessionCounts(ctx, sessionId);
-  const agg = queryOne<{ answered: number; correct: number }>(
-    ctx.raw,
-    `SELECT COUNT(*) AS answered, COALESCE(SUM(is_correct), 0) AS correct
-     FROM answer_records WHERE session_id = ? AND ${ATTEMPTED_SQL}`,
-    [sessionId]
-  );
-
-  const answeredCount = agg?.answered ?? 0;
-  const correctCount = agg?.correct ?? 0;
-
-  ctx.orm
-    .update(practiceSessions)
-    .set({
-      finishedAt: now,
-      totalTimeSeconds: effectiveElapsed,
-      answeredCount,
-      correctCount
-    })
-    .where(eq(practiceSessions.id, sessionId))
-    .run();
-
-  // 写入交卷统计快照（失败不阻断交卷：快照是增强数据，可后续补齐）
-  // - 背题模式不产生作答数据，写入快照会把 0 分混入预测分趋势，必须跳过；
-  // - 一题未答的空会话也不写快照（否则趋势里会出现 0 分点）。
-  if (!session.studyMode && answeredCount > 0) {
-    try {
-      const sessionScore = Math.round((correctCount / answeredCount) * 100);
+  // 会话终态、计数与统计快照必须同一事务：旧实现先提交 finished_at 再单独写快照并吞异常，
+  // 快照失败后重复交卷直接返回，预测分趋势会永久缺一个点。
+  ctx.raw.transaction(() => {
+    const counts = countSessionAnswers(ctx, sessionId);
+    ctx.orm
+      .update(practiceSessions)
+      .set({
+        finishedAt: now,
+        totalTimeSeconds: effectiveElapsed,
+        answeredCount: counts.answered,
+        correctCount: counts.correct
+      })
+      .where(eq(practiceSessions.id, sessionId))
+      .run();
+    // - 背题模式不产生作答数据，写入快照会把 0 分混入预测分趋势，必须跳过；
+    // - 一题未答 / 纯主观（申论）场次没有客观判分，也不能写 0 分快照。
+    if (!session.studyMode && counts.judged > 0) {
+      const sessionScore = Math.round((counts.correct / counts.judged) * 100);
       captureSessionEndSnapshot(ctx, sessionId, sessionScore);
-    } catch (error) {
-      console.warn('[db] 交卷快照写入失败（不影响交卷）:', error);
     }
-  }
+  })();
 
+  const finalCounts = countSessionAnswers(ctx, sessionId);
   return {
     sessionId,
     totalQuestions: session.totalQuestions,
-    answeredCount,
-    correctCount,
+    answeredCount: finalCounts.answered,
+    correctCount: finalCounts.correct,
+    judgedCount: finalCounts.judged,
     totalTimeSeconds: effectiveElapsed
   };
+}
+
+/** 已交卷但缺少统计快照时补写（历史数据修复）。 */
+function backfillSnapshotIfMissing(
+  ctx: DbContext,
+  sessionId: string,
+  counts: SessionAnswerCounts
+): void {
+  const existing = queryOne<{ c: number }>(
+    ctx.raw,
+    'SELECT COUNT(*) AS c FROM stats_snapshots WHERE session_id = ?',
+    [sessionId]
+  );
+  if ((existing?.c ?? 0) > 0) return;
+  const sessionScore = Math.round((counts.correct / counts.judged) * 100);
+  captureSessionEndSnapshot(ctx, sessionId, sessionScore);
 }
 
 /** 获取会话（含按出题顺序排列的题目与作答记录） */
 export function getSession(
   ctx: DbContext,
   id: string
-): { session: PracticeSession; questions: Question[]; records: ReturnType<typeof recordRowToView>[] } | null {
+): {
+  session: PracticeSession;
+  questions: Question[];
+  records: ReturnType<typeof recordRowToView>[];
+  flags: Record<string, { favorite: boolean; uncertain: boolean }>;
+} | null {
   const rows = ctx.orm.select().from(practiceSessions).where(eq(practiceSessions.id, id)).all();
   const session = rows[0];
   if (session === undefined) return null;
@@ -365,10 +445,26 @@ export function getSession(
     .where(eq(answerRecords.sessionId, id))
     .all();
 
+  const flagRows = ids.length > 0
+    ? queryAll<{ question_id: string; marked_favorite: number; marked_uncertain: number }>(
+        ctx.raw,
+        `SELECT question_id, marked_favorite, marked_uncertain FROM question_latest_flags
+         WHERE question_id IN (${ids.map(() => '?').join(',')})`,
+        ids
+      )
+    : [];
+  const flags: Record<string, { favorite: boolean; uncertain: boolean }> = {};
+  for (const row of flagRows) {
+    flags[row.question_id] = {
+      favorite: row.marked_favorite === 1,
+      uncertain: row.marked_uncertain === 1
+    };
+  }
   return {
     session: sessionRowToDomain(session),
     questions: orderedQuestions,
-    records: recordRows.map(recordRowToView)
+    records: recordRows.map(recordRowToView),
+    flags
   };
 }
 
@@ -380,6 +476,7 @@ export function getSessionSummary(
   sessionId: string;
   answeredCount: number;
   correctCount: number;
+  judgedCount: number;
   totalQuestions: number;
   finishedAt: number | null;
 } {
@@ -390,10 +487,12 @@ export function getSessionSummary(
     .all();
   const session = rows[0];
   if (session === undefined) throw new Error(`会话不存在: ${id}`);
+  const counts = countSessionAnswers(ctx, id);
   return {
     sessionId: session.id,
     answeredCount: session.answeredCount,
     correctCount: session.correctCount,
+    judgedCount: counts.judged,
     totalQuestions: session.totalQuestions,
     finishedAt: session.finishedAt ?? null
   };
@@ -446,12 +545,15 @@ export function listSessions(
     total_questions: number;
     answered_count: number;
     correct_count: number;
+    judged_count: number;
     total_time_seconds: number;
     study_mode: number;
   }>(
     ctx.raw,
     `SELECT id, mode, title, started_at, finished_at, total_questions, answered_count,
-            correct_count, total_time_seconds, study_mode
+            correct_count, total_time_seconds, study_mode,
+            (SELECT COUNT(*) FROM answer_records ar
+              WHERE ar.session_id = practice_sessions.id AND ar.is_correct IS NOT NULL) AS judged_count
      FROM practice_sessions ${where}
      ORDER BY started_at DESC
      LIMIT ? OFFSET ?`,
@@ -466,6 +568,7 @@ export function listSessions(
     totalQuestions: r.total_questions,
     answeredCount: r.answered_count,
     correctCount: r.correct_count,
+    judgedCount: r.judged_count,
     totalTimeSeconds: r.total_time_seconds,
     studyMode: r.study_mode === 1
   }));
@@ -526,6 +629,8 @@ export function deleteSessions(ctx: DbContext, ids: readonly string[]): { delete
         )
         .run(...questionIds);
     }
+    // 收藏/存疑是每题全局状态，不随练习场次删除而撤销；这里只重算「最近一次作答」，
+    // 避免把用户在其他会话点过的星标/存疑标记一起清掉。删题时才由 dropLatestOutcomes 清理。
     for (const row of affected) refreshLatestOutcome(ctx, row.question_id);
   });
   run();
@@ -564,8 +669,21 @@ export function startSessionFromIds(
   return startSession(ctx, { mode, title, questionIds, paperConfig, durationSeconds, studyMode });
 }
 
+/** 组卷题目池的列投影（只取组卷需要的字段，绝不把含 base64 图片的题干/材料整行读进内存） */
+export interface ComposerQuestionRow {
+  id: string;
+  type: Question['type'];
+  module: Question['module'];
+  subModule: string;
+  difficulty: number;
+  source: string;
+  year: number | null;
+  hasImages: boolean;
+  region: string;
+}
+
 /** 题目行投影（供组卷 handler 构建题目池） */
-export function toComposerQuestions(rows: readonly QuestionRow[]): Array<{
+export function toComposerQuestions(rows: readonly ComposerQuestionRow[]): Array<{
   id: string;
   type: Question['type'];
   module: Question['module'];

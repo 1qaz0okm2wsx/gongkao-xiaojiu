@@ -32,7 +32,7 @@ import {
   SLOW_TIME_FACTOR
 } from '@shared/constants';
 import type { DbContext } from '@main/db/client';
-import { queryAll, queryOne } from '@main/db/sql';
+import { ATTEMPTED_SQL, queryAll, queryOne } from '@main/db/sql';
 import { mulberry32, seededShuffle } from './random';
 
 /* ============================== 纯函数（可单测） ============================== */
@@ -134,6 +134,7 @@ interface CountRow {
 interface SumRow {
   c: number;
   correct: number | null;
+  judged?: number | null;
 }
 
 interface AvgTimeRow {
@@ -310,64 +311,80 @@ export function subModuleHeatmap(ctx: DbContext, days: number | undefined): SubM
      GROUP BY module, sub_module`
   );
 
-  const cellMap = new Map<string, { answered: number; correct: number }>();
+  const byModule = new Map<string, Map<string, { answered: number; correct: number }>>();
+  const cell = (module: string, subModule: string): { answered: number; correct: number } => {
+    const group = byModule.get(module) ?? new Map<string, { answered: number; correct: number }>();
+    const item = group.get(subModule) ?? { answered: 0, correct: 0 };
+    group.set(subModule, item);
+    byModule.set(module, group);
+    return item;
+  };
   for (const r of aggRows) {
-    const key = `${r.module}::${r.sub_module}`;
-    cellMap.set(key, { answered: r.answered, correct: r.correct });
+    const item = cell(r.module, r.sub_module);
+    item.answered = r.answered;
+    item.correct = r.correct;
   }
-  for (const r of bankRows) {
-    const key = `${r.module}::${r.sub_module}`;
-    if (!cellMap.has(key)) cellMap.set(key, { answered: 0, correct: 0 });
-  }
-
-  const byModule = new Map<string, SubModuleHeatRow['cells']>();
-  for (const [key, value] of cellMap) {
-    const [module, subModule] = key.split('::');
-    if (module === undefined || subModule === undefined) continue;
-    const list = byModule.get(module) ?? [];
-    list.push({
-      subModule,
-      accuracy: value.answered > 0 ? value.correct / value.answered : 0,
-      answered: value.answered
-    });
-    byModule.set(module, list);
-  }
+  for (const r of bankRows) cell(r.module, r.sub_module);
 
   const rows: SubModuleHeatRow[] = [];
   for (const module of EXAM_MODULES) {
-    const cells = byModule.get(module);
-    if (cells === undefined) continue;
-    rows.push({ module, cells: cells.sort((a, b) => a.subModule.localeCompare(b.subModule)) });
+    const group = byModule.get(module);
+    if (group === undefined) continue;
+    const cells = [...group.entries()]
+      .map(([subModule, item]) => ({
+        subModule,
+        accuracy: item.answered > 0 ? item.correct / item.answered : 0,
+        answered: item.answered
+      }))
+      .sort((a, b) => a.subModule.localeCompare(b.subModule));
+    rows.push({ module, cells });
   }
   return rows;
 }
 
+/* ============================== 专题题库口径 ============================== */
+
+/**
+ * 专题题库 = 不属于任何历年试卷的题目。
+ * 历年试卷题目通过 paper_questions 关联，只在「历年试卷」整卷练习与试卷详情中可见，
+ * 不计入首页/考点目录的专项练习题量，也不进入专题组卷题池。
+ */
+const TOPIC_QUESTION_SQL = 'NOT EXISTS (SELECT 1 FROM paper_questions pq WHERE pq.question_id = q.id)';
+
 /** 首页总览 */
 export function overviewStats(ctx: DbContext): OverviewStats {
   const qCount = queryOne<CountRow>(ctx.raw, 'SELECT COUNT(*) AS c FROM questions');
+  const topicCount = queryOne<CountRow>(
+    ctx.raw,
+    `SELECT COUNT(*) AS c FROM questions q WHERE ${TOPIC_QUESTION_SQL}`
+  );
   // 背题会话不参与「练习场次」统计（背题只浏览、不判分，计入会让首页/趋势失真）
   const sCount = queryOne<CountRow>(
     ctx.raw,
     'SELECT COUNT(*) AS c FROM practice_sessions WHERE study_mode = 0'
   );
+  // 总作答包含主观题；正确率只以有客观判分的记录为分母，避免申论把分数拉低。
   const aAgg = queryOne<SumRow>(
     ctx.raw,
-    'SELECT COUNT(*) AS c, SUM(is_correct) AS correct FROM answer_records WHERE is_correct IS NOT NULL'
+    `SELECT COUNT(*) AS c,
+            COALESCE(SUM(CASE WHEN is_correct = 1 THEN 1 ELSE 0 END), 0) AS correct,
+            COALESCE(SUM(CASE WHEN is_correct IS NOT NULL THEN 1 ELSE 0 END), 0) AS judged
+     FROM answer_records WHERE ${ATTEMPTED_SQL}`
   );
   const recent = queryOne<CountRow>(
     ctx.raw,
-    'SELECT COUNT(*) AS c FROM answer_records WHERE answered_at >= ?',
+    `SELECT COUNT(*) AS c FROM answer_records WHERE answered_at >= ? AND ${ATTEMPTED_SQL}`,
     [Date.now() - 7 * DAY_MS]
   );
   const fav = queryOne<CountRow>(
     ctx.raw,
-    'SELECT COUNT(DISTINCT question_id) AS c FROM answer_records WHERE marked_favorite = 1'
+    'SELECT COUNT(*) AS c FROM question_latest_flags WHERE marked_favorite = 1'
   );
 
   const todayStart = startOfLocalDay(Date.now());
   const todayRows = queryOne<CountRow>(
     ctx.raw,
-    'SELECT COUNT(*) AS c FROM answer_records WHERE answered_at >= ?',
+    `SELECT COUNT(*) AS c FROM answer_records WHERE answered_at >= ? AND ${ATTEMPTED_SQL}`,
     [todayStart]
   );
   const todaySessions = queryOne<CountRow>(
@@ -387,16 +404,18 @@ export function overviewStats(ctx: DbContext): OverviewStats {
   const dayRows = queryAll<{ d: string }>(
     ctx.raw,
     `SELECT DISTINCT date(answered_at / 1000, 'unixepoch', 'localtime') AS d
-     FROM answer_records ORDER BY d DESC LIMIT 400`
+     FROM answer_records WHERE ${ATTEMPTED_SQL} ORDER BY d DESC LIMIT 400`
   );
 
   const answered = aAgg?.c ?? 0;
   const correct = aAgg?.correct ?? 0;
   return {
     totalQuestions: qCount?.c ?? 0,
+    topicQuestionCount: topicCount?.c ?? 0,
     totalSessions: sCount?.c ?? 0,
     totalAnswers: answered,
-    overallAccuracy: answered > 0 ? correct / answered : 0,
+    overallAccuracy:
+      (aAgg?.judged ?? 0) > 0 ? correct / (aAgg?.judged ?? 1) : 0,
     recent7DaysAnswers: recent?.c ?? 0,
     favoriteCount: fav?.c ?? 0,
     streakDays: computeStreak(
@@ -406,7 +425,8 @@ export function overviewStats(ctx: DbContext): OverviewStats {
     todayAnswers: todayRows?.c ?? 0,
     todaySessions: todaySessions?.c ?? 0,
     // 预测分：累计已答正确率 × 100（保留一位小数），与结果页 / 仪表盘同口径
-    scoreEstimate: answered > 0 ? Math.round((correct / answered) * 1000) / 10 : 0,
+    scoreEstimate:
+      (aAgg?.judged ?? 0) > 0 ? Math.round((correct / (aAgg?.judged ?? 1)) * 1000) / 10 : 0,
     wrongCount: wrong?.c ?? 0,
     noteCount: notes?.c ?? 0
   };
@@ -434,6 +454,8 @@ interface SourceSessionRow {
   source: string | null;
   answered: number;
   correct: number;
+  /** 有客观判分的作答数（主观题 is_correct 为 NULL，不计入得分） */
+  judged: number;
   finished: number | null;
   started: number;
 }
@@ -446,7 +468,10 @@ interface SourceSessionRow {
 export function paperSources(ctx: DbContext): PaperSourceSummary[] {
   const sessionRows = queryAll<SourceSessionRow>(
     ctx.raw,
-    `SELECT id, json_extract(paper_config, '$.config.source') AS source, answered_count AS answered, correct_count AS correct,
+    `SELECT id, json_extract(paper_config, '$.config.source') AS source,
+            answered_count AS answered, correct_count AS correct,
+            (SELECT COUNT(*) FROM answer_records ar
+              WHERE ar.session_id = practice_sessions.id AND ar.is_correct IS NOT NULL) AS judged,
             finished_at AS finished, started_at AS started
      FROM practice_sessions
      WHERE study_mode = 0
@@ -474,8 +499,9 @@ export function paperSources(ctx: DbContext): PaperSourceSummary[] {
     for (const session of sessions) {
       if (session.finished === null) continue;
       finishedAttempts += 1;
-      if (session.answered <= 0) continue;
-      const score = sessionScore(session.correct, session.answered);
+      // 得分只按客观判分题计算；纯主观（申论）场次不产生 0 分拉低最高分
+      if (session.judged <= 0) continue;
+      const score = sessionScore(session.correct, session.judged);
       best = best === null ? score : Math.max(best, score);
     }
     return {
@@ -661,7 +687,10 @@ export function knowledgeWhereSql(kind: KnowledgeKind, alias: string, filter?: K
     )`;
   }
   if (kind === 'favorite') {
-    return `EXISTS (SELECT 1 FROM answer_records ar WHERE ar.question_id = ${alias}.id AND ar.marked_favorite = 1${timeCond('ar.answered_at')})`;
+    return `${alias}.id IN (
+      SELECT qf.question_id FROM question_latest_flags qf
+      WHERE qf.marked_favorite = 1${timeCond('qf.favorite_at')}
+    )`;
   }
   return `EXISTS (SELECT 1 FROM notes n WHERE n.target_type = 'question' AND n.target_id = ${alias}.id${timeCond('n.updated_at')})`;
 }
@@ -762,10 +791,14 @@ export function subModuleStatus(
 export function subModuleCatalog(ctx: DbContext): SubModuleCatalogRow[] {
   const totalRows = queryAll<CatalogTotalRow>(
     ctx.raw,
-    'SELECT module AS module, sub_module AS sub_module, COUNT(*) AS total FROM questions GROUP BY module, sub_module'
+    `SELECT q.module AS module, q.sub_module AS sub_module, COUNT(*) AS total
+     FROM questions q
+     WHERE ${TOPIC_QUESTION_SQL}
+     GROUP BY q.module, q.sub_module`
   );
   // 每题进度走 question_latest_outcome 物化表（已按 ATTEMPTED_SQL 口径预筛「已作答」），
   // 重复刷题不会把进度刷超 100%；正确率只在有客观判分的题（judged）上计算。
+  // 专题进度只统计专题题：历年试卷里的作答不混入专项练习。
   const answeredRows = queryAll<CatalogAnsweredRow>(
     ctx.raw,
     `SELECT q.module AS module, q.sub_module AS sub_module,
@@ -775,6 +808,7 @@ export function subModuleCatalog(ctx: DbContext): SubModuleCatalogRow[] {
             MAX(qlo.answered_at) AS last
      FROM question_latest_outcome qlo
      JOIN questions q ON q.id = qlo.question_id
+     WHERE ${TOPIC_QUESTION_SQL}
      GROUP BY q.module, q.sub_module`
   );
 
@@ -816,6 +850,7 @@ interface SessionScoreRow {
   id: string;
   answered: number;
   correct: number;
+  judged: number;
 }
 
 /** 按正确率折算的单场得分（0–100，与结果页/仪表盘同口径） */
@@ -831,9 +866,13 @@ export function sessionScore(correct: number, answered: number): number {
 export function scoreDistribution(ctx: DbContext, sessionId?: string): ScoreDistribution {
   const rows = queryAll<SessionScoreRow>(
     ctx.raw,
-    `SELECT id, answered_count AS answered, correct_count AS correct
-     FROM practice_sessions
-     WHERE finished_at IS NOT NULL AND answered_count > 0`
+    `SELECT ps.id, ps.answered_count AS answered, ps.correct_count AS correct,
+            (SELECT COUNT(*) FROM answer_records ar
+              WHERE ar.session_id = ps.id AND ar.is_correct IS NOT NULL) AS judged
+     FROM practice_sessions ps
+     WHERE ps.finished_at IS NOT NULL AND ps.answered_count > 0
+       AND EXISTS (SELECT 1 FROM answer_records ar
+                   WHERE ar.session_id = ps.id AND ar.is_correct IS NOT NULL)`
   );
   const buckets: ScoreBucket[] = [];
   for (let from = 0; from <= 90; from += 10) buckets.push({ from, count: 0 });
@@ -842,7 +881,7 @@ export function scoreDistribution(ctx: DbContext, sessionId?: string): ScoreDist
   let best: number | null = null;
   let current: number | null = null;
   for (const r of rows) {
-    const score = sessionScore(r.correct, r.answered);
+    const score = sessionScore(r.correct, r.judged);
     const idx = Math.min(9, Math.floor(score / 10));
     const bucket = buckets[idx];
     if (bucket !== undefined) bucket.count += 1;
@@ -867,6 +906,7 @@ export function avgTimeByModule(ctx: DbContext): Record<string, number> {
     ctx.raw,
     `SELECT q.module AS module, AVG(ar.time_spent_seconds) AS avg_time
      FROM answer_records ar JOIN questions q ON q.id = ar.question_id
+     WHERE ${ATTEMPTED_SQL}
      GROUP BY q.module`
   );
   const out: Record<string, number> = {};
@@ -881,7 +921,8 @@ export function recentlyUsedQuestionIds(ctx: DbContext, days: number): string[] 
   const cutoff = Date.now() - Math.max(0, days) * DAY_MS;
   const rows = queryAll<QuestionIdRow>(
     ctx.raw,
-    'SELECT DISTINCT question_id AS question_id FROM answer_records WHERE answered_at >= ?',
+    `SELECT DISTINCT question_id AS question_id FROM answer_records
+     WHERE answered_at >= ? AND ${ATTEMPTED_SQL}`,
     [cutoff]
   );
   return rows.map((r) => r.question_id);

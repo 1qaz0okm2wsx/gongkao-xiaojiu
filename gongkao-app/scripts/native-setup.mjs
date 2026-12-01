@@ -23,6 +23,7 @@ import { createHash } from 'node:crypto';
 
 const args = new Set(process.argv.slice(2));
 const onlyNode = args.has('--node');
+const onlyElectron = args.has('--electron');
 const soft = args.has('--soft');
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -97,10 +98,11 @@ if (!existsSync(bsPkgPath)) {
   process.exit(0);
 }
 
+// --electron 只准备 Electron ABI：不让 Node ABI 副本的下载失败提前中断打包。
 // 1) Node ABI 副本（Vitest 用）
 // 注意：只判断文件存在是不够的——换过 Node 版本后旧副本仍在但 ABI 不匹配（NODE_MODULE_VERSION 137 vs 127），
 // 会在 vitest 初始化时报错。这里用子进程真实加载一次，失败则重新下载当前 Node 版本的预编译包。
-try {
+if (!onlyElectron) try {
   if (existsSync(nodeBin) && statSync(nodeBin).size > 0 && isLoadableInNode(nodeBin)) {
     log(`Node 副本可用（ABI ${process.versions.modules}）`);
   } else if (existsSync(defaultBin) && isLoadableInNode(defaultBin)) {
@@ -112,7 +114,7 @@ try {
   fail(err);
 }
 
-if (onlyNode) process.exit(0);
+if (onlyNode && !onlyElectron) process.exit(0);
 
 // 2) 默认位置 = Electron ABI（开发运行 / 打包用）
 try {

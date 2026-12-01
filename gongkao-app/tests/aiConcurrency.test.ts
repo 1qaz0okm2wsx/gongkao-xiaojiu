@@ -18,7 +18,7 @@ vi.mock('electron', () => ({
 }));
 
 import { closeDb, getDb } from '@main/db/client';
-import { saveAiConfig, callLlm } from '@main/services/aiService';
+import { saveAiConfig, getAiConfigView, callLlm } from '@main/services/aiService';
 
 let tmpDir: string;
 
@@ -127,4 +127,30 @@ describe('AI in-flight 并发去重（P0-4）', () => {
     expect(ok.content).toBe('讲解内容');
     expect(recovered).toBe(1);
   });
+  it('空 apiKey 保持旧密钥；clearApiKey=true 才真正删除', () => {
+    const ctx = getDb();
+    saveAiConfig(ctx, {
+      provider: 'openai_compatible',
+      baseUrl: 'http://127.0.0.1:9/never-used',
+      model: 'test-model',
+      apiKey: 'sk-old'
+    });
+    expect(getAiConfigView(ctx).hasKey).toBe(true);
+    saveAiConfig(ctx, {
+      provider: 'openai_compatible',
+      baseUrl: 'http://127.0.0.1:9/never-used',
+      model: 'test-model',
+      apiKey: ''
+    });
+    expect(getAiConfigView(ctx).hasKey).toBe(true);
+    saveAiConfig(ctx, {
+      provider: 'openai_compatible',
+      baseUrl: 'http://127.0.0.1:9/never-used',
+      model: 'test-model',
+      apiKey: '',
+      clearApiKey: true
+    });
+    expect(getAiConfigView(ctx).hasKey).toBe(false);
+  });
+
 });

@@ -223,7 +223,7 @@ Module._load = function (request, parent, isMain) {
     const repoAfter = await call('content:repoConfigSet', {
       repo: 'test-owner/test-repo',
       branch: 'main',
-      path: '题库/.build/发布包/fenbi-real-papers',
+      path: '历年试卷/题库/.build/发布包/fenbi-real-papers',
       token: testToken
     });
     out.repoConfigured = repoAfter.config.repo === 'test-owner/test-repo' && repoAfter.config.hasToken === true;
@@ -388,27 +388,27 @@ if (e2e !== '') {
     payload.exportCanceled === true && payload.exportCount >= 1,
     `count=${payload.exportCount} canceled=${payload.exportCanceled}`);
   check(
-    '16. 安装包内真实内容包可见（36 套卷 / 3280 题，含图）',
+    '16. 安装包内真实内容包可见（39 套卷 / 3491 题，含图）',
     packagedPackPresent &&
       payload.dbHealthy === true &&
       payload.bundledPackId === 'fenbi-real-papers' &&
-      payload.bundledQuestionCount === 3280,
+      payload.bundledQuestionCount === 3491,
     `present=${packagedPackPresent} pack=${payload.bundledPackId} count=${payload.bundledQuestionCount}`
   );
   check(
-    '17. 首次导入 3280 题；重复 ensureBundled 幂等',
-    payload.ensureImported === 3280 &&
-      payload.ensureTotal === 3280 &&
-      payload.afterEnsureTotal === 3280 &&
+    '17. 首次导入 3491 题；重复 ensureBundled 幂等',
+    payload.ensureImported === 3491 &&
+      payload.ensureTotal === 3491 &&
+      payload.afterEnsureTotal === 3491 &&
       payload.ensureAgainImported === 0 &&
-      payload.ensureAgainSkipped === 3280,
+      payload.ensureAgainSkipped === 3491,
     `ensure=${payload.ensureImported}/${payload.ensureTotal} list=${payload.afterEnsureTotal} again=${payload.ensureAgainImported}/${payload.ensureAgainSkipped}`
   );
   check(
     '18. 内容包恢复 skip，不覆盖用户新增题目',
     payload.restoreImported === 0 &&
-      payload.restoreSkipped === 3280 &&
-      payload.restoreTotal === 3280 &&
+      payload.restoreSkipped === 3491 &&
+      payload.restoreTotal === 3491 &&
       payload.afterRestoreTotal === 3281,
     `imported=${payload.restoreImported} skipped=${payload.restoreSkipped} total=${payload.restoreTotal} db=${payload.afterRestoreTotal}`
   );

@@ -96,7 +96,9 @@ export function saveAiConfig(ctx: DbContext, input: SaveAiConfigReq): void {
     })
     .run();
 
-  if (input.apiKey.length > 0) {
+  if (input.clearApiKey === true) {
+    ctx.orm.delete(appKv).where(eq(appKv.key, KV_KEY_AI_KEY_ENC)).run();
+  } else if (input.apiKey.length > 0) {
     const encrypted = encryptApiKey(input.apiKey);
     ctx.orm
       .insert(appKv)
@@ -237,19 +239,64 @@ async function callOnce(
 /** 调用 LLM：超时 + 重试 1 次；全部失败抛 AiUnavailableError */
 async function callLlmRaw(ctx: DbContext, messages: readonly ChatMessage[]): Promise<{ content: string; model: string }> {
   const { config, apiKey } = requireConfig(ctx);
-  let lastError: unknown = null;
-  for (let attempt = 0; attempt <= AI_MAX_RETRIES; attempt += 1) {
-    try {
-      const content = await callOnce(config, apiKey, messages, AI_TIMEOUT_MS);
-      return { content, model: config.model };
-    } catch (error) {
-      lastError = error;
-      if (error instanceof AiUnavailableError && error.message.includes('401')) break; // 鉴权失败重试无意义
+  // 全局并发闸门：不同输入也不能无限并发（远程 API 计费 / 本地 Ollama 显存）。
+  const release = await acquireLlmSlot();
+  try {
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt <= AI_MAX_RETRIES; attempt += 1) {
+      try {
+        const content = await callOnce(config, apiKey, messages, AI_TIMEOUT_MS);
+        return { content, model: config.model };
+      } catch (error) {
+        lastError = error;
+        if (error instanceof AiUnavailableError && error.message.includes('401')) break; // 鉴权失败重试无意义
+      }
     }
+    if (lastError instanceof AiUnavailableError) throw lastError;
+    const message = lastError instanceof Error ? lastError.message : String(lastError);
+    throw new AiUnavailableError(`AI 请求失败：${message}`);
+  } finally {
+    release();
   }
-  if (lastError instanceof AiUnavailableError) throw lastError;
-  const message = lastError instanceof Error ? lastError.message : String(lastError);
-  throw new AiUnavailableError(`AI 请求失败：${message}`);
+}
+
+const MAX_CONCURRENT_LLM_REQUESTS = 2;
+let activeLlmRequests = 0;
+const llmWaiters: Array<() => void> = [];
+
+/** 获取一个 LLM 并发槽；排队超过最坏耗时则报可读错误，避免界面无限等待。 */
+function acquireLlmSlot(): Promise<() => void> {
+  const makeRelease = (): (() => void) => {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      activeLlmRequests = Math.max(0, activeLlmRequests - 1);
+      const next = llmWaiters.shift();
+      if (next !== undefined) {
+        activeLlmRequests += 1;
+        next();
+      }
+    };
+  };
+
+  if (activeLlmRequests < MAX_CONCURRENT_LLM_REQUESTS) {
+    activeLlmRequests += 1;
+    return Promise.resolve(makeRelease());
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const index = llmWaiters.indexOf(grant);
+      if (index >= 0) llmWaiters.splice(index, 1);
+      reject(new AiUnavailableError('AI 请求排队超时：当前并发请求过多，请稍后重试'));
+    }, AI_TIMEOUT_MS * 2);
+    timer.unref?.();
+    const grant = (): void => {
+      clearTimeout(timer);
+      resolve(makeRelease());
+    };
+    llmWaiters.push(grant);
+  });
 }
 
 /**
@@ -276,20 +323,39 @@ function messagesFingerprint(messages: readonly ChatMessage[]): string {
   return hash.digest('hex');
 }
 
-export async function callLlm(ctx: DbContext, messages: readonly ChatMessage[]): Promise<{ content: string; model: string }> {
+export interface LlmCallResult {
+  content: string;
+  model: string;
+  /** true = 复用了进行中的相同请求，真实 LLM 只调用了一次（历史不应重复落行） */
+  reused: boolean;
+}
+
+export async function callLlm(
+  ctx: DbContext,
+  messages: readonly ChatMessage[]
+): Promise<LlmCallResult> {
   const key = messagesFingerprint(messages);
   const existing = inflight.get(key);
-  if (existing !== undefined) return existing;
+  if (existing !== undefined) {
+    const result = await existing;
+    return { ...result, reused: true };
+  }
   const promise = callLlmRaw(ctx, messages);
   inflight.set(key, promise);
+  const clearEntry = (): void => {
+    // 身份校验：旧请求的兜底计时器不能删掉后来同指纹的新请求。
+    if (inflight.get(key) === promise) inflight.delete(key);
+  };
+  const timer = setTimeout(clearEntry, INFLIGHT_TTL_MS);
   const clear = (): void => {
-    inflight.delete(key);
+    clearEntry();
+    clearTimeout(timer);
   };
   promise.then(clear, clear);
-  // 兜底 TTL：即使 Promise 因意外未 settle，30 秒后也不会永久占用内存
-  const timer = setTimeout(clear, INFLIGHT_TTL_MS);
+  // 兜底 TTL：覆盖最坏「超时 + 重试」耗时；Promise settle 后立即取消计时器。
   timer.unref?.();
-  return promise;
+  const result = await promise;
+  return { ...result, reused: false };
 }
 
 async function callLlmAndRecord(
@@ -299,21 +365,42 @@ async function callLlmAndRecord(
   messages: readonly ChatMessage[]
 ): Promise<{ content: string; model: string }> {
   const result = await callLlm(ctx, messages);
-  ctx.orm
-    .insert(aiAnalyses)
-    .values({
-      id: randomUUID(),
-      scope,
-      inputSnapshot,
-      outputMarkdown: result.content,
-      modelUsed: result.model,
-      createdAt: Date.now()
-    })
-    .run();
-  return result;
+  // 并发相同请求只写一条历史：否则一次连点会在「AI 分析历史」里产生 N 条一模一样的记录。
+  if (!result.reused) {
+    ctx.orm
+      .insert(aiAnalyses)
+      .values({
+        id: randomUUID(),
+        scope,
+        inputSnapshot,
+        outputMarkdown: result.content,
+        modelUsed: result.model,
+        createdAt: Date.now()
+      })
+      .run();
+  }
+  return { content: result.content, model: result.model };
 }
 
 /* ============================== Prompt 组装（脱敏：仅统计数据） ============================== */
+
+const DATA_IMAGE_MARKDOWN_RE = /!\[[^\]]*\]\(data:image\/[^)]*\)/gi;
+const DATA_IMAGE_URI_RE = /data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+/gi;
+
+/**
+ * 文本模型只接受文字：题干/材料里的 data URI 图片必须替换为占位符，
+ * 否则一次讲解会把几 MB base64 塞进 prompt（超上下文、费用暴涨、内容无意义）。
+ * 同时限制单字段长度，避免超长材料拖垮请求。
+ */
+function sanitizeForTextModel(text: string | null | undefined, maxLen = 8000): string {
+  if (typeof text !== 'string' || text === '') return '';
+  const withoutImages = text
+    .replace(DATA_IMAGE_MARKDOWN_RE, '[图片]')
+    .replace(DATA_IMAGE_URI_RE, '[图片]');
+  return withoutImages.length > maxLen
+    ? `${withoutImages.slice(0, maxLen)}…（内容过长已截断）`
+    : withoutImages;
+}
 
 function summariesToPrompt(summaries: readonly ModuleSummary[]): string {
   return summaries
@@ -386,20 +473,27 @@ export async function explainQuestion(
   const optionsText =
     question.options !== null
       ? Object.entries(question.options)
-          .map(([k, v]) => `${k}. ${v}`)
+          .map(([k, v]) => `${k}. ${sanitizeForTextModel(v, 1000)}`)
           .join('\n')
       : '（无选项）';
+  const materialText = sanitizeForTextModel(question.material, 12_000);
   const prompt = `以下是一道公考题目，我在练习中答错了（或标记了不确定）。请按“为什么容易错 + 正确思路拆解 + 同类题注意点”三部分输出 Markdown 讲解，每部分给出具体步骤，不要泛泛而谈。
 
 【题型】${question.type}
 【模块】${question.module} / ${question.subModule}
-【题干】${question.stem}
-【选项】
+【题干】${sanitizeForTextModel(question.stem, 12_000)}
+${materialText === '' ? '' : `【材料】${materialText}\n`}【选项】
 ${optionsText}
 【正确答案】${Array.isArray(question.correctAnswer) ? question.correctAnswer.join('、') : question.correctAnswer}
-【我的答案】${userAnswer === null ? '（未作答）' : Array.isArray(userAnswer) ? userAnswer.join('、') : userAnswer}
+【我的答案】${
+    userAnswer === null
+      ? '（未作答）'
+      : typeof userAnswer === 'string'
+        ? sanitizeForTextModel(userAnswer, 2000)
+        : userAnswer.join('、')
+  }
 【判分】${isCorrect === null ? '未自动判分' : isCorrect ? '正确' : '错误'}
-【原解析】${question.explanation || '（无）'}`;
+【原解析】${sanitizeForTextModel(question.explanation, 12_000) || '（无）'}`;
   try {
     const result = await callLlmAndRecord(ctx, 'module', inputSnapshot, [
       { role: 'system', content: '你是资深公考教研老师，讲解清晰、步骤化，输出简体中文 Markdown。' },
@@ -423,13 +517,14 @@ export async function evaluateEssay(
   draftContent: string
 ): Promise<AiExplainRes> {
   const inputSnapshot = { questionId: question.id, length: draftContent.length };
+  const materialText = sanitizeForTextModel(question.material, 15_000);
   const prompt = `请以公考申论阅卷人的视角，从【立意】【结构】【论证】【语言】四个维度评估下面的申论作答，每个维度给出 0-10 分、一句点评和一条改进建议，最后给出整体提升优先级。
 
 【题目要求】
-${question.stem}
-
+${sanitizeForTextModel(question.stem, 10_000)}
+${materialText === '' ? '' : `\n【给定材料】\n${materialText}\n`}
 【考生作答】
-${draftContent}`;
+${sanitizeForTextModel(draftContent, 20_000)}`;
   try {
     const result = await callLlmAndRecord(ctx, 'session', inputSnapshot, [
       { role: 'system', content: '你是公考申论阅卷专家，评分客观、点评具体，输出简体中文 Markdown。' },

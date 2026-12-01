@@ -5,8 +5,8 @@
  * 现有 Edge 页面里的脚本已经登录粉笔，可直接 fetch 结构化数据与 PDF；
  * 浏览器对 localhost 的 POST 已实测可用（CORS + Private Network Access）。
  * 本服务器只接收当前抓取任务的数据，按「考试类型/地区/年份」写入项目目录：
- *   题库/<group>/<region>/<year>/<source>-<paperId>.json
- *   题库/<group>/<region>/<year>/<source>-<paperId>.pdf
+ *   历年试卷/题库/<group>/<region>/<year>/<source>-<paperId>.json
+ *   历年试卷/题库/<group>/<region>/<year>/<source>-<paperId>.pdf
  *
  * 用法：node tools/fenbi-capture-server.mjs [--port 8788]
  */
@@ -16,7 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const REGION_ROOT = join(REPO, 'gongkao-app', '题库');
+const REGION_ROOT = join(REPO, 'gongkao-app', '历年试卷', '题库', '行测');
 const CATALOG = join(REGION_ROOT, 'catalog.json');
 const LOG = join(REPO, '.cache', 'fenbi-capture-progress.log');
 const argv = process.argv.slice(2);

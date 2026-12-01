@@ -4,7 +4,7 @@
  * 下方保留：预测分趋势、模块与知识点掌握、薄弱诊断、模块正确率与趋势、错因分布、知识点热力、AI 诊断。
  * 全部数据来自本地 IPC，无排名 / 击败考生等全站指标。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Bar,
@@ -28,7 +28,9 @@ import {
 import { invoke } from '@renderer/lib/ipc';
 import { ScoreGauge } from '@renderer/components/ScoreGauge';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
+import { ReportTabs } from '@renderer/components/report/ReportTabs';
 import { EXAM_MODULE_LABELS, WEAK_PRIORITIES } from '@shared/constants';
+import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
 import type {
   AiAnalysisRecordView,
   ErrorDistScope,
@@ -99,6 +101,7 @@ export function AnalysisPage(): JSX.Element {
   const [gaps, setGaps] = useState<ModuleGoalGap[]>([]);
   const [scoreTrend, setScoreTrend] = useState<ScoreTrendPoint[]>([]);
   const [overview, setOverview] = useState<OverviewStats | null>(null);
+  const [goalScore, setGoalScore] = useState<number | null>(null);
   const [scope, setScope] = useState<ErrorDistScope>('all');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -119,19 +122,28 @@ export function AnalysisPage(): JSX.Element {
     });
   }, []);
 
+  const loadSeqRef = useRef(0);
+  // AI 报告请求绑定时间范围：切换天数后旧报告不能继续显示为新范围的结论
+  const daysRef = useRef(days);
+  daysRef.current = days;
+  const aiSeqRef = useRef(0);
   const load = useCallback(async (): Promise<void> => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
-      const [s, e, h, r, g, trend, ov] = await Promise.all([
+      const [s, e, h, r, g, trend, ov, goal] = await Promise.all([
         invoke('analytics:moduleSummary', { days }),
         invoke('analytics:errorDistribution', { days, scope }),
         invoke('analytics:subModuleHeatmap', { days }),
         invoke('analytics:radar', { days }),
         invoke('analytics:moduleGaps', {}),
         invoke('analytics:scoreTrend', { limit: 100 }),
-        invoke('analytics:overview', {})
+        invoke('analytics:overview', {}),
+        // 目标分只是展示增强项：读取失败不应让整页分析数据一起失败
+        invoke('goals:get', {}).catch(() => null)
       ]);
+      if (seq !== loadSeqRef.current) return;
       setSummaries(s.summaries);
       setErrors(e.items);
       setHeat(h.rows);
@@ -139,10 +151,11 @@ export function AnalysisPage(): JSX.Element {
       setGaps(g.rows);
       setScoreTrend(trend.points);
       setOverview(ov.stats);
+      setGoalScore(goal?.goal.targetScore ?? null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (seq === loadSeqRef.current) setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [days, scope]);
 
@@ -150,26 +163,49 @@ export function AnalysisPage(): JSX.Element {
     void load();
   }, [load]);
 
+  // 时间范围变化：上一范围的 AI 报告不能继续展示（否则会被当成新范围结论）
+  useEffect(() => {
+    setAiReport(null);
+    setAiModel('');
+    setAiMessage(null);
+    setAiBusy(false);
+    aiSeqRef.current += 1;
+  }, [days]);
+
+  useReloadOnContentChange(load);
+
   /** 生成 AI 薄弱诊断报告（调用 ai:diagnose；失败时展示可读原因，不静默） */
   const generateAiReport = useCallback(async (): Promise<void> => {
+    const seq = ++aiSeqRef.current;
+    const requestedDays = days;
     setAiBusy(true);
     setAiMessage(null);
     try {
-      const res = await invoke('ai:diagnose', { days });
+      const res = await invoke('ai:diagnose', { days: requestedDays });
+      // 切换时间范围后旧报告直接丢弃（否则会把 7 天结论显示在 30 天筛选下）
+      if (seq !== aiSeqRef.current || daysRef.current !== requestedDays) return;
       if (res.ok) {
         setAiReport(res.reportMarkdown);
         setAiModel(res.modelUsed);
         setAiMessage('诊断报告已生成。');
-        // 生成后刷新历史列表
-        const hist = await invoke('ai:analysisHistory', { page: 1, pageSize: 10 });
-        setAiHistory(hist.items);
+        // 历史刷新失败不能把已经生成的报告标成「诊断失败」。
+        try {
+          const hist = await invoke('ai:analysisHistory', { page: 1, pageSize: 10 });
+          if (seq === aiSeqRef.current && daysRef.current === requestedDays) {
+            setAiHistory(hist.items);
+          }
+        } catch {
+          // 历史列表是增强数据，保留成功报告与成功提示。
+        }
       } else {
         setAiMessage(res.error ?? 'AI 诊断失败（未配置模型或服务不可用）');
       }
     } catch (e) {
-      setAiMessage(`AI 诊断失败：${e instanceof Error ? e.message : String(e)}`);
+      if (seq === aiSeqRef.current && daysRef.current === requestedDays) {
+        setAiMessage(`AI 诊断失败：${e instanceof Error ? e.message : String(e)}`);
+      }
     } finally {
-      setAiBusy(false);
+      if (seq === aiSeqRef.current) setAiBusy(false);
     }
   }, [days]);
 
@@ -211,25 +247,48 @@ export function AnalysisPage(): JSX.Element {
   const totalCorrect = summaries.reduce((a, s) => a + s.correct, 0);
   const overallAccuracy = totalAnswered > 0 ? totalCorrect / totalAnswered : 0;
   const sessionCount = overview?.totalSessions ?? 0;
-  const gapRows = gaps.filter((g) => g.totalInBank > 0 || g.answered > 0);
+  // 顶部「正确率」卡只展示行测六模块（与粉笔用户报告的 行测 口径一致）；
+  // 申论模块仍保留在下方「模块与知识点掌握」中，不丢数据。
+  const GAP_MODULE_ORDER = [
+    'political_theory',
+    'common_knowledge',
+    'verbal',
+    'quantitative',
+    'judgment',
+    'data_analysis'
+  ] as const;
+  const gapRows = gaps
+    .filter(
+      (g) =>
+        (g.totalInBank > 0 || g.answered > 0) &&
+        (GAP_MODULE_ORDER as readonly string[]).includes(g.module)
+    )
+    .sort(
+      (a, b) =>
+        GAP_MODULE_ORDER.indexOf(a.module as (typeof GAP_MODULE_ORDER)[number]) -
+        GAP_MODULE_ORDER.indexOf(b.module as (typeof GAP_MODULE_ORDER)[number])
+    );
   // 雷达原始数据含「模块正确率 + 各模块用时效率 + 整体稳定度」十余维，小卡内会标签重叠；
   // 顶卡只画模块正确率 6 轴（贴合粉笔报告），并叠加 goals 目标层；稳定度另用小字展示。
   const targetByLabel = new Map(
     gaps.map((g) => [EXAM_MODULE_LABELS[g.module], Math.round(g.targetAccuracy * 100)] as const)
   );
+  // 雷达图也按粉笔顺序排轴：政治理论 → 常识 → 言语 → 数量 → 判断 → 资料
+  const RADAR_LABEL_ORDER = GAP_MODULE_ORDER.map((m) => EXAM_MODULE_LABELS[m]);
   const moduleRadar = radar
     .filter((d) => d.label !== '整体稳定度' && !d.label.includes('·'))
-    .map((d) => ({ ...d, target: targetByLabel.get(d.label) ?? 0 }));
+    .map((d) => ({ ...d, target: targetByLabel.get(d.label) ?? 0 }))
+    .sort((a, b) => RADAR_LABEL_ORDER.indexOf(a.label) - RADAR_LABEL_ORDER.indexOf(b.label));
   const stabilityValue = radar.find((d) => d.label === '整体稳定度')?.value;
   const hasRadarData = moduleRadar.length > 0;
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 sm:p-6">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-800 dark:text-slate-100">学习分析</h1>
-          <p className="mt-0.5 text-xs text-slate-400">基于本机作答记录的离线学习报告</p>
-        </div>
+      {/* 学习报告一级页签：练习历史 / 用户报告 / 我的错题 / 我的笔记 / 我的收藏 */}
+      <ReportTabs active="report" />
+
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-slate-400">基于本机作答记录的离线学习报告</p>
         <div className="flex items-center gap-2 text-sm">
           {(
             [
@@ -271,8 +330,9 @@ export function AnalysisPage(): JSX.Element {
       )}
       {loading && <div className="text-xs text-slate-400">加载中…</div>}
 
-      {/* 顶部三栏报告卡（xl 并排，较窄窗口自动堆叠） */}
-      <section className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+      {/* 顶部三栏报告卡（粉笔布局：左列预测分 + 趋势，中列能力雷达，右列正确率） */}
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="min-w-0 space-y-4">
         {/* 1. 预测分：270° 圆环 + 本地统计 */}
         <div className={`${CARD_CLASS} flex min-w-0 flex-col`}>
           <div className="flex items-center justify-between gap-2">
@@ -324,6 +384,55 @@ export function AnalysisPage(): JSX.Element {
               </span>
             </li>
           </ul>
+        </div>
+
+        {/* 预测分趋势（每次交卷一个点；与粉笔一致放在预测分卡下方同一列） */}
+        <section className={CARD_CLASS}>
+          <h2 className="mb-2 text-sm font-semibold">预测分趋势</h2>
+          {scoreTrend.length > 1 ? (
+            <div className="h-44">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart
+                  data={scoreTrend.map((p) => ({
+                    date: new Date(p.capturedAt).toLocaleDateString('zh-CN', {
+                      month: 'numeric',
+                      day: 'numeric'
+                    }),
+                    score: p.scoreEstimate,
+                    sessionScore: p.sessionScore
+                  }))}
+                  margin={{ top: 8, right: 8, bottom: 0, left: -18 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#94a3b855" />
+                  <XAxis dataKey="date" fontSize={10} />
+                  <YAxis domain={[0, 100]} fontSize={10} />
+                  <Tooltip />
+                  <Legend wrapperStyle={{ fontSize: 10 }} />
+                  <Line
+                    type="monotone"
+                    dataKey="score"
+                    name="预测分"
+                    stroke="#4775FE"
+                    strokeWidth={2}
+                    dot
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="sessionScore"
+                    name="单场得分"
+                    stroke="#f97316"
+                    strokeDasharray="4 4"
+                    dot={false}
+                  />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <p className="flex h-44 items-center justify-center px-4 text-center text-xs leading-relaxed text-slate-400">
+              交卷 2 次以上后，这里会按每次交卷生成预测分折线。
+            </p>
+          )}
+        </section>
         </div>
 
         {/* 2. 能力分析：雷达图居中，维度标签在外侧 */}
@@ -397,7 +506,9 @@ export function AnalysisPage(): JSX.Element {
           <div className="mb-2 flex items-start justify-between gap-2">
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">正确率</h2>
-              <p className="mt-0.5 text-[11px] text-slate-400">我的 vs 目标</p>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                我的 vs 目标{goalScore !== null ? ` · 目标总分 ${goalScore}` : ''}
+              </p>
             </div>
             <div className="flex shrink-0 items-center gap-3 pt-1 text-[11px] text-slate-500 dark:text-slate-400">
               <span className="flex items-center gap-1">
@@ -487,54 +598,6 @@ export function AnalysisPage(): JSX.Element {
             </div>
           </div>
         </div>
-      </section>
-
-      {/* 预测分趋势（stats_snapshots 数据源：每次交卷一个点） */}
-      <section className={CARD_CLASS}>
-        <h2 className="mb-2 text-sm font-semibold">预测分趋势（每次交卷一个点）</h2>
-        {scoreTrend.length > 1 ? (
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart
-                data={scoreTrend.map((p) => ({
-                  date: new Date(p.capturedAt).toLocaleDateString('zh-CN', {
-                    month: 'numeric',
-                    day: 'numeric'
-                  }),
-                  score: p.scoreEstimate,
-                  sessionScore: p.sessionScore
-                }))}
-                margin={{ top: 8, right: 8, bottom: 8, left: 0 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="#94a3b855" />
-                <XAxis dataKey="date" fontSize={11} />
-                <YAxis domain={[0, 100]} fontSize={11} />
-                <Tooltip />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Line
-                  type="monotone"
-                  dataKey="score"
-                  name="预测分（累计口径）"
-                  stroke="#4775FE"
-                  strokeWidth={2}
-                  dot
-                />
-                <Line
-                  type="monotone"
-                  dataKey="sessionScore"
-                  name="单场得分"
-                  stroke="#f97316"
-                  strokeDasharray="4 4"
-                  dot={false}
-                />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </div>
-        ) : (
-          <p className="py-10 text-center text-sm text-slate-400">
-            交卷 2 次以上后，这里会按每次交卷生成预测分折线。
-          </p>
-        )}
       </section>
 
       {/* 模块与知识点掌握树（对标粉笔报告页：模块行可展开到二级考点，列：已答/答对/正确率/平均用时） */}
@@ -817,12 +880,15 @@ export function AnalysisPage(): JSX.Element {
                       <td
                         key={i}
                         className="border border-slate-200 px-2 py-1.5 text-center dark:border-slate-600"
-                        style={{ backgroundColor: `${accuracyColor(cell.accuracy)}33` }}
+                        style={{
+                          backgroundColor:
+                            cell.accuracy > 0 ? `${accuracyColor(cell.accuracy)}33` : '#f1f5f9'
+                        }}
                         title={`${cell.subModule}：${Math.round(cell.accuracy * 100)}%（${cell.answered} 题）`}
                       >
                         <span
                           className="font-medium"
-                          style={{ color: accuracyColor(cell.accuracy) }}
+                          style={{ color: accuracyText(cell.accuracy) }}
                         >
                           {Math.round(cell.accuracy * 100)}%
                         </span>

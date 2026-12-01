@@ -12,9 +12,9 @@
  * 用法：
  *   node tools/fenbi-solution-import.mjs [solution.json] [--no-build]
  *
- * 默认输入：gongkao-app/题库/.build/legacy/2026-national-xingce-solution.json
- * 默认输出：gongkao-app/题库/.build/legacy/2026-national-xingce-with-images.json
- * 默认内容包：gongkao-app/题库/.build/发布包/fenbi-real-2026-national
+ * 默认输入：gongkao-app/历年试卷/题库/.build/legacy/2026-national-xingce-solution.json
+ * 默认输出：gongkao-app/历年试卷/题库/.build/legacy/2026-national-xingce-with-images.json
+ * 默认内容包：gongkao-app/历年试卷/题库/.build/发布包/fenbi-real-2026-national
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -23,8 +23,8 @@ import { fileURLToPath } from 'node:url';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const APP = join(REPO, 'gongkao-app');
-// 最早的 100 题试作数据已并入 题库/.build/legacy；现行完整流水线见 tools/fenbi-papers-import.mjs。
-const FENBI_DIR = join(APP, '题库', '.build', 'legacy');
+// 最早的 100 题试作数据已并入 历年试卷/题库/.build/legacy；现行完整流水线见 tools/fenbi-papers-import.mjs。
+const FENBI_DIR = join(APP, '历年试卷', '题库', '.build', 'legacy');
 
 if (!process.argv.includes('--legacy')) {
   console.log('[fenbi-solution-import] 已停用：现行内容包由 tools/fenbi-papers-import.mjs 从 题库 生成；');
@@ -43,7 +43,7 @@ const OUTPUT = join(FENBI_DIR, '2026-national-xingce-with-images.json');
 const PACK_ID = 'fenbi-real-2026-national';
 const PACK_NAME = '2026 国考行测真题（含图表，粉笔报告导出）';
 const PACK_VERSION = '2026.11.27.3';
-const PACK_DIR = join(APP, '题库', '.build', '发布包', PACK_ID);
+const PACK_DIR = join(APP, '历年试卷', '题库', '.build', '发布包', PACK_ID);
 const BUILD_SCRIPT = join(APP, 'scripts', 'build-content-pack.mjs');
 
 const TAG_REAL = '2026国考行测真实题';

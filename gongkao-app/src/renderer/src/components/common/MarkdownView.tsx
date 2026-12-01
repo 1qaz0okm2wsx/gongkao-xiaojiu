@@ -18,12 +18,47 @@ const QUESTION_HREF_RE = /^gongkao-question:\/\/(.+)$/;
  */
 const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/]+=*$/i;
 
+/** 导出供单测：自定义题目协议必须原样保留，其它 URL 交给默认安全过滤。 */
+export function questionLinkUrlTransform(url: string): string {
+  if (QUESTION_HREF_RE.test(url)) return url;
+  return defaultUrlTransform(url);
+}
+
 const urlTransform: UrlTransform = (url, key, node) => {
   if (key === 'src' && node.tagName === 'img' && SAFE_IMAGE_DATA_URL_RE.test(url)) {
     return url;
   }
+  // 笔记内题目链接是本地自定义协议；react-markdown 默认只放行 http/https/mailto 等，
+  // 不放行会在渲染前被清成空字符串，导致 onQuestionLink 永远不触发。
+  if (QUESTION_HREF_RE.test(url)) {
+    return url;
+  }
   return defaultUrlTransform(url);
 };
+
+/**
+ * 历史题库里可能有原始 HTML `<img src="...">`（旧导入器/手工编辑）。
+ * react-markdown 默认不解析原始 HTML，会把它当普通文字显示；而图片统计
+ * （has_images / image_count）把这些标签计为图片——造成「有图」筛选出的题看不到图。
+ * 这里把可安全加载的 <img>（data 位图 / http(s)）转换为 Markdown 图片语法。
+ */
+const RAW_IMG_TAG_RE = /<img\b[^>]*>/gi;
+const IMG_SRC_RE = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i;
+const IMG_ALT_RE = /\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
+
+function rawImgTagsToMarkdown(content: string): string {
+  return content.replace(RAW_IMG_TAG_RE, (tag) => {
+    const srcMatch = IMG_SRC_RE.exec(tag);
+    const src = (srcMatch?.[1] ?? srcMatch?.[2] ?? srcMatch?.[3] ?? '').trim();
+    if (src === '') return '';
+    const isSafeData = SAFE_IMAGE_DATA_URL_RE.test(src);
+    const isRemote = /^https?:\/\//i.test(src);
+    if (!isSafeData && !isRemote) return '';
+    const altMatch = IMG_ALT_RE.exec(tag);
+    const alt = (altMatch?.[1] ?? altMatch?.[2] ?? '图片').replace(/[()[\]]/g, '');
+    return `![${alt}](${src})`;
+  });
+}
 
 export const MarkdownView = memo(function MarkdownView({
   content,
@@ -35,7 +70,10 @@ export const MarkdownView = memo(function MarkdownView({
   /** [[question:id]] 链接点击回调（传题目 id）；不传时链接渲染为不可点的标签 */
   onQuestionLink?: (questionId: string) => void;
 }): JSX.Element {
-  const prepared = content.replace(QUESTION_LINK_RE, '[查看题目](gongkao-question://$1)');
+  const prepared = rawImgTagsToMarkdown(content).replace(
+    QUESTION_LINK_RE,
+    '[查看题目](gongkao-question://$1)'
+  );
   return (
     <div className={`markdown-body ${className ?? ''}`}>
       <ReactMarkdown

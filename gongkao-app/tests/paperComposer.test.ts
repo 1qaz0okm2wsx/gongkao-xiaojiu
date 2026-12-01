@@ -274,6 +274,29 @@ describe('错题变式组卷', () => {
     expect(result.questionIds).toContain('v-s1-2');
   });
 
+  it('错题种子不受避重窗口影响（最近作答的错题仍能生成变式）', () => {
+    const pool = [
+      q('wrong1', 'verbal', 'S1', 3),
+      q('v-s1-1', 'verbal', 'S1', 3),
+      q('v-s1-2', 'verbal', 'S1', 4),
+      q('v-s2-1', 'verbal', 'S2', 3)
+    ];
+    const result = composePaper({
+      config: {
+        mode: 'wrong_variation',
+        totalQuestions: 2,
+        wrongQuestionIds: ['wrong1'],
+        seed: 7,
+        includeOriginal: true
+      },
+      pool,
+      // 错题本身必然是最近做过的题；旧实现会先把 wrong1 过滤掉，导致整卷为空
+      recentlyUsedIds: ['wrong1']
+    });
+    expect(result.questionIds).toContain('wrong1');
+    expect(result.questionIds.length).toBe(2);
+  });
+
   it('无错题记录时返回空并警告', () => {
     const result = composePaper({
       config: { mode: 'wrong_variation', totalQuestions: 5, wrongQuestionIds: [], seed: 1 },

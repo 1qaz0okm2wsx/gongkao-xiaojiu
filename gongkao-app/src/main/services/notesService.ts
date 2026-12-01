@@ -51,7 +51,7 @@ export function listNotes(
         const phrase = `"${keyword.replace(/"/g, '""')}"`;
         const rows = queryAll<{ note_id: string }>(
           ctx.raw,
-          `SELECT note_id FROM notes_fts WHERE notes_fts MATCH ? ORDER BY rank LIMIT 500`,
+          `SELECT note_id FROM notes_fts WHERE notes_fts MATCH ? ORDER BY rank`,
           [phrase]
         );
         const ids = rows.map((r) => r.note_id);
@@ -146,11 +146,14 @@ export function saveNote(ctx: DbContext, req: SaveNoteReq): string {
 }
 
 export function deleteNotes(ctx: DbContext, ids: string[]): number {
-  if (ctx.ftsAvailable) {
-    for (const id of ids) deleteNoteFts(ctx.raw, id);
-  }
-  ctx.orm.delete(notes).where(inArray(notes.id, ids)).run();
-  return ids.length;
+  let deleted = 0;
+  ctx.raw.transaction(() => {
+    if (ctx.ftsAvailable) {
+      for (const id of ids) deleteNoteFts(ctx.raw, id);
+    }
+    deleted = ctx.orm.delete(notes).where(inArray(notes.id, ids)).run().changes;
+  })();
+  return deleted;
 }
 
 /** 关联某目标的笔记摘要（题目详情侧栏用） */

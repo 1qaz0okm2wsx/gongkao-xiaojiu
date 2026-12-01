@@ -27,9 +27,11 @@ import {
   type NoteRow,
   type QuestionRow
 } from '@main/db/schema';
-import { computeFingerprint } from './fingerprint';
+import { computeDtoFingerprint, computeFingerprint } from './fingerprint';
+import { hasAnswerValue, summarizeStem } from '@shared/text';
+import { deleteNoteFts } from '@main/db/client';
 import { deleteHighlightsForQuestions } from './essayService';
-import { dropLatestOutcomes, refreshLatestOutcome } from './latestOutcome';
+import { dropLatestOutcomes, refreshLatestOutcome, setLatestFlag } from './latestOutcome';
 import { normalizeChoiceAnswer } from './grade';
 import { countQuestionImages } from './imageStats';
 import { queryAll, queryOne, type SqlParam } from '@main/db/sql';
@@ -115,6 +117,13 @@ export function buildListFilters(filters: ListQuestionsReq['filters']): { whereS
   const clauses: string[] = [];
   const params: SqlParam[] = [];
 
+  // 题库范围：历年试卷题目通过 paper_questions 标记，与专题题库严格分开。
+  if (filters.scope === 'topic') {
+    clauses.push('NOT EXISTS (SELECT 1 FROM paper_questions pq WHERE pq.question_id = q.id)');
+  } else if (filters.scope === 'paper') {
+    clauses.push('EXISTS (SELECT 1 FROM paper_questions pq WHERE pq.question_id = q.id)');
+  }
+
   if (filters.modules !== undefined && filters.modules.length > 0) {
     clauses.push(`q.module IN (${filters.modules.map(() => '?').join(',')})`);
     params.push(...filters.modules);
@@ -164,12 +173,13 @@ export function buildListFilters(filters: ListQuestionsReq['filters']): { whereS
   }
   if (filters.favoriteOnly === true) {
     clauses.push(
-      'EXISTS (SELECT 1 FROM answer_records ar WHERE ar.question_id = q.id AND ar.marked_favorite = 1)'
+      'EXISTS (SELECT 1 FROM question_latest_flags qf WHERE qf.question_id = q.id AND qf.marked_favorite = 1)'
     );
   }
   if (filters.wrongOnly === true) {
+    // 与错题本 / 知识树 / 组卷统一：最近一次作答仍错才算错题（已订正自动移出）。
     clauses.push(
-      'EXISTS (SELECT 1 FROM answer_records ar WHERE ar.question_id = q.id AND ar.is_correct = 0)'
+      'EXISTS (SELECT 1 FROM question_latest_outcome qlo WHERE qlo.question_id = q.id AND qlo.is_correct = 0)'
     );
   }
   return { whereSql: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
@@ -202,22 +212,8 @@ function questionSummary(items: ListRow[]): QuestionSummary[] {
   }));
 }
 
-const DATA_IMAGE_MARKDOWN_RE = /!\[[^\]]*\]\(data:image\/[^)]*\)/g;
-
-/** 列表/摘要中的题干预览：保留文字，把 data URI 图片替换为 [图片]。 */
-export function summarizeStem(stem: string): string {
-  const textOnly = stem
-    .replace(DATA_IMAGE_MARKDOWN_RE, ' ')
-    .replace(/<img\b[^>]*>/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (textOnly === '') return '[图片题]';
-  return stem
-    .replace(DATA_IMAGE_MARKDOWN_RE, '[图片]')
-    .replace(/<img\b[^>]*>/gi, '[图片]')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+/** 列表/摘要中的题干预览：保留文字，把 data URI 图片替换为 [图片]（实现见 shared/text） */
+export { summarizeStem };
 
 export function listQuestions(ctx: DbContext, req: ListQuestionsReq): PageRes<QuestionSummary> {
   const { whereSql, params } = buildListFilters(req.filters);
@@ -234,8 +230,8 @@ export function listQuestions(ctx: DbContext, req: ListQuestionsReq): PageRes<Qu
     `SELECT q.id, q.type, q.stem, q.module, q.sub_module, q.difficulty, q.source, q.year,
             q.has_images, q.image_count, q.created_at,
             EXISTS(SELECT 1 FROM notes n WHERE n.target_type = 'question' AND n.target_id = q.id) AS has_note,
-            EXISTS(SELECT 1 FROM answer_records ar WHERE ar.question_id = q.id AND ar.marked_favorite = 1) AS favorite,
-            EXISTS(SELECT 1 FROM answer_records ar WHERE ar.question_id = q.id AND ar.is_correct = 0) AS wrong
+            EXISTS(SELECT 1 FROM question_latest_flags qf WHERE qf.question_id = q.id AND qf.marked_favorite = 1) AS favorite,
+            EXISTS(SELECT 1 FROM question_latest_outcome qlo WHERE qlo.question_id = q.id AND qlo.is_correct = 0) AS wrong
      FROM questions q
      ${whereSql}
      ${orderSql}
@@ -362,12 +358,32 @@ export function syncGroupMaterial(
   now: number = Date.now()
 ): number {
   if (groupId === '') return 0;
-  const result = ctx.orm
-    .update(questions)
-    .set({ material, updatedAt: now })
+  // 材料变化可能新增/删除图片：同组每题都要按新 material 重算 has_images/image_count，
+  // 否则题库「只看图片题」、试卷图片题统计会漏掉这些题。
+  const rows = ctx.orm
+    .select({
+      id: questions.id,
+      stem: questions.stem,
+      options: questions.options,
+      explanation: questions.explanation
+    })
+    .from(questions)
     .where(eq(questions.groupId, groupId))
-    .run();
-  return result.changes;
+    .all();
+  for (const row of rows) {
+    const imageCount = countQuestionImages({
+      stem: row.stem,
+      options: row.options ?? null,
+      material,
+      explanation: row.explanation
+    });
+    ctx.orm
+      .update(questions)
+      .set({ material, hasImages: imageCount > 0, imageCount, updatedAt: now })
+      .where(eq(questions.id, row.id))
+      .run();
+  }
+  return rows.length;
 }
 
 /** 题组信息（编辑器用：展示该题所在题组的题目数，提示材料会同步） */
@@ -396,7 +412,12 @@ export function saveQuestion(ctx: DbContext, req: SaveQuestionReq): { id: string
   } else if (req.stem.trim().length === 0) {
     throw new Error('题干不能为空');
   }
-  const fingerprint = computeFingerprint(req.stem);
+  // 手工新建使用普通题干指纹；更新内容包/源题库题时必须沿用 externalId 作为
+  // fingerprintKey，否则编辑任意字段都会把「带 key 指纹」改成普通指纹：
+  //  - 同题干的其他内容包题会与它撞唯一索引，导致后续保存被查重拦截；
+  //  - 内容包重导入按旧 keyed 指纹匹配不到，转而按 externalId 插入，触发唯一约束，
+  //    最终整包因卷面题位不足而失败。
+  const baseFingerprint = computeFingerprint(req.stem);
   const now = Date.now();
   const imageCount = countQuestionImages({
     stem: req.stem,
@@ -414,6 +435,10 @@ export function saveQuestion(ctx: DbContext, req: SaveQuestionReq): { id: string
     const existing = ctx.orm.select().from(questions).where(eq(questions.id, req.id)).all();
     const row = existing[0];
     if (row === undefined) throw new Error(`题目不存在: ${req.id}`);
+    const fingerprint =
+      row.externalId !== null && row.externalId.trim() !== ''
+        ? computeDtoFingerprint({ stem: req.stem, fingerprintKey: row.externalId })
+        : baseFingerprint;
     if (row.fingerprint !== fingerprint) {
       const clash = ctx.orm
         .select({ id: questions.id })
@@ -458,7 +483,7 @@ export function saveQuestion(ctx: DbContext, req: SaveQuestionReq): { id: string
   const clash = ctx.orm
     .select({ id: questions.id })
     .from(questions)
-    .where(eq(questions.fingerprint, fingerprint))
+    .where(eq(questions.fingerprint, baseFingerprint))
     .all();
   if (clash.length > 0) return 'duplicate';
 
@@ -482,7 +507,7 @@ export function saveQuestion(ctx: DbContext, req: SaveQuestionReq): { id: string
       cognitiveLevel: req.cognitiveLevel,
       material: req.material,
       groupId: req.groupId,
-      fingerprint,
+      fingerprint: baseFingerprint,
       createdAt: now,
       updatedAt: now
     })
@@ -513,10 +538,19 @@ export function deleteQuestions(ctx: DbContext, ids: string[]): number {
   }
   // ids 已在 IPC 层被 Zod 限制为 ≤500 条；这里只拼占位符，值一律走绑定参数，无注入面。
   const placeholders = ids.map(() => '?').join(',');
+  let deleted = 0;
   ctx.orm.transaction(() => {
     // 外键级联（PRAGMA foreign_keys=ON）自动清理：answer_records / essay_drafts / question_tags。
     // 软引用与 JSON 数组字段需手工清洗：
-    // 1) notes.targetId 无外键 → 直接删除指向死题的笔记
+    // 1) notes.targetId 无外键 → 删除指向死题的笔记，并同步清理外部内容 FTS 索引
+    const noteRows = ctx.orm
+      .select({ id: notes.id })
+      .from(notes)
+      .where(and(eq(notes.targetType, 'question'), inArray(notes.targetId, ids)))
+      .all();
+    if (ctx.ftsAvailable) {
+      for (const row of noteRows) deleteNoteFts(ctx.raw, row.id);
+    }
     ctx.orm
       .delete(notes)
       .where(and(eq(notes.targetType, 'question'), inArray(notes.targetId, ids)))
@@ -526,7 +560,7 @@ export function deleteQuestions(ctx: DbContext, ids: string[]): number {
     // 1c) 「每题最近一次作答」物化表无外键，显式清理死题行
     dropLatestOutcomes(ctx, ids);
     // 2) 删除题目本体（先删以触发外键级联清理作答记录，后续计数重算才准确）
-    ctx.orm.delete(questions).where(inArray(questions.id, ids)).run();
+    deleted = ctx.orm.delete(questions).where(inArray(questions.id, ids)).run().changes;
 
     // 3) specialDrills.questionIds JSON 数组 → 剔除死题；题目清空的专题连带删除。
     //    关键修复（P0-2）：先用 json_each 在 SQL 侧筛出「真正含死题」的行，
@@ -607,7 +641,7 @@ export function deleteQuestions(ctx: DbContext, ids: string[]): number {
         .run();
     }
   });
-  return ids.length;
+  return deleted;
 }
 
 /* ============================== 全库查重 / 合并 ============================== */
@@ -650,22 +684,57 @@ export function mergeDuplicates(ctx: DbContext, keepId: string, removeIds: strin
       .where(inArray(answerRecords.questionId, removeIds))
       .all();
     for (const record of records) {
-      const conflict = ctx.orm
-        .select({ id: answerRecords.id })
+      const conflictRows = ctx.orm
+        .select()
         .from(answerRecords)
         .where(
           and(eq(answerRecords.sessionId, record.sessionId), eq(answerRecords.questionId, keepId))
         )
         .all();
-      if (conflict.length > 0) {
-        ctx.orm.delete(answerRecords).where(eq(answerRecords.id, record.id)).run();
-      } else {
+      const conflict = conflictRows[0];
+      if (conflict === undefined) {
         ctx.orm
           .update(answerRecords)
           .set({ questionId: keepId })
           .where(eq(answerRecords.id, record.id))
           .run();
+        continue;
       }
+
+      // 合并冲突：同一会话里保留题与被合并题都有记录且唯一索引只允许一条。
+      // 旧实现无条件删除「被合并题」的记录——如果保留题只是浏览未作答，
+      // 用户真实作答（答案/判分/错因）会被直接删掉，历史正确率与错题本随之丢失。
+      // 现在按「已作答优先，其次取最近作答」选择保留的作答内容，再合并标记与用时。
+      const recordAttempted =
+        record.isCorrect !== null || hasAnswerValue(record.userAnswer ?? null);
+      const targetAttempted =
+        conflict.isCorrect !== null || hasAnswerValue(conflict.userAnswer ?? null);
+      const useRecord =
+        recordAttempted && (!targetAttempted || record.answeredAt > conflict.answeredAt);
+      const source = useRecord ? record : conflict;
+      const other = useRecord ? conflict : record;
+      const lastRedoAt =
+        conflict.lastRedoAt === null
+          ? record.lastRedoAt
+          : record.lastRedoAt === null
+            ? conflict.lastRedoAt
+            : Math.max(conflict.lastRedoAt, record.lastRedoAt);
+      ctx.orm
+        .update(answerRecords)
+        .set({
+          userAnswer: source.userAnswer,
+          isCorrect: source.isCorrect,
+          timeSpentSeconds: Math.max(conflict.timeSpentSeconds, record.timeSpentSeconds),
+          errorReasonTag: source.errorReasonTag ?? other.errorReasonTag,
+          markedUncertain: conflict.markedUncertain || record.markedUncertain,
+          markedFavorite: conflict.markedFavorite || record.markedFavorite,
+          redoCount: Math.max(conflict.redoCount, record.redoCount),
+          lastRedoAt,
+          answeredAt: source.answeredAt
+        })
+        .where(eq(answerRecords.id, conflict.id))
+        .run();
+      ctx.orm.delete(answerRecords).where(eq(answerRecords.id, record.id)).run();
     }
     ctx.orm
       .update(notes)
@@ -779,6 +848,17 @@ export function mergeDuplicates(ctx: DbContext, keepId: string, removeIds: strin
         )
         .run(keepId, removeId);
     }
+    // 合并标记：保留题或任一被删题曾收藏/存疑，合并后仍保留全局状态。
+    const flagRows = queryAll<{ question_id: string; marked_favorite: number; marked_uncertain: number }>(
+      ctx.raw,
+      `SELECT question_id, marked_favorite, marked_uncertain FROM question_latest_flags
+       WHERE question_id IN (${[keepId, ...removeIds].map(() => '?').join(',')})`,
+      [keepId, ...removeIds]
+    );
+    const keepFavorite = flagRows.some((r) => r.marked_favorite === 1);
+    const keepUncertain = flagRows.some((r) => r.marked_uncertain === 1);
+    if (keepFavorite) setLatestFlag(ctx, keepId, 'favorite', true);
+    if (keepUncertain) setLatestFlag(ctx, keepId, 'uncertain', true);
     // 记录迁移完毕后重算保留题的最近一次作答（迁移可能带入更新的记录），并清掉被删题的物化行
     refreshLatestOutcome(ctx, keepId);
     dropLatestOutcomes(ctx, removeIds);

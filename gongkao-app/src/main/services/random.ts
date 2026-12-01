@@ -34,38 +34,32 @@ export function seededShuffle<T>(items: readonly T[], rng: Rng): T[] {
 }
 
 /**
- * 加权不放回抽样：按权重降序的“加权洗牌”。
- * 返回按被抽中概率排序的数组（前 k 个即权重 Top-k 抽样结果）。
+ * 加权不放回抽样（Efraimidis–Spirakis）：每个条目生成 key = U^(1/w)，
+ * 取 key 最大的 k 个即为按权重加权的随机样本。
+ * 复杂度 O(n log n)，与题池规模线性相关；旧实现每轮 reduce + splice 是 O(n²)，
+ * 在 8.8 万题题库上会造成主进程长时间卡死。
  */
-export function weightedShuffle<T>(items: readonly T[], weightOf: (item: T) => number, rng: Rng): T[] {
-  type Node = { item: T; weight: number };
-  const pool: Node[] = items.map((item) => ({ item, weight: Math.max(0, weightOf(item)) }));
-  const out: T[] = [];
-  while (pool.length > 0) {
-    const total = pool.reduce((sum, n) => sum + n.weight, 0);
-    if (total <= 0) {
-      // 全部权重为 0：随机洗牌剩余项
-      out.push(...seededShuffle(pool.map((n) => n.item), rng));
-      break;
-    }
-    let cursor = rng() * total;
-    let pickedIndex = 0;
-    for (let i = 0; i < pool.length; i += 1) {
-      const node = pool[i];
-      if (node === undefined) continue;
-      cursor -= node.weight;
-      if (cursor <= 0) {
-        pickedIndex = i;
-        break;
-      }
-      pickedIndex = i; // 浮点兜底：落在末尾时取最后一项
-    }
-    const picked = pool[pickedIndex];
-    if (picked === undefined) break;
-    out.push(picked.item);
-    pool.splice(pickedIndex, 1);
+export function weightedShuffle<T>(
+  items: readonly T[],
+  weightOf: (item: T) => number,
+  rng: Rng,
+  limit: number = items.length
+): T[] {
+  const k = Math.min(items.length, Math.max(0, Math.floor(limit)));
+  if (k === 0) return [];
+  if (items.length === 0) return [];
+  const keyed = items.map((item) => {
+    const weight = Math.max(0, weightOf(item));
+    // weight=0 的条目 key=0：只有在正权重条目不足 k 时才会被选中
+    const u = Math.max(rng(), Number.MIN_VALUE);
+    return { item, weight, key: weight <= 0 ? 0 : Math.pow(u, 1 / weight) };
+  });
+  if (keyed.every((entry) => entry.weight <= 0)) {
+    // 全部权重为 0：退化为均匀随机抽样
+    return seededShuffle(items, rng).slice(0, k);
   }
-  return out;
+  keyed.sort((a, b) => b.key - a.key);
+  return keyed.slice(0, k).map((entry) => entry.item);
 }
 
 /** 从已洗牌数组中取前 n 个 */

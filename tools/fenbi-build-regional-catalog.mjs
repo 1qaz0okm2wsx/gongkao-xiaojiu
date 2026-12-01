@@ -9,8 +9,8 @@
  *
  * 不包含「国考模拟题」「省考模拟题」两个模拟题标签（共 6669 套，非真题）。
  * 输出：
- *   gongkao-app/题库/catalog.json
- *   gongkao-app/题库/<考试类型>/<地区>/<年份>/ 目录（后续下载 PDF/JSON 使用）
+ *   gongkao-app/历年试卷/题库/行测/catalog.json
+ *   gongkao-app/历年试卷/题库/行测/<考试类型>/<地区>/<年份>/ 目录（后续下载 PDF/JSON 使用）
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { composeName, fileNameOf, folderOf } from './fenbi-paper-naming.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const BASE = join(REPO, 'gongkao-app', '题库');
+const BASE = join(REPO, 'gongkao-app', '历年试卷', '题库', '行测');
 const OUT = join(BASE, 'catalog.json');
 const HEADERS = {
   'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36',

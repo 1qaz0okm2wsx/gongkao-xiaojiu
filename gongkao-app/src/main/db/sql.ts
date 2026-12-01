@@ -41,8 +41,9 @@ export function runSql(
  * 「已作答」判定 SQL 片段（answer_records 表）：
  * - 自动判分题：is_correct 非空（有判分结果）；
  * - 主观题（subjective / essay，is_correct 恒为 null）：有非空答案
- *   （user_answer 以 JSON 文本落库：空串 '""'、空数组 '[]' 长度均 ≤ 2，非空内容必然 > 2）。
+ *   （user_answer 以 JSON 文本落库：空串 '""'、空数组 '[]' 长度均 ≤ 2，1–2 字短答案
+ *   经 JSON.stringify 后也 > 2；saveAnswer 已按 trim 后非空过滤空白答案）。
  * 仅浏览未作答的记录（只有用时/标记）不算已作答，不进任何统计。
  */
 export const ATTEMPTED_SQL =
-  '(is_correct IS NOT NULL OR (user_answer IS NOT NULL AND length(trim(user_answer)) > 2))';
+  "(is_correct IS NOT NULL OR (user_answer IS NOT NULL AND length(trim(user_answer)) > 2))";

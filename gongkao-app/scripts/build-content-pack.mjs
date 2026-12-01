@@ -18,10 +18,20 @@
  *     --pack-id starter --name "测试用真实题目" --version 1.0.0 --out tests/fixtures/starter
  *
  *   node scripts/build-content-pack.mjs --source-dir "D:/粉笔题库导出" \
- *     --pack-id fenbi-2026 --name "粉笔题库 2026" --version 2026.11.1 --out 题库/.build/发布包/fenbi-2026
+ *     --pack-id fenbi-2026 --name "粉笔题库 2026" --version 2026.11.1 --out 历年试卷/题库/.build/发布包/fenbi-2026
  */
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 
 const QUESTION_TYPES = new Set([
@@ -68,11 +78,30 @@ const sourceDir = args['source-dir'];
 const packId = args['pack-id'];
 const name = args['name'];
 const version = args['version'];
-const outDir = resolve(args['out'] ?? (packId !== undefined ? `题库/.build/发布包/${packId}` : ''));
+const outDir = resolve(args['out'] ?? (packId !== undefined ? `历年试卷/题库/.build/发布包/${packId}` : ''));
+/**
+ * 原子构建：先写同目录临时文件夹，全部校验通过后再替换正式目录。
+ * 旧实现直接往 outDir 覆盖分片/PDF、最后才写 manifest；磁盘满或中断时
+ * 旧 manifest 会指向已被覆盖的新分片，整个「上一版可用内容包」被破坏。
+ */
+const buildingDir = `${outDir}.building-${process.pid}`;
+let committed = false;
+process.on('exit', () => {
+  if (committed) return;
+  try {
+    rmSync(buildingDir, { recursive: true, force: true });
+  } catch {
+    // 清理临时目录失败不影响退出码
+  }
+});
+rmSync(buildingDir, { recursive: true, force: true });
+mkdirSync(buildingDir, { recursive: true });
 const shardSize = Math.max(1, Math.min(5000, Number.parseInt(args['shard-size'] ?? '1000', 10)));
 const seedOnly = args['seed-only'] === 'true';
 const papersFile = args['papers'];
 const pdfDir = args['pdf-dir'];
+/** 单份原卷 PDF 的最小体积校验；申论小模考只有 1 题，PDF 天然小于行测整卷。 */
+const minPdfBytes = Math.max(1024, Number.parseInt(args['min-pdf-bytes'] ?? '100000', 10));
 
 if ((source === undefined) === (sourceDir === undefined)) {
   console.error('必须且只能指定 --source <file.json> 或 --source-dir <目录>');
@@ -198,11 +227,9 @@ if (papersFile !== undefined) {
   }
 }
 
-mkdirSync(outDir, { recursive: true });
-
 // 把原卷 PDF 复制到内容包内，manifest 中的 papers[].pdfFile 指向 pdf/<file>。
 if (papers !== undefined && pdfDir !== undefined) {
-  const targetDir = join(outDir, 'pdf');
+  const targetDir = join(buildingDir, 'pdf');
   mkdirSync(targetDir, { recursive: true });
   for (const paper of papers) {
     if (typeof paper.pdfFile !== 'string' || paper.pdfFile === '') continue;
@@ -214,7 +241,7 @@ if (papers !== undefined && pdfDir !== undefined) {
     }
     const targetPdf = join(targetDir, fileName);
     copyFileSync(sourcePdf, targetPdf);
-    if (statSync(targetPdf).size < 100000) {
+    if (statSync(targetPdf).size < minPdfBytes) {
       console.error(`原卷 PDF 体积异常: ${targetPdf}`);
       process.exit(1);
     }
@@ -227,7 +254,7 @@ for (let offset = 0; offset < rows.length; offset += shardSize) {
   const part = rows.slice(offset, offset + shardSize);
   const file = `shard-${String(shards.length + 1).padStart(4, '0')}.json`;
   const content = JSON.stringify(part);
-  writeFileSync(join(outDir, file), content, 'utf-8');
+  writeFileSync(join(buildingDir, file), content, 'utf-8');
   const sha256 = createHash('sha256').update(content, 'utf-8').digest('hex');
   shards.push({ file, count: part.length, sha256 });
   console.log(`  ${file}: ${part.length} 题 (${(content.length / 1024).toFixed(1)} KB)`);
@@ -245,9 +272,34 @@ const manifest = {
   ...(papers !== undefined ? { papers } : {}),
   ...(seedOnly ? { seedOnly: true } : {})
 };
-writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf-8');
+writeFileSync(join(buildingDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf-8');
+
+// 提交：旧包先改名保留，新包 rename 成功后删除旧包；失败则恢复旧包并清理临时目录。
+const backupDir = `${outDir}.old-${process.pid}`;
+rmSync(backupDir, { recursive: true, force: true });
+const hadOld = existsSync(outDir);
+try {
+  if (hadOld) renameSync(outDir, backupDir);
+  renameSync(buildingDir, outDir);
+  committed = true;
+} catch (error) {
+  try {
+    if (!existsSync(outDir) && existsSync(backupDir)) renameSync(backupDir, outDir);
+  } catch {
+    // 恢复旧包失败时保留 backupDir 供人工处理
+  }
+  console.error(`提交内容包失败（旧包已保留）：${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+}
+if (hadOld) {
+  try {
+    rmSync(backupDir, { recursive: true, force: true });
+  } catch {
+    // 旧包清理失败不影响新包可用性
+  }
+}
 
 console.log(`\n内容包已生成：${outDir}`);
 console.log(`  packId=${packId} version=${version} 共 ${rows.length} 题，${shards.length} 个分片`);
-console.log('  下一步：内容包留在 题库/.build/发布包/（内置，打包时复制）或提交到 GitHub 私有仓库，');
+console.log('  下一步：内容包留在 历年试卷/题库/.build/发布包/（内置，打包时复制）或提交到 GitHub 私有仓库，');
 console.log('  然后运行 npm run verify:content 校验，或启动应用自动导入。');

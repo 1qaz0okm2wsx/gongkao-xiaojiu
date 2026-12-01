@@ -1,5 +1,5 @@
 /**
- * ipc/handlers/sourceHandlers.ts — 地区源题库（题库/ 源 JSON）总览、导入、索引与回源修复。
+ * ipc/handlers/sourceHandlers.ts — 地区源题库（历年试卷/题库/ 源 JSON）总览、导入、索引与回源修复。
  */
 import type { IpcMainInvokeEvent } from 'electron';
 import { dialog } from 'electron';
@@ -34,7 +34,7 @@ export const sourceHandlers: Partial<{
 
   'source:pickRoot': async () => {
     const picked = await dialog.showOpenDialog({
-      title: '选择题库源目录（包含 catalog.json 的「题库」文件夹）',
+      title: '选择题库源目录（题库 或 历年试卷/题库/行测，包含 catalog.json）',
       properties: ['openDirectory']
     });
     const root = picked.filePaths[0];

@@ -8,7 +8,7 @@
  *
  * 本脚本只做归类与改名，不改题目内容：
  *   - 卷别取自每套卷 JSON 里的真实 `info.name`（如「…《行测》题（副省级网友回忆版）」）；
- *   - 目录改为 题库/国考/<卷别>/<年份>/，未分卷的早期年份放「未分卷」；
+ *   - 目录改为 历年试卷/题库/行测/国考/<卷别>/<年份>/，未分卷的早期年份放「未分卷」；
  *   - 文件名改为 `<年份> 国考 <卷别>-<paperId>.json/pdf`；
  *   - 同步更新 catalog.json 的 folder / source / variant / pdfFile；
  *   - 可重复执行：已在新位置的试卷直接跳过。
@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { composeName, nationalVariantFolder, safeSegment } from './fenbi-paper-naming.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const ROOT = join(REPO, 'gongkao-app', '题库');
+const ROOT = join(REPO, 'gongkao-app', '历年试卷', '题库', '行测');
 const CATALOG = join(ROOT, 'catalog.json');
 
 const catalog = JSON.parse(readFileSync(CATALOG, 'utf8'));

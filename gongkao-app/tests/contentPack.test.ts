@@ -47,6 +47,7 @@ import {
 } from '@main/services/contentPackService';
 import { probeDatabaseHealth } from '@main/services/recoveryService';
 import { computeDtoFingerprint } from '@main/services/fingerprint';
+import { saveQuestion } from '@main/services/questionService';
 
 const STARTER_DIR = path.join(process.cwd(), 'tests', 'fixtures', 'starter');
 
@@ -317,10 +318,73 @@ describe('内容包导入', () => {
     expect(sameFingerprint.c).toBe(1);
   });
 
+  it('编辑内容包题后再次导入同包：指纹不退化、整包仍能幂等跳过', async () => {
+    const ctx = getDb();
+    const packDir = path.join(tmpDir, 'reimport-pack');
+    writeRegularPackFromStarter(packDir, [18]);
+    const first = await importContentPackFromDirectory(ctx, packDir, { source: 'directory' });
+    expect(first.imported).toBe(18);
+
+    const row = ctx.raw
+      .prepare(
+        `SELECT id, external_id, fingerprint, stem, options, correct_answer, explanation,
+                module, sub_module, difficulty, source, year, material, group_id
+         FROM questions WHERE external_id = ?`
+      )
+      .get('19526238') as {
+      id: string;
+      external_id: string;
+      fingerprint: string;
+      stem: string;
+      options: string | null;
+      correct_answer: string;
+      explanation: string;
+      module: string;
+      sub_module: string;
+      difficulty: number;
+      source: string;
+      year: number | null;
+      material: string | null;
+      group_id: string | null;
+    };
+    expect(row.external_id).toBe('19526238');
+
+    const saved = saveQuestion(ctx, {
+      id: row.id,
+      type: 'single_choice',
+      stem: row.stem,
+      options: row.options !== null ? (JSON.parse(row.options) as Record<string, string>) : null,
+      correctAnswer: (() => {
+        const parsed: unknown = JSON.parse(row.correct_answer);
+        return Array.isArray(parsed) ? (parsed as string[]) : [String(parsed)];
+      })(),
+      explanation: '用户编辑后的解析（不应改变内容包指纹）',
+      module: row.module as 'verbal',
+      subModule: row.sub_module,
+      difficulty: row.difficulty,
+      source: row.source,
+      year: row.year,
+      cognitiveLevel: null,
+      material: row.material,
+      groupId: row.group_id,
+      tags: []
+    });
+    expect(saved).not.toBe('duplicate');
+    const afterEdit = ctx.raw
+      .prepare('SELECT fingerprint, external_id FROM questions WHERE id = ?')
+      .get(row.id) as { fingerprint: string; external_id: string };
+    expect(afterEdit.fingerprint).toBe(row.fingerprint);
+
+    const second = await importContentPackFromDirectory(ctx, packDir, { source: 'directory' });
+    expect(second.imported).toBe(0);
+    expect(second.skipped).toBe(18);
+    expect(countQuestions(ctx)).toBe(18);
+  });
+
   it('溯源回填遇到分片损坏时安全降级，不阻断 content:status', () => {
     const ctx = getDb();
     const mockRoot = path.join(tmpDir, 'broken-provenance-app');
-    const packDir = path.join(mockRoot, '题库', '.build', '发布包', 'starter');
+    const packDir = path.join(mockRoot, '历年试卷', '题库', '.build', '发布包', 'starter');
     copyDirSync(STARTER_DIR, packDir);
     const now = Date.now();
     ctx.raw
@@ -340,13 +404,17 @@ describe('内容包导入', () => {
   it('并发 ensureBundled（StrictMode 双执行）共享同一次导入', async () => {
     const ctx = getDb();
     const mockRoot = path.join(tmpDir, 'concurrent-app');
-    copyDirSync(STARTER_DIR, path.join(mockRoot, '题库', '.build', '发布包', 'starter'));
+    copyDirSync(STARTER_DIR, path.join(mockRoot, '历年试卷', '题库', '.build', '发布包', 'starter'));
     appPathRef.value = mockRoot;
+    const progressA: string[] = [];
+    const progressB: string[] = [];
     const [first, second] = await Promise.all([
-      ensureBundledContentPacks(ctx),
-      ensureBundledContentPacks(ctx)
+      ensureBundledContentPacks(ctx, (progress) => progressA.push(progress.message)),
+      ensureBundledContentPacks(ctx, (progress) => progressB.push(progress.message))
     ]);
     expect(first).toBe(second);
+    expect(progressA.length).toBeGreaterThan(0);
+    expect(progressB.length).toBeGreaterThan(0);
     expect(countQuestions(ctx)).toBe(18);
     const state = ctx.raw
       .prepare('SELECT value FROM app_kv WHERE key = ?')
@@ -457,7 +525,7 @@ describe('数据库损坏恢复', () => {
 
     // 启动路径：ensureBundledContentPacks 读取内置 starter（在隔离的 mock app 根目录下）
     const mockRoot = path.join(tmpDir, 'mock-app');
-    copyDirSync(STARTER_DIR, path.join(mockRoot, '题库', '.build', '发布包', 'starter'));
+    copyDirSync(STARTER_DIR, path.join(mockRoot, '历年试卷', '题库', '.build', '发布包', 'starter'));
     appPathRef.value = mockRoot;
 
     const ensured = await ensureBundledContentPacks(ctx);

@@ -2,7 +2,7 @@
  * tools/pdf-render-main.cjs — 从已导出的粉笔结构化 JSON 本地生成干净试卷 PDF（官方 PDF 接口有频率限制时的兜底）。
  *
  * 只使用真实题干/选项/材料；不包含答案、解析、粉笔用户标记。
- * 输出到 题库/<group>/<region>/<year>/<source>-<paperId>.pdf；已存在的 PDF 不覆盖。
+ * 输出到 历年试卷/题库/<group>/<region>/<year>/<source>-<paperId>.pdf；已存在的 PDF 不覆盖。
  *
  * 用法（由 tools/render-regional-pdfs.mjs 启动）：
  *   electron tools/pdf-render-main.cjs --root <题库> --limit 0 --concurrency 2
@@ -19,7 +19,7 @@ function arg(name, fallback) {
   const idx = process.argv.indexOf(`--${name}`);
   return idx >= 0 ? process.argv[idx + 1] : fallback;
 }
-const ROOT = path.resolve(arg('root', path.join(__dirname, '..', 'gongkao-app', '题库')));
+const ROOT = path.resolve(arg('root', path.join(__dirname, '..', 'gongkao-app', '历年试卷', '题库')));
 const LIMIT = Number.parseInt(arg('limit', '0'), 10);
 const CONCURRENCY = Math.max(1, Number.parseInt(arg('concurrency', '2'), 10));
 const ONLY = String(arg('paper', ''));

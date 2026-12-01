@@ -2,9 +2,10 @@
  * routes/ComposePage.tsx — 智能组卷（提示词 5）：
  * 模块均衡 / 难度梯度 / 弱项强化 / 错题变式 / 真题卷 五种模式 + 避重窗口 + 种子复现。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { invoke } from '@renderer/lib/ipc';
+import { confirmDialog } from '@renderer/components/common/confirm';
 import {
   COMPOSE_MODE_LABELS,
   EXAM_MODULES,
@@ -13,7 +14,7 @@ import {
   QUESTION_TYPE_LABELS,
   XINGCE_MODULES
 } from '@shared/constants';
-import type { ComposeConfig, ComposeResult } from '@shared/types';
+import type { ComposeConfig, ComposePoolScope, ComposeResult } from '@shared/types';
 import { Plus, Minus } from 'lucide-react';
 
 type Mode = ComposeConfig['mode'];
@@ -34,11 +35,12 @@ const YEAR_FROM_BY_RANGE: Record<'all' | '3y' | '5y' | '10y', number | undefined
 };
 
 /**
- * 组卷页可选模式：排除「考点专项」——它以「考点目录」页选中的知识点为入口，
- * 本页没有知识点选择面板，列出来只会得到一个空配置。
+ * 组卷页可选模式：排除「考点专项」与「专题随机」——它们分别以「考点目录」页和
+ * 「专题练习」页的知识点选择为入口，本页没有 targets 配置面板，列出来只会静默落回
+ * 模块均衡组卷（用户选专题却生成模块均衡练习）。
  */
 const COMPOSE_PAGE_MODES: Mode[] = (Object.keys(COMPOSE_MODE_LABELS) as Mode[]).filter(
-  (m) => m !== 'sub_module'
+  (m) => m !== 'sub_module' && m !== 'topic'
 );
 
 export function ComposePage(): JSX.Element {
@@ -57,6 +59,9 @@ export function ComposePage(): JSX.Element {
   const [gradientModules, setGradientModules] = useState<string[]>([...XINGCE_MODULES]);
   const [excludeDays, setExcludeDays] = useState<string>('30');
   const [yearRange, setYearRange] = useState<'all' | '3y' | '5y' | '10y'>('all');
+  /** 题源：专题题库 / 历年试卷 / 自动（专题有题用专题，否则历年试卷） */
+  const [poolScope, setPoolScope] = useState<ComposePoolScope>('auto');
+  const [poolCounts, setPoolCounts] = useState<{ topic: number; paper: number } | null>(null);
   const [seed, setSeed] = useState('');
   const [mixOriginal, setMixOriginal] = useState(false);
   const [source, setSource] = useState('');
@@ -69,6 +74,8 @@ export function ComposePage(): JSX.Element {
   const [preview, setPreview] = useState<ComposeResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** 预览请求序号：配置变化后旧预览结果不能覆盖新配置（即使组件没有重挂） */
+  const previewSeqRef = useRef(0);
 
   useEffect(() => {
     const loadSources = async (): Promise<void> => {
@@ -76,13 +83,60 @@ export function ComposePage(): JSX.Element {
         const res = await invoke('paper:sources', {});
         setSources(res.sources);
         if (res.sources.length > 0 && source === '') setSource(res.sources[0] ?? '');
-      } catch {
+      } catch (e) {
         setSources([]);
+        // 之前静默吞掉会显示「题库中没有带来源的题目」，掩盖真实 IPC 错误
+        setError(`读取真题卷来源失败：${e instanceof Error ? e.message : String(e)}`);
       }
     };
     void loadSources();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 题源数量：用于显示「专题题库 N / 历年试卷 M」并在专题为空时自动选择历年试卷
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [topic, paper] = await Promise.all([
+          invoke('question:list', { page: 1, pageSize: 1, filters: { scope: 'topic' } }),
+          invoke('question:list', { page: 1, pageSize: 1, filters: { scope: 'paper' } })
+        ]);
+        if (!cancelled) setPoolCounts({ topic: Number(topic.total), paper: Number(paper.total) });
+      } catch {
+        // 数量只是展示增强；失败时按 auto 处理
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 任一配置变化都使上一次预览失效：否则用户切换模式后仍看到旧模式的分布，
+  // 误以为当前配置就是预览结果。
+  useEffect(() => {
+    previewSeqRef.current += 1;
+    setPreview(null);
+    // 旧预览请求可能永远等不到（seq 已失效），必须在这里解除 busy，否则按钮永久禁用
+    setBusy(false);
+  }, [
+    mode,
+    studyMode,
+    moduleCounts,
+    total,
+    ratio,
+    gradientModules,
+    excludeDays,
+    yearRange,
+    seed,
+    mixOriginal,
+    source,
+    realExtract,
+    realOrder,
+    typeCounts,
+    duration,
+    poolScope
+  ]);
 
   const buildConfig = (): ComposeConfig => {
     const seedNum = seed === '' ? undefined : Number.parseInt(seed, 10);
@@ -91,7 +145,7 @@ export function ComposePage(): JSX.Element {
     const yearFrom = YEAR_FROM_BY_RANGE[yearRange];
     switch (mode) {
       case 'module_balance':
-        return { mode, moduleCounts, yearFrom, excludeRecentDays: Number.isFinite(days) ? days : 0, seed: seedNum };
+        return { mode, moduleCounts, yearFrom, excludeRecentDays: Number.isFinite(days) ? days : 0, seed: seedNum, poolScope };
       case 'difficulty_gradient':
         return {
           mode,
@@ -99,27 +153,35 @@ export function ComposePage(): JSX.Element {
           ratio,
           modules: gradientModules as Array<(typeof XINGCE_MODULES)[number]>,
           yearFrom,
+          poolScope,
           excludeRecentDays: Number.isFinite(days) ? days : 0,
           seed: seedNum
         };
       case 'weakness':
-        return { mode, totalQuestions: total, weaknesses: [], yearFrom, excludeRecentDays: Number.isFinite(days) ? days : 0, seed: seedNum };
+        return { mode, totalQuestions: total, weaknesses: [], yearFrom, excludeRecentDays: Number.isFinite(days) ? days : 0, seed: seedNum, poolScope };
       case 'wrong_variation':
         return {
           mode,
           totalQuestions: total,
           wrongQuestionIds: [],
           includeOriginal: mixOriginal,
-          excludeRecentDays: Number.isFinite(days) ? days : 0,
-          seed: seedNum
+          // 错题本身就是「最近答错」的题：默认避重 30 天会把变式候选也全部排除，
+          // 导致错题变式组卷抽不到题；该模式默认不避重。
+          excludeRecentDays: 0,
+          seed: seedNum,
+          poolScope
         };
       case 'real_paper': {
+        if (source.trim() === '') {
+          throw new Error('题库中没有可用的真题卷来源，请先导入带来源的题目');
+        }
         const base = {
           mode,
           source,
           // 整卷抽取按用户选择分节/洗牌；按题型/按模块抽取的顺序由配置本身决定
           order: realExtract === 'full' ? realOrder : undefined,
-          excludeRecentDays: Number.isFinite(days) ? days : 0,
+          // 真题卷要复现整卷：默认避重 30 天会让「再做一次」抽不齐题
+          excludeRecentDays: 0,
           seed: seedNum
         };
         if (realExtract === 'byType') {
@@ -138,7 +200,7 @@ export function ComposePage(): JSX.Element {
         return base;
       }
       default:
-        return { mode: 'module_balance', moduleCounts, yearFrom: YEAR_FROM_BY_RANGE[yearRange], excludeRecentDays: Number.isFinite(days) ? days : 0, seed: seedNum };
+        return { mode: 'module_balance', moduleCounts, yearFrom: YEAR_FROM_BY_RANGE[yearRange], excludeRecentDays: Number.isFinite(days) ? days : 0, seed: seedNum, poolScope };
     }
   };
 
@@ -178,17 +240,22 @@ export function ComposePage(): JSX.Element {
   };
 
   const doPreview = async (): Promise<void> => {
+    const seq = ++previewSeqRef.current;
     setError(null);
     setBusy(true);
     try {
       const config = await buildServerConfig();
       const res = await invoke('paper:compose', config);
+      // 请求期间配置变化：丢弃旧模式的分布，否则用户看到的预览与当前配置不符
+      if (seq !== previewSeqRef.current) return;
       setPreview(res);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setPreview(null);
+      if (seq === previewSeqRef.current) {
+        setError(e instanceof Error ? e.message : String(e));
+        setPreview(null);
+      }
     } finally {
-      setBusy(false);
+      if (seq === previewSeqRef.current) setBusy(false);
     }
   };
 
@@ -210,6 +277,20 @@ export function ComposePage(): JSX.Element {
         durationSeconds,
         studyMode
       });
+      // 组卷警告（题量不足/突破软上限/避重排除等）不能静默丢弃：
+      // 开卷前让用户确认，取消则删除刚创建的空会话，避免历史里留下孤儿记录。
+      if (res.warnings.length > 0) {
+        const proceed = await confirmDialog({
+          title: '组卷提示',
+          message: `${res.warnings.join('\n')}\n\n是否仍按当前结果开始练习？`,
+          confirmText: '开始练习',
+          cancelText: '返回调整'
+        });
+        if (!proceed) {
+          await invoke('session:delete', { ids: [res.sessionId] }).catch(() => undefined);
+          return;
+        }
+      }
       navigate(`/practice/${res.sessionId}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -247,6 +328,41 @@ export function ComposePage(): JSX.Element {
         </div>
 
           <div className="mt-4 space-y-3">
+          {/* 题源：专题题库 / 历年试卷。专题为空时自动从历年试卷随机抽题 */}
+          {mode !== 'real_paper' && (
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <span className="w-20 shrink-0">题源</span>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="题源">
+                {(
+                  [
+                    ['auto', `自动（${(poolCounts?.topic ?? 0) > 0 ? '专题题库' : '历年试卷'}）`],
+                    ['topic', `专题题库${poolCounts !== null ? ` ${poolCounts.topic}` : ''}`],
+                    ['paper', `历年试卷${poolCounts !== null ? ` ${poolCounts.paper}` : ''}`]
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    disabled={value === 'topic' && poolCounts !== null && poolCounts.topic === 0}
+                    className={`chip px-3 py-1 disabled:cursor-not-allowed disabled:opacity-50 ${
+                      poolScope === value
+                        ? 'border-blue-500 bg-blue-50 text-blue-600 dark:bg-blue-900/40'
+                        : 'border-slate-300'
+                    }`}
+                    onClick={() => setPoolScope(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-xs text-slate-400">
+                {poolCounts !== null && poolCounts.topic === 0
+                  ? '专题题库为空，本次从历年试卷随机抽题'
+                  : '专题有题时自动用专题；也可手动选历年试卷'}
+              </span>
+            </div>
+          )}
+
           {/* 出题模式：做题（默认）/ 背题（直接展示答案与解析，不判分、不计时） */}
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <span className="w-20 shrink-0">出题模式</span>
@@ -362,7 +478,12 @@ export function ComposePage(): JSX.Element {
                     className="input w-16"
                     min={0}
                     value={ratio[k]}
-                    onChange={(e) => setRatio((r) => ({ ...r, [k]: Math.max(0, Number.parseInt(e.target.value, 10) || 0) }))}
+                    onChange={(e) =>
+                    setRatio((r) => ({
+                      ...r,
+                      [k]: Math.max(0, Math.min(100, Number.parseInt(e.target.value, 10) || 0))
+                    }))
+                  }
                   />
                 ))}
                 <span className="text-xs text-slate-400">（1–2 易 / 3 中 / 4–5 难）</span>
@@ -541,7 +662,11 @@ export function ComposePage(): JSX.Element {
                 min={0}
                 max={3650}
                 value={excludeDays}
-                onChange={(e) => setExcludeDays(e.target.value)}
+                onChange={(e) =>
+                  setExcludeDays(
+                    String(Math.max(0, Math.min(3650, Number.parseInt(e.target.value, 10) || 0)))
+                  )
+                }
               />
               <span className="text-xs text-slate-400">天（0 = 不避重）</span>
             </label>
@@ -561,7 +686,11 @@ export function ComposePage(): JSX.Element {
                   className="input w-24"
                   placeholder="分钟"
                   value={duration}
-                  onChange={(e) => setDuration(e.target.value.replace(/\D/g, ''))}
+                  onChange={(e) =>
+                    setDuration(
+                      String(Math.max(0, Math.min(1440, Number.parseInt(e.target.value, 10) || 0)))
+                    )
+                  }
                 />
                 <span className="text-xs text-slate-400">（留空正计时；最低 2 分钟）</span>
               </label>

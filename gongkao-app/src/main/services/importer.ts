@@ -11,13 +11,16 @@ import { eq, inArray } from 'drizzle-orm';
 import { IMPORT_BATCH_SIZE } from '@shared/constants';
 import type {
   ImportProgress,
+  ImportRowError,
   ImportStrategy,
   ImportSummary,
   QuestionImportDto
 } from '@shared/types';
 import type { DbContext } from '@main/db/client';
 import { importBatches, questions, questionTags, tags } from '@main/db/schema';
+import { queryAll } from '@main/db/sql';
 import { computeDtoFingerprint } from './fingerprint';
+import { normalizeStem } from '@shared/text';
 import { normalizeChoiceAnswer } from './grade';
 import { countQuestionImages } from './imageStats';
 
@@ -144,27 +147,33 @@ export interface ImportBatchMeta {
   format?: 'json' | 'csv' | undefined;
 }
 
-/**
- * 执行导入：分批查重 + 写库 + 打标签。
- * 每批在一个事务内完成，失败仅影响该批，已完成的批次保留。
- *
- * 同时在 import_batches 落一行批次记录（可追溯/审计），导入的题目通过
- * questions.import_batch_id 关联——用户可回答「哪些是上次那批进来的」。
- *
- * overwrite 策略的标签语义由 `preserveUserTags` 控制（默认 true 保留用户手工标签）：
- * - true：合并——用户旧标签保留，叠加导入文件中的标签（向后兼容的历史行为）
- * - false：替换——先清空旧标签再以导入文件为准（与编辑器 saveQuestion 的 replaceTags 语义一致）
- */
-export function executeImport(
+interface ImportRun {
+  prepared: PreparedRow[];
+  summary: ImportSummary;
+  batchId: string;
+  totalBatches: number;
+  totalRows: number;
+  /** 进入 DTO 之前就失败的行（JSON/CSV 解析错误）：进度与批次审计必须计入 */
+  preFailedCount: number;
+}
+
+function createImportRun(
   ctx: DbContext,
   dtos: readonly QuestionImportDto[],
   strategy: ImportStrategy,
   onProgress: ProgressCallback | null,
-  preserveUserTags = true,
-  batchMeta?: ImportBatchMeta
-): ImportSummary {
+  batchMeta: ImportBatchMeta | undefined,
+  preFailed: readonly ImportRowError[]
+): ImportRun {
   const prepared = prepareRows(dtos);
-  const summary: ImportSummary = { imported: 0, skipped: 0, overwritten: 0, kept: 0, failed: [] };
+  const summary: ImportSummary = {
+    imported: 0,
+    skipped: 0,
+    overwritten: 0,
+    kept: 0,
+    failed: [...preFailed]
+  };
+  const totalRows = prepared.length + preFailed.length;
   const totalBatches = Math.max(1, Math.ceil(prepared.length / IMPORT_BATCH_SIZE));
 
   // 创建批次记录（finishedAt 留空，导入完成后回填统计）
@@ -177,133 +186,189 @@ export function executeImport(
       sourceFile: batchMeta?.sourceFile ?? '',
       strategy,
       format: batchMeta?.format ?? 'json',
-      totalRows: prepared.length,
+      totalRows,
       startedAt
     })
     .run();
 
   onProgress?.({
     phase: 'deduping',
-    processed: 0,
-    total: prepared.length,
+    processed: preFailed.length,
+    total: totalRows,
     batch: 0,
     totalBatches
   });
 
-  for (let batchIndex = 0; batchIndex < totalBatches; batchIndex += 1) {
-    const start = batchIndex * IMPORT_BATCH_SIZE;
-    const batch = prepared.slice(start, start + IMPORT_BATCH_SIZE);
-    if (batch.length === 0) break;
+  return {
+    prepared,
+    summary,
+    batchId,
+    totalBatches,
+    totalRows,
+    preFailedCount: preFailed.length
+  };
+}
 
-    const fingerprints = [...new Set(batch.map((p) => p.fingerprint))];
-    const existingMap = new Map<string, string>(); // fingerprint -> id
-    const existingRows = ctx.orm
-      .select({ id: questions.id, fingerprint: questions.fingerprint })
+/** 处理一批：查重 + 写库 + 打标签（每批一个事务，逐行 savepoint）。 */
+function processImportBatch(
+  ctx: DbContext,
+  run: ImportRun,
+  batchIndex: number,
+  strategy: ImportStrategy,
+  preserveUserTags: boolean,
+  onProgress: ProgressCallback | null
+): void {
+  const { prepared, summary, batchId } = run;
+  const start = batchIndex * IMPORT_BATCH_SIZE;
+  const batch = prepared.slice(start, start + IMPORT_BATCH_SIZE);
+  if (batch.length === 0) return;
+
+  const fingerprints = [...new Set(batch.map((p) => p.fingerprint))];
+  const existingMap = new Map<string, string>(); // fingerprint -> id
+  const existingRows = ctx.orm
+    .select({ id: questions.id, fingerprint: questions.fingerprint })
+    .from(questions)
+    .where(inArray(questions.fingerprint, fingerprints))
+    .all();
+  for (const row of existingRows) {
+    existingMap.set(row.fingerprint, row.id);
+  }
+  // externalId 兜底匹配（题干被编辑/指纹带 key）：整批一次查询，避免逐行 N+1。
+  const externalIds = [
+    ...new Set(
+      batch
+        .map((p) => p.dto.externalId?.trim() ?? '')
+        .filter((id) => id !== '')
+    )
+  ];
+  const externalMap = new Map<string, string>();
+  if (externalIds.length > 0) {
+    const externalRows = ctx.orm
+      .select({ id: questions.id, externalId: questions.externalId })
       .from(questions)
-      .where(inArray(questions.fingerprint, fingerprints))
+      .where(inArray(questions.externalId, externalIds))
       .all();
-    for (const row of existingRows) {
-      existingMap.set(row.fingerprint, row.id);
+    for (const row of externalRows) {
+      if (row.externalId !== null) externalMap.set(row.externalId, row.id);
     }
+  }
 
-    ctx.orm.transaction(() => {
-      for (let i = 0; i < batch.length; i += 1) {
-        const preparedRow = batch[i];
-        if (preparedRow === undefined) continue;
-        const index = start + i;
-        // 逐行 savepoint：某行写题库/标签失败时只回滚这一行，不能留下半条题或
-        // 把整个批次静默标成成功（此前 catch 只记录失败，但已写入的部分会提交）。
-        const savepoint = `import_row_${batchIndex}_${i}`;
-        ctx.raw.exec(`SAVEPOINT ${savepoint}`);
-        try {
-          const existingId = existingMap.get(preparedRow.fingerprint);
-          const rowValues = toRowValues(preparedRow);
-          const tagIds = ensureTags(ctx, preparedRow.dto.tags ?? []);
+  ctx.orm.transaction(() => {
+    for (let i = 0; i < batch.length; i += 1) {
+      const preparedRow = batch[i];
+      if (preparedRow === undefined) continue;
+      const index = start + i;
+      // 逐行 savepoint：某行写题库/标签失败时只回滚这一行，不能留下半条题或
+      // 把整个批次静默标成成功（此前 catch 只记录失败，但已写入的部分会提交）。
+      const savepoint = `import_row_${batchIndex}_${i}`;
+      ctx.raw.exec(`SAVEPOINT ${savepoint}`);
+      try {
+        let existingId = existingMap.get(preparedRow.fingerprint);
+        // 题干被编辑过 / 内容包指纹带 key 时，fingerprint 可能对不上；
+        // externalId 唯一且稳定，作为兜底匹配，避免重导入时撞唯一约束整行失败。
+        if (existingId === undefined) {
+          const externalId = preparedRow.dto.externalId?.trim() ?? '';
+          if (externalId !== '') existingId = externalMap.get(externalId);
+        }
+        const rowValues = toRowValues(preparedRow);
+        const tagIds = ensureTags(ctx, preparedRow.dto.tags ?? []);
 
-          if (existingId !== undefined) {
-            if (strategy === 'skip') {
-              // 已存在的题（例如先由内容包导入）可能缺少来源 id / 地区：
-              // 这里只补空值，不覆盖已有内容，保证后续回源修复能找到唯一题目 id。
-              if (rowValues.externalId !== null || rowValues.region !== '') {
-                ctx.raw
-                  .prepare(
-                    `UPDATE questions
-                     SET external_id = COALESCE(external_id, ?),
-                         region = CASE WHEN region = '' OR region IS NULL THEN ? ELSE region END
-                     WHERE id = ?`
-                  )
-                  .run(rowValues.externalId, rowValues.region, existingId);
-              }
-              summary.skipped += 1;
-            } else if (strategy === 'overwrite') {
-              ctx.orm
-                .update(questions)
-                .set({ ...rowValues, updatedAt: Date.now() })
-                .where(eq(questions.id, existingId))
-                .run();
-              if (!preserveUserTags) clearTags(ctx, existingId);
-              linkTags(ctx, existingId, tagIds);
-              summary.overwritten += 1;
-            } else {
-              // keep：作为新题保留（使用变体指纹绕过唯一约束）
-              const variant = makeKeepVariantFingerprint(ctx, preparedRow.fingerprint);
-              const newId = randomUUID();
-              ctx.orm
-                .insert(questions)
-                .values({
-                  id: newId,
-                  ...rowValues,
-                  fingerprint: variant,
-                  // keep 是新题副本，不能复用同一粉笔题目 id（唯一索引会冲突）
-                  externalId: null,
-                  importBatchId: batchId,
-                  createdAt: Date.now(),
-                  updatedAt: Date.now()
-                })
-                .run();
-              linkTags(ctx, newId, tagIds);
-              summary.kept += 1;
+        if (existingId !== undefined) {
+          if (strategy === 'skip') {
+            // 已存在的题（例如先由内容包导入）可能缺少来源 id / 地区：
+            // 这里只补空值，不覆盖已有内容，保证后续回源修复能找到唯一题目 id。
+            if (rowValues.externalId !== null || rowValues.region !== '') {
+              ctx.raw
+                .prepare(
+                  `UPDATE questions
+                   SET external_id = COALESCE(external_id, ?),
+                       region = CASE WHEN region = '' OR region IS NULL THEN ? ELSE region END
+                   WHERE id = ?`
+                )
+                .run(rowValues.externalId, rowValues.region, existingId);
             }
+            summary.skipped += 1;
+          } else if (strategy === 'overwrite') {
+            ctx.orm
+              .update(questions)
+              .set({ ...rowValues, updatedAt: Date.now() })
+              .where(eq(questions.id, existingId))
+              .run();
+            if (!preserveUserTags) clearTags(ctx, existingId);
+            linkTags(ctx, existingId, tagIds);
+            summary.overwritten += 1;
           } else {
+            // keep：作为新题保留（使用变体指纹绕过唯一约束）
+            const variant = makeKeepVariantFingerprint(ctx, preparedRow.fingerprint);
             const newId = randomUUID();
             ctx.orm
               .insert(questions)
               .values({
                 id: newId,
                 ...rowValues,
+                fingerprint: variant,
+                // keep 是新题副本，不能复用同一粉笔题目 id（唯一索引会冲突）；
+                // 稳定去重身份改由 dedupeKey（导出时写入 fingerprint）保留。
+                externalId: null,
                 importBatchId: batchId,
                 createdAt: Date.now(),
                 updatedAt: Date.now()
               })
               .run();
             linkTags(ctx, newId, tagIds);
-            summary.imported += 1;
+            summary.kept += 1;
           }
-          ctx.raw.exec(`RELEASE ${savepoint}`);
-        } catch (error) {
-          try {
-            ctx.raw.exec(`ROLLBACK TO ${savepoint}`);
-            ctx.raw.exec(`RELEASE ${savepoint}`);
-          } catch (rollbackError) {
-            console.warn('[import] savepoint rollback failed:', rollbackError);
-          }
-          summary.failed.push({
-            index,
-            reason: error instanceof Error ? error.message : String(error)
-          });
+        } else {
+          const newId = randomUUID();
+          ctx.orm
+            .insert(questions)
+            .values({
+              id: newId,
+              ...rowValues,
+              importBatchId: batchId,
+              createdAt: Date.now(),
+              updatedAt: Date.now()
+            })
+            .run();
+          linkTags(ctx, newId, tagIds);
+          // 同一批次内的后续重复行也要命中策略（skip/overwrite），
+          // 不能等到撞 SQLite 唯一索引才报一条难懂的 UNIQUE 错误。
+          existingMap.set(preparedRow.fingerprint, newId);
+          const insertedExternalId = preparedRow.dto.externalId?.trim() ?? '';
+          if (insertedExternalId !== '') externalMap.set(insertedExternalId, newId);
+          summary.imported += 1;
         }
+        ctx.raw.exec(`RELEASE ${savepoint}`);
+      } catch (error) {
+        try {
+          ctx.raw.exec(`ROLLBACK TO ${savepoint}`);
+          ctx.raw.exec(`RELEASE ${savepoint}`);
+        } catch (rollbackError) {
+          console.warn('[import] savepoint rollback failed:', rollbackError);
+        }
+        summary.failed.push({
+          index,
+          reason: error instanceof Error ? error.message : String(error)
+        });
       }
-    });
+    }
+  });
 
-    onProgress?.({
-      phase: 'writing',
-      processed: Math.min(start + batch.length, prepared.length),
-      total: prepared.length,
-      batch: batchIndex + 1,
-      totalBatches
-    });
-  }
+  onProgress?.({
+    phase: 'writing',
+    processed: run.preFailedCount + Math.min(start + batch.length, prepared.length),
+    total: run.totalRows,
+    batch: batchIndex + 1,
+    totalBatches: run.totalBatches
+  });
+}
 
+function finalizeImportRun(
+  ctx: DbContext,
+  run: ImportRun,
+  onProgress: ProgressCallback | null
+): ImportSummary {
+  const { summary, batchId } = run;
   // 回填批次统计（finishedAt + 各项计数）
   ctx.orm
     .update(importBatches)
@@ -320,12 +385,57 @@ export function executeImport(
 
   onProgress?.({
     phase: 'done',
-    processed: prepared.length,
-    total: prepared.length,
-    batch: totalBatches,
-    totalBatches
+    processed: run.totalRows,
+    total: run.totalRows,
+    batch: run.totalBatches,
+    totalBatches: run.totalBatches
   });
   return summary;
+}
+
+/** 让出事件循环：大文件手动导入期间主进程仍要响应其它 IPC（切页/取消/进度渲染）。 */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+/**
+ * 执行导入（同步版本，供内容包/源卷导入在分片之间自行让出事件循环时使用）。
+ *
+ * @param preFailed 进入 DTO 前就失败的行（CSV 映射/JSON 解析错误）；
+ *   必须计入 import_batches.total_rows / failed_count，否则审计记录与实际源行数对不上。
+ */
+export function executeImport(
+  ctx: DbContext,
+  dtos: readonly QuestionImportDto[],
+  strategy: ImportStrategy,
+  onProgress: ProgressCallback | null,
+  preserveUserTags = true,
+  batchMeta?: ImportBatchMeta,
+  preFailed: readonly ImportRowError[] = []
+): ImportSummary {
+  const run = createImportRun(ctx, dtos, strategy, onProgress, batchMeta, preFailed);
+  for (let batchIndex = 0; batchIndex < run.totalBatches; batchIndex += 1) {
+    processImportBatch(ctx, run, batchIndex, strategy, preserveUserTags, onProgress);
+  }
+  return finalizeImportRun(ctx, run, onProgress);
+}
+
+/** 执行导入（异步版本）：每批之间让出事件循环，手动大文件导入不阻塞界面。 */
+export async function executeImportAsync(
+  ctx: DbContext,
+  dtos: readonly QuestionImportDto[],
+  strategy: ImportStrategy,
+  onProgress: ProgressCallback | null,
+  preserveUserTags = true,
+  batchMeta?: ImportBatchMeta,
+  preFailed: readonly ImportRowError[] = []
+): Promise<ImportSummary> {
+  const run = createImportRun(ctx, dtos, strategy, onProgress, batchMeta, preFailed);
+  for (let batchIndex = 0; batchIndex < run.totalBatches; batchIndex += 1) {
+    await yieldToEventLoop();
+    processImportBatch(ctx, run, batchIndex, strategy, preserveUserTags, onProgress);
+  }
+  return finalizeImportRun(ctx, run, onProgress);
 }
 
 /** 批次列表（导入历史；新在前） */
@@ -346,12 +456,18 @@ export function listImportBatches(ctx: DbContext, limit = 50): Array<{
 }> {
   const rows = ctx.orm.select().from(importBatches).all();
   const sorted = rows.sort((a, b) => b.startedAt - a.startedAt).slice(0, Math.max(1, Math.min(500, limit)));
+  const ids = sorted.map((r) => r.id);
+  const countRows = ids.length > 0
+    ? queryAll<{ batch_id: string; c: number }>(
+        ctx.raw,
+        `SELECT import_batch_id AS batch_id, COUNT(*) AS c FROM questions
+         WHERE import_batch_id IN (${ids.map(() => '?').join(',')}) GROUP BY import_batch_id`,
+        ids
+      )
+    : [];
+  const counts = new Map(countRows.map((r) => [r.batch_id, r.c]));
   return sorted.map((r) => {
-    const cnt = ctx.orm
-      .select({ id: questions.id })
-      .from(questions)
-      .where(eq(questions.importBatchId, r.id))
-      .all().length;
+    const cnt = counts.get(r.id) ?? 0;
     return {
       id: r.id,
       sourceFile: r.sourceFile,
@@ -386,16 +502,20 @@ export function deleteImportBatch(ctx: DbContext, batchId: string, deleteQuestio
 /** 全库查重扫描：返回指纹重复的分组 */
 export function scanDuplicates(ctx: DbContext): Array<{ fingerprint: string; questionIds: string[]; preview: string }> {
   const rows = ctx.orm
-    .select({ id: questions.id, fingerprint: questions.fingerprint, stem: questions.stem })
+    .select({ id: questions.id, stem: questions.stem })
     .from(questions)
     .all();
+  // 按「归一化题干」分组，而不是按 fingerprint：fingerprint 有唯一索引，
+  // 正常库里永远不可能重复，旧实现的全库查重永远返回空。内容包同题干题带
+  // fingerprintKey 会产生不同 fingerprint，但用户视角仍是重复题。
   const groups = new Map<string, { ids: string[]; preview: string }>();
   for (const row of rows) {
-    const list = groups.get(row.fingerprint);
+    const key = normalizeStem(row.stem);
+    const list = groups.get(key);
     if (list !== undefined) {
       list.ids.push(row.id);
     } else {
-      groups.set(row.fingerprint, { ids: [row.id], preview: row.stem.slice(0, 80) });
+      groups.set(key, { ids: [row.id], preview: row.stem.slice(0, 80) });
     }
   }
   const out: Array<{ fingerprint: string; questionIds: string[]; preview: string }> = [];

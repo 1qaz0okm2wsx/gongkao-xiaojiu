@@ -397,7 +397,7 @@ export const importBatches = sqliteTable(
 /**
  * 源题库索引：粉笔题目 id -> 项目内源 JSON 文件。
  *
- * 由「地区题库」扫描 `题库/catalog.json` 与各试卷 JSON 生成，用于：
+ * 由「地区题库」扫描 `历年试卷/题库/行测/catalog.json` 与各试卷 JSON 生成，用于：
  * - 回源校验/修复时按题目唯一 id 快速定位源文件（不必每次遍历 903 个 JSON）；
  * - 统计源数据覆盖的题位数量（题位可跨卷复用，不按题干去重）。
  */
@@ -484,6 +484,25 @@ export const statsSnapshots = sqliteTable(
  * 由 sessionService.saveAnswer 与 questionService.deleteQuestions 维护（同事务）。
  * 索引：(is_correct, answered_at) 支撑错题池；answered_at 支撑时间筛选。
  */
+/** 每题全局收藏/存疑状态：v8 历史按「曾标记」回填，之后由显式切换更新。 */
+export const questionLatestFlags = sqliteTable(
+  'question_latest_flags',
+  {
+    questionId: text('question_id')
+      .primaryKey()
+      .references(() => questions.id, { onDelete: 'cascade' }),
+    markedFavorite: integer('marked_favorite', { mode: 'boolean' }).notNull().default(false),
+    markedUncertain: integer('marked_uncertain', { mode: 'boolean' }).notNull().default(false),
+    favoriteAt: integer('favorite_at'),
+    uncertainAt: integer('uncertain_at'),
+    updatedAt: integer('updated_at').notNull()
+  },
+  (t) => ({
+    favoriteIdx: index('question_latest_flags_favorite_idx').on(t.markedFavorite, t.favoriteAt),
+    uncertainIdx: index('question_latest_flags_uncertain_idx').on(t.markedUncertain, t.uncertainAt)
+  })
+);
+
 export const questionLatestOutcome = sqliteTable(
   'question_latest_outcome',
   {
@@ -563,6 +582,7 @@ export type SpecialDrillRow = typeof specialDrills.$inferSelect;
 export type AppKvRow = typeof appKv.$inferSelect;
 export type StudyGoalRow = typeof studyGoals.$inferSelect;
 export type StatsSnapshotRow = typeof statsSnapshots.$inferSelect;
+export type QuestionLatestFlagsRow = typeof questionLatestFlags.$inferSelect;
 export type QuestionLatestOutcomeRow = typeof questionLatestOutcome.$inferSelect;
 export type SourceQuestionIndexRow = typeof sourceQuestionIndex.$inferSelect;
 export type QuestionRepairLogRow = typeof questionRepairLogs.$inferSelect;

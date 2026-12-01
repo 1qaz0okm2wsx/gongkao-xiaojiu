@@ -2,7 +2,7 @@
 /**
  * tools/verify-content-pack.mjs — 离线校验题库内容包（不写数据库）。
  *
- * 用途：打包前确认 题库/.build/发布包/ 下的 manifest 与分片完整、sha256/count 一致、
+ * 用途：打包前确认 历年试卷/题库/.build/发布包/ 下的 manifest 与分片完整、sha256/count 一致、
  * 每道题至少有 stem/type/module/correctAnswer。应用导入前还会用 jsonValueToDto 做更严格校验。
  *
  * 用法：node tools/verify-content-pack.mjs [发布包目录]
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const APP = join(REPO, 'gongkao-app');
-const root = resolve(process.argv[2] ?? join(APP, '题库', '.build', '发布包'));
+const root = resolve(process.argv[2] ?? join(APP, '历年试卷', '题库', '.build', '发布包'));
 const TYPES = new Set(['single_choice', 'multiple_choice', 'true_false', 'fill_blank', 'subjective', 'essay']);
 const MODULES = new Set([
   'verbal', 'quantitative', 'judgment', 'data_analysis', 'common_knowledge', 'political_theory',

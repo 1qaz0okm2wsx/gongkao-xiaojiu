@@ -4,7 +4,7 @@
  * 设计目标：导出的 JSON 必须能被导入向导（import:parseFile）原样重新导入。
  * - JSON：字段名与 shared/types 的 QuestionImportDto 完全一致；选择题答案输出字母数组，
  *   其他题型保留原答案（通常为字符串）。material / groupId 显式输出 null（导入端把 null 视为缺省）。
- * - CSV：表头固定 19 列，选项展开到 optionA..optionF；含逗号/引号/换行的字段按 RFC 4180 转义；
+ * - CSV：表头固定 22 列，选项展开到 optionA..optionF；含逗号/引号/换行的字段按 RFC 4180 转义；
  *   BOM + CRLF（Windows 记事本友好）。
  *
  * 关于「超过 6 个选项」：导入端 src/main/services/csv.ts 的 recordToDto 只读取 option_a..option_f，
@@ -64,6 +64,10 @@ export interface ExportQuestionRow {
   cognitiveLevel: CognitiveLevel | null;
   material: string | null;
   groupId: string | null;
+  externalId: string | null;
+  region: string;
+  /** 库内稳定去重身份（keep 副本没有 externalId 时唯一可恢复的标识） */
+  fingerprint: string;
 }
 
 /** CSV 固定表头（与导入端别名兼容；optionA..F 可被 suggestMapping 识别） */
@@ -86,6 +90,9 @@ export const EXPORT_CSV_HEADERS = [
   'cognitiveLevel',
   'material',
   'groupId',
+  'externalId',
+  'region',
+  'dedupeKey',
   'tags'
 ] as const;
 
@@ -100,7 +107,12 @@ export function suggestExportCsvMapping(headers: readonly string[]): Record<stri
     ['correctAnswer', 'correct_answer'],
     ['subModule', 'sub_module'],
     ['cognitiveLevel', 'cognitive_level'],
-    ['groupId', 'group_id']
+    ['groupId', 'group_id'],
+    ['externalId', 'externalId'],
+    ['external_id', 'externalId'],
+    ['region', 'region'],
+    ['dedupeKey', 'dedupeKey'],
+    ['fingerprint', 'dedupeKey']
   ];
   for (const [header, field] of exportAliases) {
     if (headers.includes(header)) mapping[header] = field;
@@ -125,6 +137,10 @@ interface ExportDbRow {
   cognitiveLevel: CognitiveLevel | null;
   material: string | null;
   groupId: string | null;
+  externalId: string | null;
+  region: string;
+  /** 库内稳定去重身份（keep 副本没有 externalId 时唯一可恢复的标识） */
+  fingerprint: string;
 }
 
 function parseOptions(raw: string | null): QuestionOptions | null {
@@ -182,7 +198,8 @@ export function listQuestionsForExport(
     ctx.raw,
     `SELECT q.id, q.type, q.stem, q.options, q.correct_answer AS correctAnswer,
             q.explanation, q.module, q.sub_module AS subModule, q.difficulty, q.source,
-            q.year, q.cognitive_level AS cognitiveLevel, q.material, q.group_id AS groupId
+            q.year, q.cognitive_level AS cognitiveLevel, q.material, q.group_id AS groupId,
+            q.external_id AS externalId, q.region, q.fingerprint
      FROM questions q
      ${whereSql}
      ORDER BY q.created_at ASC, q.id ASC
@@ -224,7 +241,10 @@ export function listQuestionsForExport(
       year: row.year,
       cognitiveLevel: row.cognitiveLevel,
       material: row.material,
-      groupId: row.groupId
+      groupId: row.groupId,
+      externalId: row.externalId,
+      region: row.region,
+      fingerprint: row.fingerprint
     })),
     tagsByQuestion
   );
@@ -280,6 +300,14 @@ export function questionsToExportDtos(
       cognitiveLevel: row.cognitiveLevel ?? undefined,
       material: row.material,
       groupId: row.groupId,
+      // 保留溯源：内容包/源题库题目的指纹依赖 externalId（fingerprintKey），
+      // 丢失后重新导入会按普通指纹插入，产生整批同题干重复题。
+      externalId: row.externalId ?? undefined,
+      fingerprintKey: row.externalId ?? undefined,
+      // keep 副本没有 externalId，但库内 fingerprint 是稳定的去重身份；
+      // 导出后重新导入必须命中同一条记录，否则每轮导出/导入都会多一批副本。
+      dedupeKey: row.fingerprint,
+      region: row.region,
       tags: [...tags]
     };
   });
@@ -378,6 +406,9 @@ function csvValues(dto: QuestionExportDto): string[] {
     dto.cognitiveLevel ?? '',
     dto.material ?? '',
     dto.groupId ?? '',
+    dto.externalId ?? '',
+    dto.region ?? '',
+    dto.dedupeKey ?? '',
     dto.tags.join('、')
   ];
 }

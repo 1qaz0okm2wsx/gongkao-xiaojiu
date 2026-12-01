@@ -243,7 +243,7 @@ describe('旧版本备份恢复后自动迁移', () => {
     expect(result.restored).toBe(true);
 
     const reopened = getDb();
-    expect(reopened.raw.pragma('user_version', { simple: true })).toBe(7);
+    expect(reopened.raw.pragma('user_version', { simple: true })).toBe(8);
 
     // 列迁移：study_mode 补列且默认 0
     const sessionCols = reopened.raw.pragma('table_info(practice_sessions)') as Array<{

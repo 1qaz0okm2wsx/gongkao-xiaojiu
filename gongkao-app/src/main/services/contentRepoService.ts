@@ -42,6 +42,11 @@ const DEFAULT_BRANCH = 'main';
 const INVALID_PACK_MESSAGE = '仓库中的内容包损坏或格式不正确（分片校验失败）';
 const TOKEN_INVALID_MESSAGE = 'GitHub 令牌无效或没有访问该私有仓库的权限';
 const FORBIDDEN_MESSAGE = 'GitHub 拒绝访问（可能是令牌权限不足或触发限流），请检查 Contents: Read 权限';
+
+/** Windows 记事本保存的 UTF-8 文件可能带 BOM；JSON.parse 会把 BOM 当成非法字符 */
+function parseJsonText(text: string): unknown {
+  return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+}
 const NOT_FOUND_MESSAGE = '仓库/分支/目录不存在，或令牌无权访问（私有仓库请确认 Contents: Read）';
 const NETWORK_MESSAGE = '无法连接 GitHub，请检查网络或代理后重试';
 
@@ -138,7 +143,7 @@ function readStore(): ContentRepoConfigStore {
   const file = configFilePath();
   if (!existsSync(file)) return emptyStore();
   try {
-    const raw: unknown = JSON.parse(readFileSync(file, 'utf-8'));
+    const raw: unknown = parseJsonText(readFileSync(file, 'utf-8'));
     if (!isRecord(raw)) return emptyStore();
     const repo = typeof raw['repo'] === 'string' ? raw['repo'].trim() : '';
     const branchRaw = typeof raw['branch'] === 'string' ? raw['branch'].trim() : '';
@@ -388,7 +393,10 @@ function reportProgress(
 
 function contentsUrl(repo: string, repoPath: string, fileName: string, branch: string): string {
   const [owner, name] = splitRepo(repo);
-  const segments = repoPath.length > 0 ? [...repoPath.split('/'), fileName] : [fileName];
+  // PDF 的 manifest 路径形如 pdf/xxx.pdf：必须按目录分段编码，整段 encodeURIComponent
+  // 会把 `/` 编成 %2F，GitHub contents API 找不到文件。
+  const fileSegments = fileName.split('/').filter((segment) => segment !== '');
+  const segments = repoPath.length > 0 ? [...repoPath.split('/'), ...fileSegments] : fileSegments;
   const encodedPath = segments.map((segment) => encodeURIComponent(segment)).join('/');
   return `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`;
 }
@@ -479,7 +487,7 @@ function isSafeShardFileName(file: string): boolean {
 function parseManifest(buffer: Buffer): ContentPackManifest {
   let raw: unknown;
   try {
-    raw = JSON.parse(buffer.toString('utf-8'));
+    raw = parseJsonText(buffer.toString('utf-8'));
   } catch {
     throw new ContentPackValidationError();
   }
@@ -586,14 +594,32 @@ export async function downloadRepoPack(
     const manifest = parseManifest(manifestBuffer);
     writeFileSync(path.join(packDir, 'manifest.json'), manifestBuffer);
 
-    const totalSteps = manifest.shards.length + 1;
+    // 原卷 PDF 也在仓库里（manifest.papers[].pdfFile，形如 pdf/xxx.pdf）。
+    // 旧实现完全不下载，导入后面板「原卷 PDF」永远打不开；临时目录清理后也无从补救。
+    // 注意：parseManifest 只保留分片字段，PDF 列表必须从原始 manifest 读取。
+    let papersRaw: unknown = undefined;
+    try {
+      const rawManifest: unknown = parseJsonText(manifestBuffer.toString('utf-8'));
+      if (isRecord(rawManifest)) papersRaw = rawManifest['papers'];
+    } catch {
+      throw new ContentPackValidationError();
+    }
+    const pdfFiles = [
+      ...new Set(
+        (Array.isArray(papersRaw) ? papersRaw : [])
+          .map((paper) => (isRecord(paper) ? paper['pdfFile'] : undefined))
+          .filter((file): file is string => typeof file === 'string' && file.trim() !== '')
+          .map((file) => file.replace(/\\/g, '/'))
+      )
+    ];
+    const totalSteps = manifest.shards.length + pdfFiles.length + 1;
     const shardTotal = manifest.shards.length;
     reportProgress(options.onProgress, {
       stage: 'download',
       percent: Math.min(99, Math.round((1 / totalSteps) * 100)),
-      message: `清单校验通过，准备下载 ${shardTotal} 个分片`,
+      message: `清单校验通过，准备下载 ${shardTotal} 个分片${pdfFiles.length > 0 ? `与 ${pdfFiles.length} 份原卷` : ''}`,
       current: 0,
-      total: shardTotal
+      total: totalSteps - 1
     });
 
     for (let index = 0; index < manifest.shards.length; index += 1) {
@@ -614,7 +640,7 @@ export async function downloadRepoPack(
 
       let parsed: unknown;
       try {
-        parsed = JSON.parse(shardBuffer.toString('utf-8'));
+        parsed = parseJsonText(shardBuffer.toString('utf-8'));
       } catch {
         throw new ContentPackValidationError();
       }
@@ -628,7 +654,40 @@ export async function downloadRepoPack(
         percent: Math.min(99, Math.round(((index + 2) / totalSteps) * 100)),
         message: `已下载并校验分片 ${index + 1}/${shardTotal}`,
         current: index + 1,
-        total: shardTotal
+        total: totalSteps - 1
+      });
+    }
+
+    for (let index = 0; index < pdfFiles.length; index += 1) {
+      const pdfFile = pdfFiles[index];
+      if (pdfFile === undefined) continue;
+      throwIfCancelled(options);
+      if (
+        path.isAbsolute(pdfFile) ||
+        pdfFile.split('/').includes('..') ||
+        !pdfFile.toLowerCase().endsWith('.pdf')
+      ) {
+        throw new ContentPackValidationError();
+      }
+      const pdfBuffer = await requestRaw(
+        contentsUrl(repo, repoPath, pdfFile, branch),
+        token,
+        options
+      );
+      if (pdfBuffer.length < 1024) throw new ContentPackValidationError();
+      const destination = path.resolve(packDir, pdfFile);
+      const relative = path.relative(path.resolve(packDir), destination);
+      if (relative.startsWith('..') || path.isAbsolute(relative)) {
+        throw new ContentPackValidationError();
+      }
+      mkdirSync(path.dirname(destination), { recursive: true });
+      writeFileSync(destination, pdfBuffer);
+      reportProgress(options.onProgress, {
+        stage: 'download',
+        percent: Math.min(99, Math.round(((manifest.shards.length + index + 2) / totalSteps) * 100)),
+        message: `已下载原卷 PDF ${index + 1}/${pdfFiles.length}`,
+        current: manifest.shards.length + index + 1,
+        total: totalSteps - 1
       });
     }
 
@@ -636,8 +695,8 @@ export async function downloadRepoPack(
       stage: 'download',
       percent: 100,
       message: '内容包下载完成，准备导入题库',
-      current: shardTotal,
-      total: shardTotal
+      current: totalSteps - 1,
+      total: totalSteps - 1
     });
 
     return { packDir, cleanup };

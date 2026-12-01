@@ -15,12 +15,15 @@ import type { SaveQuestionReq } from '@main/ipc/contract';
 vi.mock('electron', () => ({}));
 
 import { closeDb, getDb } from '@main/db/client';
+import { ATTEMPTED_SQL } from '@main/db/sql';
 import { saveQuestion } from '@main/services/questionService';
 import { saveNote } from '@main/services/notesService';
 import { finishSession, saveAnswer, startSession } from '@main/services/sessionService';
 import {
   knowledgeCounts,
   overviewStats,
+  avgTimeByModule,
+  recentlyUsedQuestionIds,
   paperSources,
   scoreDistribution,
   subModuleCatalog
@@ -237,6 +240,61 @@ describe('个人历史得分分布', () => {
     expect(dist.buckets.length).toBe(10);
     expect(dist.buckets[3]?.count).toBe(1); // 33 分落在 30–39
     expect(dist.buckets[9]?.count).toBe(1); // 100 分落在 90–100
+  });
+});
+
+describe('作答口径与浏览记录隔离', () => {
+  it('1–2 字主观短答案计入已作答；浏览记录不进今日/连续天数/避重/平均用时', () => {
+    const ctx = getDb();
+    const before = overviewStats(ctx);
+    const q = mustSave(saveQuestion(ctx, choiceReq('短答案主观题', 'verbal', '短答案测试')));
+    const s = startSession(ctx, {
+      mode: 'sequential',
+      title: '短答案与浏览',
+      questionIds: [q],
+      paperConfig: undefined,
+      durationSeconds: undefined
+    });
+    saveAnswer(ctx, {
+      sessionId: s.sessionId,
+      questionId: q,
+      userAnswer: '是',
+      timeSpentSeconds: 10,
+      markedUncertain: false,
+      markedFavorite: false
+    });
+    const afterAnswer = overviewStats(ctx);
+    expect(afterAnswer.totalAnswers - before.totalAnswers).toBe(1);
+    expect(afterAnswer.todayAnswers - before.todayAnswers).toBe(1);
+
+    const browseQ = mustSave(saveQuestion(ctx, choiceReq('仅浏览题', 'verbal', '短答案测试')));
+    const s2 = startSession(ctx, {
+      mode: 'sequential',
+      title: '浏览卷',
+      questionIds: [browseQ],
+      paperConfig: undefined,
+      durationSeconds: undefined
+    });
+    saveAnswer(ctx, {
+      sessionId: s2.sessionId,
+      questionId: browseQ,
+      userAnswer: null,
+      timeSpentSeconds: 90,
+      markedUncertain: false,
+      markedFavorite: false
+    });
+    const afterBrowse = overviewStats(ctx);
+    expect(afterBrowse.totalAnswers).toBe(afterAnswer.totalAnswers);
+    expect(afterBrowse.todayAnswers).toBe(afterAnswer.todayAnswers);
+    expect(recentlyUsedQuestionIds(ctx, 7)).not.toContain(browseQ);
+    const expected = ctx.raw
+      .prepare(
+        `SELECT AVG(ar.time_spent_seconds) AS avg_time FROM answer_records ar
+         JOIN questions q ON q.id = ar.question_id
+         WHERE q.module = 'verbal' AND ${ATTEMPTED_SQL}`
+      )
+      .get() as { avg_time: number } | undefined;
+    expect(avgTimeByModule(ctx)['verbal']).toBe(expected?.avg_time ?? 0);
   });
 });
 

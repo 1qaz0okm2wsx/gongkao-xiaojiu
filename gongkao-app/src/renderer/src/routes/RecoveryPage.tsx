@@ -41,7 +41,12 @@ function describeError(error: unknown): string {
 }
 
 function describeImportResult(result: ContentImportResult): string {
-  return `导入 ${result.imported} 题，跳过 ${result.skipped} 题（共 ${result.total} 题）。`;
+  const failures = result.failures ?? [];
+  const base = `导入 ${result.imported} 题，跳过 ${result.skipped} 题（共 ${result.total} 题）。`;
+  if (failures.length === 0) return base;
+  return `${base}仍有 ${failures.length} 道题失败：${failures.slice(0, 5).join('；')}${
+    failures.length > 5 ? '…' : ''
+  }`;
 }
 
 export function RecoveryPage({ status, onRetry }: RecoveryPageProps): JSX.Element {

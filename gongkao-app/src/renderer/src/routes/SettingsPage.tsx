@@ -10,6 +10,7 @@ import { EXAM_MODULES, EXAM_MODULE_LABELS } from '@shared/types';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
 import { ContentPackPanel } from '@renderer/components/content/ContentPackPanel';
 import { ContentRepoPanel } from '@renderer/components/content/ContentRepoPanel';
+import { confirmDialog } from '@renderer/components/common/confirm';
 import { HardDriveDownload, Save, FolderOpen, RotateCcw } from 'lucide-react';
 import type { AppInfo } from '@shared/types';
 
@@ -38,9 +39,13 @@ export function SettingsPage(): JSX.Element {
   };
 
   const restoreDb = async (): Promise<void> => {
-    const confirmed = window.confirm(
-      '从备份恢复会覆盖当前全部题库、作答、笔记与学习目标。\n恢复前会自动把当前数据库复制一份安全副本，但仍建议先点击「备份数据库」。\n\n确定继续吗？'
-    );
+    const confirmed = await confirmDialog({
+      title: '从备份恢复数据库',
+      message:
+        '从备份恢复会覆盖当前全部题库、作答、笔记与学习目标。\n恢复前会自动把当前数据库复制一份安全副本，但仍建议先点击「备份数据库」。\n\n确定继续吗？',
+      confirmText: '恢复',
+      danger: true
+    });
     if (!confirmed) return;
 
     setError(null);
@@ -69,6 +74,7 @@ export function SettingsPage(): JSX.Element {
   // 学习目标（粉笔「我的 vs 目标」体系）
   const [goalScore, setGoalScore] = useState(70);
   const [moduleTargets, setModuleTargets] = useState<Partial<Record<ExamModule, number>>>({});
+  const [examDate, setExamDate] = useState<number | null>(null);
   const [goalSavedTip, setGoalSavedTip] = useState(false);
 
   useEffect(() => {
@@ -86,6 +92,7 @@ export function SettingsPage(): JSX.Element {
         setInfo(infoRes.info);
         setGoalScore(goalRes.goal.targetScore);
         setModuleTargets(goalRes.goal.moduleTargets);
+        setExamDate(goalRes.goal.examDate);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       }
@@ -99,10 +106,12 @@ export function SettingsPage(): JSX.Element {
       const res = await invoke('goals:set', {
         targetScore: goalScore,
         moduleTargets,
-        examDate: null
+        // examDate 界面暂未编辑，但保存其他目标时不能把它重置为 null
+        examDate
       });
       setGoalScore(res.goal.targetScore);
       setModuleTargets(res.goal.moduleTargets);
+      setExamDate(res.goal.examDate);
       setGoalSavedTip(true);
       setTimeout(() => setGoalSavedTip(false), 1500);
     } catch (e) {
@@ -117,6 +126,34 @@ export function SettingsPage(): JSX.Element {
       setApiKey(''); // 清空输入，安全考虑不回显
       setSavedTip(true);
       setTimeout(() => setSavedTip(false), 1500);
+      const cfgRes = await invoke('ai:getConfig', {});
+      setConfig(cfgRes.config);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const clearAiKey = async (): Promise<void> => {
+    if (
+      !(await confirmDialog({
+        title: '清除 AI 密钥',
+        message: '确定清除已保存的 AI 密钥吗？清除后 AI 功能需要重新配置密钥。',
+        confirmText: '清除',
+        danger: true
+      }))
+    ) {
+      return;
+    }
+    setError(null);
+    try {
+      await invoke('ai:setConfig', {
+        provider: config?.provider ?? provider,
+        baseUrl: config?.baseUrl ?? baseUrl,
+        model: config?.model ?? model,
+        apiKey: '',
+        clearApiKey: true
+      });
+      setApiKey('');
       const cfgRes = await invoke('ai:getConfig', {});
       setConfig(cfgRes.config);
     } catch (e) {
@@ -244,7 +281,14 @@ export function SettingsPage(): JSX.Element {
               <Save size={14} /> 保存 AI 配置
             </button>
             <span className="text-xs text-green-600">{savedTip ? '已保存 ✓' : ''}</span>
-            {config?.hasKey === true && <span className="text-xs text-slate-400">已配置密钥（密钥永不出主进程）</span>}
+            {config?.hasKey === true && (
+              <>
+                <button type="button" className="btn-outline text-xs" onClick={() => void clearAiKey()}>
+                  清除密钥
+                </button>
+                <span className="text-xs text-slate-400">已配置密钥（密钥永不出主进程）</span>
+              </>
+            )}
           </div>
           <p className="text-xs text-slate-400">
             所有 AI 请求 30 秒超时、最多重试 1 次；失败自动降级为规则模式。Prompt 不含本地路径与设备信息。

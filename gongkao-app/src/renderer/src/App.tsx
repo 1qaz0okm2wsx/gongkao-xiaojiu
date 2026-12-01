@@ -2,11 +2,11 @@
  * App.tsx — 路由与全局布局（提示词 2：routes/ 题库 / 练习 / 分析 / 笔记 / 设置）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import {
   HashRouter,
+  Link,
   Navigate,
-  NavLink,
   Outlet,
   Route,
   Routes,
@@ -15,22 +15,21 @@ import {
 } from 'react-router-dom';
 import {
   BarChart3,
-  BookOpen,
-  Database,
-  FileText,
   Home,
-  LayoutList,
-  NotebookPen,
-  Settings as SettingsIcon,
-  Sparkles,
-  Target,
-  AlertCircle
+  Search,
+  Settings as SettingsIcon
 } from 'lucide-react';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
 import { invoke } from '@renderer/lib/ipc';
+import { KV_KEY_AUTO_IMPORT_BUNDLED } from '@shared/constants';
 import { useContentProgress } from '@renderer/lib/useContentProgress';
+import { ContentVersionContext } from '@renderer/lib/contentRefresh';
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary';
-import { ContentProgressBar } from '@renderer/components/content/ContentProgressBar';
+import { ConfirmHost } from '@renderer/components/common/ConfirmHost';
+import {
+  BackgroundImportStatus,
+  type BackgroundImportState
+} from '@renderer/components/content/BackgroundImportStatus';
 import { RecoveryPage } from '@renderer/routes/RecoveryPage';
 import { HomePage } from '@renderer/routes/HomePage';
 import { QuestionBankPage } from '@renderer/routes/QuestionBankPage';
@@ -46,21 +45,18 @@ import { NotesPage } from '@renderer/routes/NotesPage';
 import { EssayPage } from '@renderer/routes/EssayPage';
 import { DrillsPage } from '@renderer/routes/DrillsPage';
 import { SettingsPage } from '@renderer/routes/SettingsPage';
-import type { ContentProgress, RecoveryStatus } from '@shared/types';
+import type { RecoveryStatus } from '@shared/types';
 
 /**
  * 启动门禁状态：
  * - checking：正在向主进程查询数据库健康状态
- * - importing：数据库健康，但内置内容包尚未导入（首次启动）
- * - importError：内置题库导入失败（可重试或跳过，不锁死用户）
+ * - 内置内容包在后台导入：界面立即可用，右上角显示小进度卡；完成响铃并刷新当前页。
  * - healthy：可以进入应用
  * - unhealthy：数据库不可用，渲染全屏恢复页（不加载 Layout / settingsStore）
  * - error：无法连接主进程（非数据库问题，可重试或仍要进入）
  */
 type Boot =
   | { state: 'checking' }
-  | { state: 'importing'; status: RecoveryStatus }
-  | { state: 'importError'; status: RecoveryStatus; message: string }
   | { state: 'healthy' }
   | { state: 'unhealthy'; status: RecoveryStatus }
   | { state: 'error'; message: string };
@@ -78,6 +74,21 @@ function describeError(error: unknown): string {
 
 /** 内置包存在且从未导入 / 版本不同步时才需要首次导入。 */
 function needsBundledImport(status: RecoveryStatus): boolean {
+  // 后端已经逐包检查过「版本 + 卷题关联完整性」：半套库/中途退出也返回 true。
+  if (status.bundledPacksNeedImport === true) return true;
+  const packs = status.bundledPacks ?? [];
+  if (packs.length > 0) {
+    // 多包：任一包未落库/版本或题量不符都要补齐，不能只比较「最大包」。
+    const imported = new Map((status.importedPacks ?? []).map((state) => [state.packId, state]));
+    return packs.some((pack) => {
+      const state = imported.get(pack.packId);
+      return (
+        state === undefined ||
+        state.version !== pack.version ||
+        state.questionCount !== pack.questionCount
+      );
+    });
+  }
   if (status.bundledPack === null) return false;
   return status.lastPack === null || status.lastPack.version !== status.bundledPack.version;
 }
@@ -115,19 +126,26 @@ function BootShell({
   );
 }
 
-const NAV_ITEMS: Array<{ to: string; label: string; icon: JSX.Element }> = [
-  { to: '/home', label: '首页', icon: <Home size={18} /> },
-  { to: '/questions', label: '题库', icon: <BookOpen size={18} /> },
-  { to: '/catalog', label: '考点目录', icon: <Target size={18} /> },
-  { to: '/papers', label: '历年试卷', icon: <FileText size={18} /> },
-  { to: '/source-library', label: '地区题库', icon: <Database size={18} /> },
-  { to: '/wrongbook', label: '错题本', icon: <AlertCircle size={18} /> },
-  { to: '/compose', label: '组卷练习', icon: <LayoutList size={18} /> },
-  { to: '/drills', label: '专题练习', icon: <Sparkles size={18} /> },
-  { to: '/analysis', label: '分析诊断', icon: <BarChart3 size={18} /> },
-  { to: '/notes', label: '笔记', icon: <NotebookPen size={18} /> },
-  { to: '/settings', label: '设置', icon: <SettingsIcon size={18} /> }
+/**
+ * 顶部导航（对标粉笔桌面端：不设左侧大侧栏，导航压缩到一条顶栏里）。
+ * 历年试卷 / 组卷练习 / 题库都已经在首页内提供入口，不再重复放到顶栏：
+ * - 历年试卷 / 智能组卷 → 首页入口卡；
+ * - 题库 → 首页「专项练习」本身就是题库视图，管理入口也在该卡片内；
+ * - 练习历史 / 错题 / 笔记 / 收藏 → 学习报告的五个页签。
+ * 顶栏只保留跨页面的「首页」与「学习报告」。
+ */
+const NAV_ITEMS: ReadonlyArray<{ to: string; label: string; icon: JSX.Element }> = [
+  { to: '/home', label: '首页', icon: <Home size={16} /> },
+  { to: '/analysis', label: '学习报告', icon: <BarChart3 size={16} /> }
 ];
+
+/** 顶部导航「当前页」判定：学习报告包含练习历史 / 错题 / 笔记等子页 */
+function isNavActive(to: string, pathname: string): boolean {
+  if (to === '/analysis') {
+    return ['/analysis', '/history', '/wrongbook', '/notes'].some((p) => pathname.startsWith(p));
+  }
+  return pathname === to || pathname.startsWith(`${to}/`);
+}
 
 function Layout(): JSX.Element {
   const load = useSettingsStore((s) => s.load);
@@ -136,6 +154,8 @@ function Layout(): JSX.Element {
   const mainRef = useRef<HTMLElement>(null);
   // 版本号必须来自主进程 app.getVersion()，避免像之前那样在界面里硬编码后忘记随 package.json 更新
   const [version, setVersion] = useState('');
+  // 顶栏全局试题搜索：提交后直达题库页并预填关键字
+  const [searchKw, setSearchKw] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -160,13 +180,19 @@ function Layout(): JSX.Element {
     mainRef.current?.scrollTo({ top: 0 });
   }, [pathname]);
 
+  const submitSearch = (e: FormEvent<HTMLFormElement>): void => {
+    e.preventDefault();
+    const kw = searchKw.trim();
+    navigate(kw === '' ? '/questions' : `/questions?keyword=${encodeURIComponent(kw)}`);
+  };
+
   return (
-    <div className="flex h-full">
-      <aside className="flex w-44 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+    <div className="flex h-full flex-col">
+      <header className="flex h-14 shrink-0 items-center gap-4 border-b border-slate-200 bg-white px-5 dark:border-slate-700 dark:bg-slate-800">
         <button
           type="button"
           onClick={() => navigate('/home')}
-          className="flex items-center gap-2 px-4 py-4 text-left"
+          className="flex shrink-0 items-center gap-2 text-left"
         >
           {/* 正式应用图标（build/icon-source.svg 渲染而来，同一份资源也用于安装包图标与 favicon） */}
           <img
@@ -179,32 +205,64 @@ function Layout(): JSX.Element {
           />
           <span className="whitespace-nowrap text-[15px] font-semibold">公考小究</span>
         </button>
-        <nav className="flex-1 space-y-1 px-2 py-2">
-          {NAV_ITEMS.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) =>
-                `flex items-center gap-2 rounded-md px-3 py-2 text-sm ${
-                  isActive
-                    ? 'bg-blue-50 font-medium text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+        <nav aria-label="主导航" className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
+          {NAV_ITEMS.map((item) => {
+            const active = isNavActive(item.to, pathname);
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                aria-current={active ? 'page' : undefined}
+                className={`flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors ${
+                  active
+                    ? 'bg-blue-50 font-medium text-[#4775FE] dark:bg-blue-900/40 dark:text-blue-300'
                     : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'
-                }`
-              }
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </NavLink>
-          ))}
+                }`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
         </nav>
-        <div className="px-4 py-3 text-xs text-slate-400">
-          本地离线优先{version !== '' ? ` · v${version}` : ''}
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <form onSubmit={submitSearch} className="relative hidden sm:block">
+            <Search
+              size={14}
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+            />
+            <input
+              className="input h-9 w-56 pl-8"
+              placeholder="搜索试题关键字"
+              aria-label="搜索试题关键字"
+              maxLength={200}
+              value={searchKw}
+              onChange={(e) => setSearchKw(e.target.value)}
+            />
+          </form>
+          <Link
+            to="/settings"
+            title="设置"
+            aria-label="设置"
+            className={`rounded-md p-2 transition-colors ${
+              pathname.startsWith('/settings')
+                ? 'bg-blue-50 text-[#4775FE] dark:bg-blue-900/40 dark:text-blue-300'
+                : 'text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'
+            }`}
+          >
+            <SettingsIcon size={18} />
+          </Link>
+          <span className="hidden text-[11px] text-slate-400 md:inline">
+            {version !== '' ? `v${version}` : ''}
+          </span>
         </div>
-      </aside>
-      <main ref={mainRef} className="min-w-0 flex-1 overflow-auto">
-        {/* 页面级错误边界：单页崩溃只替换内容区，保留侧边栏以便用户导航离开。
+      </header>
+      <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-auto">
+        {/* 页面级错误边界：单页崩溃只替换内容区，保留顶部导航以便用户离开。
             key=pathname 让切换路由时重置错误状态——否则类组件实例会一直停留在 fallback，
-            用户点侧边栏也无法真正离开错误页。 */}
+            用户点导航也无法真正离开错误页。
+            注意：这里**不能**再拼 contentVersion，否则后台导入完成会卸载整个页面、
+            丢失未保存的表单/笔记；数据刷新由 ContentVersionContext 通知各页面自行重拉。 */}
         <ErrorBoundary compact key={pathname}>
           <Outlet />
         </ErrorBoundary>
@@ -216,9 +274,64 @@ function Layout(): JSX.Element {
 export function App(): JSX.Element {
   const [boot, setBoot] = useState<Boot>({ state: 'checking' });
   const [attempt, setAttempt] = useState(0);
+  const [importState, setImportState] = useState<BackgroundImportState>({
+    phase: 'idle',
+    status: null
+  });
+  /** 内容包导入完成后递增，用于重挂当前路由，让页面重新拉取新题库。 */
+  const [contentVersion, setContentVersion] = useState(0);
   const progress = useContentProgress();
+  const importRunningRef = useRef(false);
+  const lastStatusRef = useRef<RecoveryStatus | null>(null);
 
-  // 启动门禁：在加载 Layout / settingsStore 前检查数据库，避免损坏库导致整页崩溃白屏。
+  /** 后台导入内置题库：不阻塞界面，右上角显示进度，完成后响铃并刷新当前页。 */
+  const runBundledImport = useCallback(async (status: RecoveryStatus): Promise<void> => {
+    if (importRunningRef.current) return;
+    importRunningRef.current = true;
+    lastStatusRef.current = status;
+    setImportState({ phase: 'running', status });
+    try {
+      const res = await invoke('content:ensureBundled', {});
+      // 多包（行测 + 申论）时接口返回 results；旧字段 result 只保留兼容。
+      const results =
+        res.results ??
+        (res.result !== null && res.result !== undefined ? [res.result] : []);
+      const failures = results.flatMap((item) => item.failures ?? []);
+      if (failures.length > 0) {
+        throw new Error(
+          `有 ${failures.length} 道题导入失败：${failures.slice(0, 5).join('；')}${
+            failures.length > 5 ? '…' : ''
+          }`
+        );
+      }
+      const cancelled = results.some((item) => item.cancelled === true);
+      let total = results.length > 0 ? results.reduce((sum, item) => sum + item.total, 0) : 0;
+      if (total === 0) total = status.bundledPack?.questionCount ?? 0;
+      try {
+        const after = await invoke('content:status', {});
+        const packs = after.status.bundledPacks ?? [];
+        if (packs.length > 0) {
+          total = packs.reduce((sum, pack) => sum + pack.questionCount, 0);
+        }
+      } catch {
+        // 状态查询失败不影响完成提示，保留 result.total
+      }
+      if (cancelled) {
+        setImportState({ phase: 'cancelled', status, total });
+      } else {
+        setImportState({ phase: 'done', status, total });
+      }
+      setContentVersion((v) => v + 1);
+      // 后台完成时窗口可能不在前台：系统提示音 + 页面内 toast 双重提醒。
+      if (!cancelled) void invoke('app:beep', {}).catch(() => undefined);
+    } catch (error) {
+      setImportState({ phase: 'error', status, message: describeError(error) });
+    } finally {
+      importRunningRef.current = false;
+    }
+  }, []);
+
+  // 启动门禁：只检查数据库是否可用；内置内容包改为后台导入，不再整页挡住应用。
   useEffect(() => {
     let cancelled = false;
 
@@ -240,43 +353,19 @@ export function App(): JSX.Element {
         return;
       }
 
-      // 首次启动（或内置包升级）先导入题库，保证进入应用后题库非空，并让用户看到进度。
-      if (!needsBundledImport(status)) {
-        if (!cancelled) setBoot({ state: 'healthy' });
-        return;
-      }
-
-      setBoot({ state: 'importing', status });
+      lastStatusRef.current = status;
+      if (!cancelled) setBoot({ state: 'healthy' });
+      // 「启动时自动导入内置题库」缺省关闭：用户要求专题题库与历年试卷分开，
+      // 不再在启动时把整套试卷题目自动灌进题库。需要时可在设置 → 内容包手动开启/导入。
+      let autoImportBundled = false;
       try {
-        const res = await invoke('content:ensureBundled', {});
-        const failures = res.result?.failures ?? [];
-        if (failures.length > 0) {
-          throw new Error(
-            `有 ${failures.length} 道题导入失败：${failures.slice(0, 5).join('；')}${
-              failures.length > 5 ? '…' : ''
-            }`
-          );
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setBoot({ state: 'importError', status, message: describeError(error) });
-        }
-        return;
+        const pref = await invoke('settings:get', { key: KV_KEY_AUTO_IMPORT_BUNDLED });
+        autoImportBundled = pref.value === '1';
+      } catch {
+        // 读取失败保持关闭，绝不因为偏好读取错误而自动写库
       }
-      if (cancelled) return;
-
-      try {
-        const after = await invoke('content:status', {});
-        if (cancelled) return;
-        if (after.status.healthy) {
-          setBoot({ state: 'healthy' });
-        } else {
-          setBoot({ state: 'unhealthy', status: after.status });
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setBoot({ state: 'importError', status, message: describeError(error) });
-        }
+      if (!cancelled && autoImportBundled && needsBundledImport(status)) {
+        void runBundledImport(status);
       }
     };
 
@@ -284,11 +373,19 @@ export function App(): JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [attempt]);
+  }, [attempt, runBundledImport]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   // 非数据库问题或内置题库导入失败时，允许用户跳过门禁继续使用，避免被锁死。
   const enterAnyway = useCallback(() => setBoot({ state: 'healthy' }), []);
+  const retryImport = useCallback(() => {
+    const status = lastStatusRef.current;
+    if (status !== null) void runBundledImport(status);
+  }, [runBundledImport]);
+  const dismissImport = useCallback(
+    () => setImportState({ phase: 'idle', status: null }),
+    []
+  );
 
   if (boot.state === 'checking') {
     return (
@@ -298,58 +395,6 @@ export function App(): JSX.Element {
       >
         <div className="mx-auto h-1.5 w-40 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
           <div className="h-full w-1/2 animate-pulse rounded-full bg-[#4775FE]" />
-        </div>
-      </BootShell>
-    );
-  }
-
-  if (boot.state === 'importing') {
-    const pack = boot.status.bundledPack;
-    const fallbackProgress: ContentProgress = {
-      stage: 'import',
-      percent: 0,
-      message: '正在准备导入内置题库…'
-    };
-    // 重试时忽略上一次遗留的 done/error 进度，等本次事件到达后再更新。
-    const displayProgress =
-      progress !== null && progress.stage !== 'done' && progress.stage !== 'error'
-        ? progress
-        : fallbackProgress;
-    return (
-      <BootShell
-        title="正在导入内置题库…"
-        description={
-          pack !== null
-            ? `首次启动需要先准备题库：${pack.name}（v${pack.version}，${pack.questionCount} 题）。导入完成后将自动进入应用。`
-            : '导入完成后将自动进入应用。'
-        }
-      >
-        <ContentProgressBar progress={displayProgress} />
-        <p className="mt-2 text-xs text-slate-400">
-          请保持应用开启。内置题库只包含题目，不会上传任何本地数据。
-        </p>
-      </BootShell>
-    );
-  }
-
-  if (boot.state === 'importError') {
-    return (
-      <BootShell
-        title="内置题库导入未完成"
-        description="本次导入失败，应用仍可继续使用。你可以重试，或跳过导入稍后在设置页导入。"
-      >
-        <div className="space-y-3">
-          <p className="break-words rounded-md border border-red-200 bg-red-50 p-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
-            导入失败：{boot.message}
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <button type="button" className="btn-primary" onClick={retry}>
-              重试导入
-            </button>
-            <button type="button" className="btn-outline" onClick={enterAnyway}>
-              跳过导入继续使用
-            </button>
-          </div>
         </div>
       </BootShell>
     );
@@ -384,28 +429,45 @@ export function App(): JSX.Element {
 
   return (
     <HashRouter>
-      <Routes>
-        <Route element={<Layout />}>
-          <Route path="/" element={<Navigate to="/home" replace />} />
-          <Route path="/home" element={<HomePage />} />
-          <Route path="/questions" element={<QuestionBankPage />} />
-          <Route path="/catalog" element={<CatalogPage />} />
-          <Route path="/papers" element={<PapersPage />} />
-          <Route path="/source-library" element={<SourceLibraryPage />} />
-          <Route path="/wrongbook" element={<WrongBookPage />} />
-          <Route path="/history" element={<HistoryPage />} />
-          <Route path="/compose" element={<ComposePage />} />
-          <Route path="/drills" element={<DrillsPage />} />
-          <Route path="/analysis" element={<AnalysisPage />} />
-          <Route path="/notes" element={<NotesPage />} />
-          <Route path="/essay/:questionId" element={<EssayPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          {/* 未知路径兜底：回首页（保留侧边导航），防止旧链接/手输 hash 白屏困住 */}
-          <Route path="*" element={<Navigate to="/home" replace />} />
-        </Route>
-        {/* 练习页全屏布局（无侧边导航），粉笔式做题界面 */}
-        <Route path="/practice/:sessionId" element={<PracticePage />} />
-      </Routes>
+      <ContentVersionContext.Provider value={contentVersion}>
+        <Routes>
+          <Route element={<Layout />}>
+            <Route path="/" element={<Navigate to="/home" replace />} />
+            <Route path="/home" element={<HomePage />} />
+            <Route path="/questions" element={<QuestionBankPage />} />
+            <Route path="/catalog" element={<CatalogPage />} />
+            <Route path="/papers" element={<PapersPage />} />
+            <Route path="/source-library" element={<SourceLibraryPage />} />
+            <Route path="/wrongbook" element={<WrongBookPage />} />
+            <Route path="/history" element={<HistoryPage />} />
+            <Route path="/compose" element={<ComposePage />} />
+            <Route path="/drills" element={<DrillsPage />} />
+            <Route path="/analysis" element={<AnalysisPage />} />
+            <Route path="/notes" element={<NotesPage />} />
+            <Route path="/essay/:questionId" element={<EssayPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            {/* 未知路径兜底：回首页（保留侧边导航），防止旧链接/手输 hash 白屏困住 */}
+            <Route path="*" element={<Navigate to="/home" replace />} />
+          </Route>
+          {/* 练习页全屏布局（无侧边导航），粉笔式做题界面。
+              单独加页面级错误边界：做题页异常时也能回首页/历史，而不是整窗替换。 */}
+          <Route
+            path="/practice/:sessionId"
+            element={
+              <ErrorBoundary showNav>
+                <PracticePage />
+              </ErrorBoundary>
+            }
+          />
+        </Routes>
+        <BackgroundImportStatus
+          state={importState}
+          progress={progress}
+          onRetry={retryImport}
+          onDismiss={dismissImport}
+        />
+        <ConfirmHost />
+      </ContentVersionContext.Provider>
     </HashRouter>
   );
 }

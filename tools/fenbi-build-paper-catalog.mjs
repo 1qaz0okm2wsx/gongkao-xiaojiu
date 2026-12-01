@@ -6,8 +6,8 @@
  * - /api/xingce/comptroller/papers?toPage=0&pageSize=100&labelId=1
  * - /api/xingce/comptroller/papers/{paperId}/sheet
  *
- * 输出：gongkao-app/题库/.build/national-export/catalog.json（题库内构建缓存）
- * 注意：现行 765 套目录以 tools/fenbi-build-regional-catalog.mjs 生成的 题库/catalog.json 为准；
+ * 输出：gongkao-app/历年试卷/题库/.build/national-export/catalog.json（题库内构建缓存）
+ * 注意：现行 768 套目录以 tools/fenbi-build-regional-catalog.mjs 生成的 历年试卷/题库/行测/catalog.json 为准；
  * 本脚本只用于单独复核国考 36 套的公开元数据，不再写题库之外的目录。
  * 清洗规则：去掉「国家公务员录用考试《行测》题」「网友回忆版」等粉笔/回忆标记，
  * 只保留「年份 + 国考 + 卷别」；题干内容与答案不在此脚本处理。
@@ -17,7 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const OUT_DIR = join(REPO, 'gongkao-app', '题库', '.build', 'national-export');
+const OUT_DIR = join(REPO, 'gongkao-app', '历年试卷', '题库', '.build', 'national-export');
 const OUT = join(OUT_DIR, 'catalog.json');
 const HEADERS = {
   'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36',

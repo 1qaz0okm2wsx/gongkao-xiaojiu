@@ -4,7 +4,20 @@
 
 技术栈：**Electron + React 18 + TypeScript（strict: true, noUncheckedIndexedAccess）+ Zustand + SQLite（better-sqlite3 + Drizzle ORM）+ TailwindCSS + Recharts + TipTap**。所有 IPC 均有类型契约并在主进程用 Zod 做运行时校验；渲染进程零 Node API。
 
-当前版本：**v0.4.0**。
+当前版本：**v0.6.0**。
+
+## 一键更新粉笔题库
+
+双击项目根目录的 **`一键更新粉笔题库.cmd`**，或在 `gongkao-app/` 下运行：
+
+```bat
+npm run fenbi:update          :: 行测 + 申论
+npm run fenbi:update:shenlun  :: 只更新申论
+npm run fenbi:update:xingce   :: 只更新行测
+npm run fenbi:diagnose        :: 环境/登录/接口/目录诊断
+```
+
+更新器会复用用户已打开的 Edge 登录态（UIA 选中粉笔/空白标签页并在地址栏注入抓取脚本），不新开/关闭/重启 Edge，不复制 Cookie；抓取只回传 `127.0.0.1`。完整原理、日志位置、错误码与排查见 **[docs/FENBI_UPDATE.md](docs/FENBI_UPDATE.md)**。
 
 ## 仓库结构
 
@@ -18,13 +31,16 @@
 │  ├─ shared/            # 三端共享类型与常量
 │  ├─ tests/             # Vitest 用例（含真实 SQLite 集成测试）
 │  ├─ scripts/           # 原生模块校准、内容包构建等辅助脚本
-│  ├─ 题库/               # 唯一题库源数据：765 套真实卷（国考/省考/市考/选调/政法干警），每套 JSON+完整 PDF
+│  ├─ 历年试卷/           # 唯一题库源数据根目录
+│  │  ├─ 题库/           # 行测 768 套 + 申论 1,652 套，每套 JSON+完整 PDF
+│  │  └─ 题库答案及解析/  # 同结构答案镜像 + 答案 PDF
 │  └─ tests/fixtures/     # 仅测试用真实 18 题内容包（不随安装包分发）
 ├─ tools/                # 开发期辅助工具
 │  ├─ *.mjs / *.ps1      # CDP 截图、UIA 自动化、UI 预览等脚本
 │  ├─ shots/             # UI 还原度核验截图与无障碍树
 │  └─ fenbi-ref/         # 粉笔客户端结构只读参考（第三方，已忽略入库）
-├─ 公考应用.txt           # 需求原文（提示词 0–9）
+├─ 公考应用.txt           # 开发任务书（提示词 0–14 + 工程铁律 + 验收标准）
+├─ 项目现状总览.md        # 一页看懂：已构建功能 / 数据规模 / 踩坑与解决 / 待办
 ├─ PROGRESS.md           # 开发进度交接枢纽
 └─ IMPROVEMENTS.md       # 持续完善任务队列
 ```
@@ -65,12 +81,12 @@ npm run package      # 构建 + electron-builder 打 Windows NSIS 安装包
 
 ## 内置题库与损坏恢复
 
-- 安装包内置内容包（源文件在 `gongkao-app/题库/.build/发布包/fenbi-real-papers`）：**36 套国考行测真题（2008–2026）/ 3,280 道去重题 / 4,987 处内嵌图片**（含题干/选项/正确答案/解析/考点/卷面章节；1,510 道跨卷复用题通过试卷—题目多对多保留）。
-- 省考等 765 套真实卷（88,918 题）的原始 JSON 与 PDF（765/765 对）按「考试类型/地区/年份」保存在 `gongkao-app/题库/`，不全部打入安装包。
+- 安装包内置内容包（源文件在 `gongkao-app/历年试卷/题库/.build/发布包/fenbi-real-papers`）：**36 套国考行测真题（2008–2026）/ 3,280 道去重题 / 4,987 处内嵌图片**（含题干/选项/正确答案/解析/考点/卷面章节；1,510 道跨卷复用题通过试卷—题目多对多保留）。
+- 省考等 765 套真实卷（88,918 题）的原始 JSON 与 PDF（765/765 对）按「考试类型/地区/年份」保存在 `gongkao-app/历年试卷/题库/`，不全部打入安装包。
 - 首次启动自动校验并幂等导入；不会覆盖用户已有题目、作答、笔记或学习目标。
 - 数据库损坏时进入恢复页，可从内置内容包、本地备份或已配置的 GitHub 私有仓库恢复；旧库只改名隔离不删除，恢复过程有进度与取消。
 - 内容包只恢复题库；作答/笔记/目标需用本地备份。GitHub 令牌加密存储，应用只下载内容包，不上传用户数据。
-- 来源与重建方式见 `gongkao-app/题库/README.md` 与 `gongkao-app/题库/内容包说明.md`；`starter` 包仅用于测试，不随安装包分发。
+- 来源与重建方式见 `gongkao-app/历年试卷/题库/README.md` 与 `gongkao-app/历年试卷/题库/内容包说明.md`；`starter` 包仅用于测试，不随安装包分发。
 
 ## AI 配置（可选增强）
 

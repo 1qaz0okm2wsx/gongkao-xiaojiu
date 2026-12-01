@@ -15,7 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'gongkao-app');
-const root = resolve(process.argv[2] ?? join(APP, '题库', '.build', '发布包'));
+const root = resolve(process.argv[2] ?? join(APP, '历年试卷', '题库', '.build', '发布包'));
 
 if (!existsSync(root)) {
   console.error(`内容包根目录不存在：${root}`);
@@ -60,9 +60,13 @@ for (const dir of packs) {
   let badData = 0;
   const perQuestion = [];
   for (const q of questions) {
-    const fields = [q.stem, q.explanation, q.material, ...Object.values(q.options ?? {})].filter(
-      (x) => typeof x === 'string'
-    );
+    const fields = [
+      q.stem,
+      q.explanation,
+      q.material,
+      q.correctAnswer,
+      ...Object.values(q.options ?? {})
+    ].filter((x) => typeof x === 'string');
     let count = 0;
     for (const text of fields) {
       for (const match of text.matchAll(DATA_IMAGE_RE)) {

@@ -154,6 +154,7 @@ function composeModuleBalance(
     let progress = true;
     while (countIn(picked, module) < target) {
       progress = false;
+      let blockedByCap = false;
       for (const key of groupKeys) {
         if (countIn(picked, module) >= target) break;
         const list = groupLists.get(key);
@@ -167,7 +168,10 @@ function composeModuleBalance(
             const t = takenByGroup.get(k) ?? 0;
             return l !== undefined && t < l.length;
           });
-          if (otherAvailable) continue;
+          if (otherAvailable) {
+            blockedByCap = true;
+            continue;
+          }
           capExceeded = true;
           warnings.push(
             `模块 ${module} 的知识点“${key}”题量占比超过 40% 上限（其他知识点题目不足）`
@@ -180,7 +184,18 @@ function composeModuleBalance(
           progress = true;
         }
       }
-      if (!progress) break; // 无题可取，防御死循环
+      if (!progress) {
+        // 多个知识点同时达到软上限时，上面的 otherAvailable 对每个组都为 true，
+        // 循环看起来「无进展」并提前结束，最终静默少题。此时必须突破软上限继续取。
+        if (blockedByCap && !capExceeded) {
+          capExceeded = true;
+          warnings.push(
+            `模块 ${module} 的多个知识点均达到 40% 上限，已突破上限以保证题量`
+          );
+          continue;
+        }
+        break; // 无题可取，防御死循环
+      }
     }
   }
   return picked;
@@ -311,12 +326,13 @@ function composeWeakness(
       `以下模块作答样本不足 ${WEAK_MIN_SAMPLE} 题，正确率置信度低已降权：${lowSampleModules.join('、')}`
     );
   }
-  const ranked = weightedShuffle(
+  // 只抽目标题量，不再对整个题池做加权洗牌（8.8 万题时旧实现 O(n²) 会卡死）
+  return weightedShuffle(
     scope,
     (q) => weightByModule.get(q.module) ?? 1,
-    rng
+    rng,
+    Math.min(totalQuestions, scope.length)
   );
-  return take(ranked, Math.min(totalQuestions, scope.length));
 }
 
 /* ====================== 模式 4：错题变式组卷 ====================== */
@@ -327,7 +343,8 @@ function composeWrongVariation(
   wrongQuestionIds: readonly string[],
   rng: Rng,
   warnings: string[],
-  includeOriginal = false
+  includeOriginal = false,
+  excluded: ReadonlySet<string> = new Set()
 ): ComposerQuestion[] {
   const byId = new Map(pool.map((q) => [q.id, q] as const));
   const wrongQuestions = wrongQuestionIds
@@ -355,7 +372,10 @@ function composeWrongVariation(
   // 优先：同 module + 同 sub_module；不足时降级到同 module
   const sameSubPools = new Map<string, ComposerQuestion[]>();
   const sameModulePools = new Map<string, ComposerQuestion[]>();
+  // 变式候选才受避重窗口影响；wrongQuestionIds 是用户显式选择的错题种子，
+  // 它们本身一定在最近作答集合里，若一并过滤会导致整个错题变式组卷抽不到题。
   for (const q of pool) {
+    if (excluded.has(q.id) && !usedIds.has(q.id)) continue;
     const subKey = `${q.module}::${q.subModule}`;
     const modKey = q.module;
     const subList = sameSubPools.get(subKey);
@@ -547,7 +567,12 @@ export function composePaper(input: ComposeInput): ComposeResult {
   const warnings: string[] = [];
   const rng = mulberry32(input.config.seed ?? randomSeedFallback());
   const excluded = computeExcluded(input);
-  const usablePool = filterByYear(filterExcluded(input.pool, excluded), input.config.yearFrom, warnings);
+  // 错题变式的种子题本身就在「最近作答」里：不能先按避重窗口过滤掉，
+  // 否则 byId 找不到任何错题。变式候选的避重由 composeWrongVariation 内部处理。
+  const usablePool =
+    input.config.mode === 'wrong_variation'
+      ? filterByYear(input.pool, input.config.yearFrom, warnings)
+      : filterByYear(filterExcluded(input.pool, excluded), input.config.yearFrom, warnings);
 
   let picked: ComposerQuestion[] = [];
   switch (input.config.mode) {
@@ -580,7 +605,8 @@ export function composePaper(input: ComposeInput): ComposeResult {
         input.config.wrongQuestionIds,
         rng,
         warnings,
-        input.config.includeOriginal === true
+        input.config.includeOriginal === true,
+        excluded
       );
       break;
     case 'real_paper':

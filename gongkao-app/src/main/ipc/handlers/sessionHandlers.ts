@@ -41,7 +41,52 @@ type Handler<K extends keyof IpcContract> = (
 /** 组卷公共前置：构建题目池与避重集合 */
 function buildComposeInput(config: IpcContract['paper:compose']['req']) {
   const ctx = getDb();
-  let poolRows = ctx.orm.select().from(questions).all();
+  // 只投影组卷字段：整行 select 会把 base64 图片（题干/选项/材料内嵌）全部读进主进程，
+  // 765 套 / 8.8 万题时可达数百 MB，组卷一次就卡死甚至 OOM。
+  let poolRows = ctx.orm
+    .select({
+      id: questions.id,
+      type: questions.type,
+      module: questions.module,
+      subModule: questions.subModule,
+      difficulty: questions.difficulty,
+      source: questions.source,
+      year: questions.year,
+      hasImages: questions.hasImages,
+      region: questions.region
+    })
+    .from(questions)
+    .all();
+  // 专题题库与历年试卷分离，但快速练习 / 智能组卷可以在专题为空时从历年试卷抽题：
+  // - sub_module / topic（专项练习）永远只用专题题；
+  // - real_paper 走试卷来源，不在此过滤；
+  // - 其余组卷模式按 poolScope：auto=专题有题用专题，否则用历年试卷；topic/paper=用户显式选择。
+  const paperQuestionIds = new Set(
+    ctx.orm
+      .select({ id: paperQuestions.questionId })
+      .from(paperQuestions)
+      .all()
+      .map((row) => row.id)
+  );
+  const requestedScope = (config as { poolScope?: 'auto' | 'topic' | 'paper' }).poolScope ?? 'auto';
+  if (config.mode !== 'real_paper') {
+    let scope: 'topic' | 'paper';
+    if (config.mode === 'sub_module' || config.mode === 'topic') {
+      scope = 'topic';
+    } else if (requestedScope === 'auto') {
+      const topicCount = poolRows.reduce(
+        (count, row) => (paperQuestionIds.has(row.id) ? count : count + 1),
+        0
+      );
+      scope = topicCount > 0 ? 'topic' : 'paper';
+    } else {
+      scope = requestedScope;
+    }
+    poolRows =
+      scope === 'topic'
+        ? poolRows.filter((row) => !paperQuestionIds.has(row.id))
+        : poolRows.filter((row) => paperQuestionIds.has(row.id));
+  }
   // 考点/专题的「仅未做 / 仅错题」：在进组卷引擎前把题池收敛到目标集合，
   // 与专题练习 / 自定义刷题的 answerScope 口径完全一致（每题最近一次作答）。
   const scope =
@@ -123,7 +168,7 @@ export const sessionHandlers: Partial<{
   },
 
   'session:finish': (payload) => {
-    return finishSession(getDb(), payload.sessionId);
+    return finishSession(getDb(), payload.sessionId, payload.pausedTotalMs ?? 0);
   },
 
   'session:get': (payload) => {
@@ -157,11 +202,21 @@ export const sessionHandlers: Partial<{
     const result = composePaper(buildComposeInput(config));
     if (result.questionIds.length === 0) {
       throw new Error(
-        `组卷失败，题目数为 0。${result.meta.warnings.length > 0 ? `原因：${result.meta.warnings.join('；')}` : ''}`
+        `组卷失败，题目数为 0。${result.meta.warnings.length > 0 ? `原因：${result.meta.warnings.join('；')}。` : ''}` +
+          '专题题库暂无可用题目；历年试卷的题目请到「历年试卷」按卷练习。'
       );
     }
+    // 会话类型必须与组卷入口语义一致：
+    // - 真题卷 → paper（历史「试卷」筛选、试卷完成次数/最高分）
+    // - 考点/专题 → special_drill（历史「专题」筛选）
+    // - 模块均衡/难度/弱项/错题变式 → sequential（历史「练习」筛选；不能全部算作试卷，
+    //   否则「练习」筛选永远为空，首页快速练习也会被标成「试卷」）
     const mode: SessionMode =
-      config.mode === 'topic' || config.mode === 'sub_module' ? 'special_drill' : 'paper';
+      config.mode === 'real_paper'
+        ? 'paper'
+        : config.mode === 'topic' || config.mode === 'sub_module'
+          ? 'special_drill'
+          : 'sequential';
     const started = startSessionFromIds(
       getDb(),
       mode,
@@ -171,7 +226,7 @@ export const sessionHandlers: Partial<{
       durationSeconds,
       studyMode === true
     );
-    return { sessionId: started.sessionId };
+    return { sessionId: started.sessionId, warnings: result.meta.warnings };
   },
 
   'paper:wrongPool': (payload) => {
@@ -179,9 +234,10 @@ export const sessionHandlers: Partial<{
   },
 
   'paper:sources': () => {
+    // 真题卷来源只取 papers 表：专题题库里手工题的 source 不能出现在真题卷选择器里。
     const rows = getDb().orm
-      .select({ source: questions.source })
-      .from(questions)
+      .select({ source: papers.source })
+      .from(papers)
       .all();
     const sources = [...new Set(rows.map((r) => r.source).filter((s) => s.length > 0))];
     sources.sort();
@@ -242,17 +298,28 @@ export const sessionHandlers: Partial<{
     let source = payload.source ?? '';
     let ids: string[];
 
-    if (payload.paperId !== undefined) {
+    let resolvedPaperId = payload.paperId;
+    if (resolvedPaperId === undefined && payload.source !== undefined) {
+      // 旧客户端/手工 source 开练也要先校验卷面；按卷名找到已入库的 paperId。
+      resolvedPaperId = ctx.orm
+        .select({ id: papers.id })
+        .from(papers)
+        .where(eq(papers.source, payload.source))
+        .all()[0]?.id;
+    }
+    if (resolvedPaperId !== undefined) {
       // 先校验卷面完整性：题被删/导入中断时从源 JSON 补回，避免整卷练习少题。
-      const integrity = await ensurePaperIntegrity(ctx, payload.paperId);
+      const integrity = await ensurePaperIntegrity(ctx, resolvedPaperId);
       const missing = Math.max(0, integrity.expected - integrity.linked);
-      if (missing > 0 && integrity.repaired === 0) {
+      // 只要修复后仍然缺题就拒绝开卷：repaired>0 但 linked<expected 时带缺题开卷，
+      // 会让整卷题号与作答统计对不上。
+      if (missing > 0) {
         throw new Error(
           `试卷不完整：卷面 ${integrity.expected} 题，当前只有 ${integrity.linked} 题。${integrity.message ?? ''}`
         );
       }
-      const paper = ctx.orm.select().from(papers).where(eq(papers.id, payload.paperId)).all()[0];
-      if (paper === undefined) throw new Error(`试卷不存在：${payload.paperId}`);
+      const paper = ctx.orm.select().from(papers).where(eq(papers.id, resolvedPaperId)).all()[0];
+      if (paper === undefined) throw new Error(`试卷不存在：${resolvedPaperId}`);
       source = paper.source;
       const linked = ctx.orm
         .select({

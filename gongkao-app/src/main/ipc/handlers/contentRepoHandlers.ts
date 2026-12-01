@@ -16,8 +16,11 @@ import {
   type DownloadedRepoPack
 } from '@main/services/contentRepoService';
 import {
-  importOrRecoverFromPackDirectory,
-  isContentCancelRequested
+  beginContentOperation,
+  importOrRecoverFromPackDirectoryUnlocked,
+  isContentCancelRequested,
+  isContentLockHeld,
+  withContentLock
 } from '@main/services/contentPackService';
 
 type Handler<K extends keyof IpcContract> = (
@@ -46,6 +49,11 @@ export const contentRepoHandlers: Partial<{
   },
 
   'content:repoImport': async (_payload, event) => {
+    if (isContentLockHeld()) {
+      throw new Error('内置题库正在后台导入，请等待完成后再从私有仓库更新');
+    }
+    // 新顶层操作：清除上一次「取消」遗留的标志，保证可以重试
+    beginContentOperation();
     const sendProgress = (progress: ContentProgress): void => {
       try {
         event.sender.send('content:progress', progress);
@@ -54,17 +62,20 @@ export const contentRepoHandlers: Partial<{
       }
     };
 
-    let downloaded: DownloadedRepoPack | null = null;
+    const holder: { downloaded: DownloadedRepoPack | null } = { downloaded: null };
     try {
-      // 下载阶段进度 0–100；下载完成后 importOrRecoverFromPackDirectory 继续以 import 阶段推送。
-      downloaded = await downloadRepoPack({
-        onProgress: sendProgress,
-        shouldCancel: isContentCancelRequested
-      });
-      const result = await importOrRecoverFromPackDirectory(downloaded.packDir, {
-        source: 'repo',
-        onProgress: sendProgress,
-        shouldCancel: isContentCancelRequested
+      // 下载 + 导入必须处于同一个内容锁内：否则下载期间启动的内置包导入
+      // 可能先关闭/替换数据库，下载完成后再写库就落到另一个库上。
+      const result = await withContentLock(async () => {
+        holder.downloaded = await downloadRepoPack({
+          onProgress: sendProgress,
+          shouldCancel: isContentCancelRequested
+        });
+        return importOrRecoverFromPackDirectoryUnlocked(holder.downloaded.packDir, {
+          source: 'repo',
+          onProgress: sendProgress,
+          shouldCancel: isContentCancelRequested
+        });
       });
       return { result };
     } catch (error) {
@@ -73,7 +84,7 @@ export const contentRepoHandlers: Partial<{
       }
       throw error;
     } finally {
-      downloaded?.cleanup();
+      holder.downloaded?.cleanup();
     }
   }
 };

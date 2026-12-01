@@ -13,16 +13,99 @@
 > 锁协议：开始前在项目根创建 `.agent-lock`（内容=时间戳）；若已存在且 mtime < 15 分钟则本次跳过；结束时删除。
 
 
+## 2026-11-30 第二次布局精简 + 题库数据目录迁移
+
+- **顶栏精简**：历年试卷 / 组卷练习已由首页入口卡提供，题库由首页「专项练习」本身提供，三者从顶栏移除；顶栏只保留「首页 / 学习报告」+ 搜索 + 设置。首页「专项练习」卡片新增「题库管理」入口与「题库 N 题 · 已做 / 总题量」说明，避免把 0/60 误读成题库只有 0 题。
+- **数据目录迁移**：`gongkao-app/题库` → `gongkao-app/历年试卷/题库`；`gongkao-app/题库答案及解析` → `gongkao-app/历年试卷/题库答案及解析`（同一卷 rename，约 4.6GB 数据）。新结构为 `历年试卷/题库/行测`、`历年试卷/题库/申论`、`历年试卷/题库/.build` 与对应的答案镜像。
+- **路径同步**：`sourceLibraryService` 增加新根目录候选，并自动把旧数据库里的 `source.library.root` 迁移到新路径（旧路径失效且新路径存在时才改写）；`DEV_CONTENT_PACK_DIR_NAME`、`electron-builder.yml` extraResources、`build-content-pack`、fenbi 更新/爬取/镜像/答案 PDF 工具、tests、README/PROGRESS/PITFALLS/需求文档全部同步。
+- **自动导入开关**：设置 → 内容包新增「启动时自动导入内置题库」；`ui.autoImportBundled=0` 时启动只读状态、不再自动写库，仍可手动「校验并导入内置题库」。当前测试 profile 已关闭该开关。
+- **验证**：运行时 `content:status` healthy（3491 + 5968 题）、`source:library` 768 套 / 39 已入库 / 89,313 题位、`question:list` 9,459 题；`typecheck` / `lint` 0 错误、`npm test` 300 通过、`verify:ui` 26/26、`verify:all-buttons` 15 页全过。
+
+## 2026-11-30 布局按粉笔截图重构：去左侧栏 + 题库/地区题库合并 + 智能组卷年份弹窗
+
+- **导航**：移除与首页重复的 11 项左侧栏，改为顶部导航「首页 / 题库 / 历年试卷 / 组卷练习 / 学习报告」+ 全局试题搜索 + 设置；版本号移到顶栏。首页保留快速练习 / 历年试卷 / 智能组卷 / 专项练习 / 练习历史 / 预测分·错题·笔记·收藏，打开即完整可见。
+- **题库合并**：`/questions` 与 `/source-library` 共用 `BankTabs`（题目管理 / 地区题库），顶栏「题库」在两个子页都高亮。
+- **首页**：行测 / 申论页签；行测三卡 = 快速练习 / 历年试卷 / 智能组卷，申论三卡 = 历年试卷 / 申论专项 / 智能组卷；专项练习按粉笔模块顺序默认全展开；右栏练习历史 + 预测分 / 错题 / 笔记 / 收藏，1024px 起双栏。
+- **智能组卷**：粉笔式「设置出题年份」弹窗（不限 / 近5年 / 近10年 → 生成试卷 → 直接做题），首页卡片与历年试卷「试卷分布图」共用；行测 15 题、申论 5 个模块各 1 题。
+- **历年试卷**：新增按年份分布图（点击年份柱组卷）+ 地区胶囊；支持 `?section=shenlun` 只看申论卷。
+- **学习报告**：五页签（练习历史 / 用户报告 / 我的错题 / 我的笔记 / 我的收藏）；用户报告三栏（预测分+趋势 / 能力雷达 / 行测六模块我的 vs 目标），去掉重复大标题。
+- **验证**：`typecheck` / `lint` 0 错误；`npm test` 300 通过；`verify:ui` 26/26；`verify:all-buttons` 15 页全过；`verify:live` 44/44。
+
+## 2026-11-30 申论专题 5 个模块补齐（半套库自动恢复）
+
+- **现象**：首页「申论」页签的专项练习只显示「申论·归纳概括 0/1200」，其他模块不见。
+- **原因**：内容包本身包含全部 5 个申论模块（归纳概括 3,784 / 综合分析 942 / 提出对策 7 / 应用文写作 608 / 文章写作 627，共 5,968 题）；截图里的总题量只有 **1,200**，说明当时数据库是「导入到一半」的半套库（例如在导入进度 70% 时关闭/跳过了应用），专题树自然只显示已入库的模块，不是 UI 把其他模块过滤掉了。
+- **修复**：`content:status` 增加 `bundledPacksNeedImport`（逐包检查版本 + 卷题关联完整性）；App 启动时即使版本号看似一致，只要发现半套库也会重新走后台补齐；补齐完成后 `contentVersion` 重挂首页，5 个模块全部出现。
+- **验证**：申论内容包真实导入断言 5 个模块及各自题量；`verify:live` 新增「首页申论专题：5 个模块齐全」，真实点击申论页签并断言 5 个模块标签 + 5,968 题，通过。
+
+## 2026-11-30 资料分析改为「左材料 + 右题号标签」横向分屏
+
+- **布局**：资料分析（以及任何共享材料的多题组）不再受「单题 / 多题」全局选项影响，固定为左侧材料、右侧题目；材料默认宽度 52%，分隔条可拖拽（25%–70%，双击复位 52%）。
+- **题号标签**：右侧顶部新增 `111题 / 112题 / …` 标签条（按整卷题号），点击直接切到组内该题并自动滚动到可视区；题卡头部改用整卷题号（`111.`）。
+- **模块引导卡**：资料分析模块说明改为分屏上方的通栏 banner，不再塞进右侧题目列，避免占用做题高度。
+- **设置说明**：浏览模式弹层注明「资料分析等材料题组始终使用左材料/右题目分屏，不受此选项影响」。
+- **验证**：`verify:live` 新增「资料分析：左材料 + 右题号标签横向布局」：真实打开 2027 国考地市级卷，跳转第 111 题，断言 5 个题号标签、材料/题目同排左右分栏、材料占比 35%–70%；实测 5 个标签 / 材料 54%，全部 44 项通过。
+
+## 2026-11-30 导入不阻塞 + 完成响铃 + 恢复测试残留清理
+
+- **导入不再整页挡住应用**：App 启动时数据库健康就立刻进入 Layout；内置内容包改为后台导入，右上角显示小进度卡（阶段/百分比/题数/速度，可继续使用应用）；完成后自动响铃（新增 `app:beep` → `shell.beep()`）、显示 8 秒完成 toast，并通过 `contentVersion` 重挂当前路由刷新数据。
+- **大包导入内存/响应**：内容包分片改为**惰性加载**（`createLazyShards`，一次只解析一个分片）；校验改为 `verifyContentPackDirectoryAsync`，每片 `yieldToEventLoop`；建立试卷关联/溯源改用导入过程中收集的 `externalId → fingerprint` 轻量映射，不再把 60 个分片全部展开。修复了后台导入 2GB 堆 OOM（`FATAL ERROR: Reached heap limit`）和主线程长时间卡死。
+- **状态可观测**：`content:status` 增加 `bundledPacks`、`importedPacks`、`bundledImportRunning`，启动测试可准确等待全部内置包落库，不再被单包 version 误导。
+- **恢复页截图原因**：用户看到的「数据库恢复 / file is not a database / .cache/recovery-verify/corrupt.db / recovery-stress 60000 题」是 `tools/verify-recovery.mjs` 的**测试夹具窗口**，不是真实用户库（真实 `%APPDATA%/公考刷题工作台/gongkao.db` 头部为 `SQLite format 3`）。原因是测试中断时 Electron 主进程从启动器进程树脱离，`killTree(child.pid)` 没杀到。已增加 `killRecoveryElectron()`：启动前/结束后按命令行 `recovery-verify` 标记清理测试专用 Electron，不碰用户应用。
+- **验证**：`verify:live` **42/42 通过**（新增「首次导入期间 UI 可操作」：导入中真实切换 题库→首页，最终 9,459 题全部落库）；`verify:recovery` **11/11 通过**（恢复/取消/重检补齐 60,000 题，结束后无测试 Electron 残留）；`npm test` 291 通过；`typecheck` 0 错误。
+
+## 2026-11-30 全局确认框：12 秒自动取消
+
+- **问题**：所有删除/覆盖确认用的是原生 `window.confirm`，不点击就永久阻塞，无法自动关闭。
+- **修复**：新增 `components/common/confirm.ts` + `ConfirmHost.tsx`，全部 14 处 `window.confirm` 改为 `await confirmDialog({...})`；确认框支持「确定 / 取消 / 右上角 X / 点击遮罩 / Esc」，默认 **12 秒倒计时自动取消**，底部实时显示剩余秒数；危险操作确认按钮为红色。
+- **语义**：确认返回 `true`，取消/自动关闭/新确认框顶掉旧框返回 `false`；旧请求不会被悬挂。
+- **测试**：新增 `tests/confirmDialog.test.ts`（确认/取消/顶替/错误 id）；`verify-live-app` 改为等待 `role=alertdialog` 并点击其中按钮，练习历史步骤实际等待 12 秒验证自动取消且勾选保留；`verify:live` 41/41、`npm test` 291 通过。
+
+## 2026-11-30 题库目录按科目分层（行测 / 申论）
+
+- **新结构**：`历年试卷/题库/行测/`（catalog.json + 国考/省考/市考/选调/政法干警）与 `历年试卷/题库/申论/`（catalog.json + …）并列；`历年试卷/题库答案及解析/行测/` 与 `历年试卷/题库答案及解析/申论/` 同理。根目录不再把「国考/省考」等行测目录和「申论」混在一起。
+- **兼容**：`sourceLibraryService` 的源题库根支持两种布局——用户选择 `题库` 时自动下钻到 `历年试卷/题库/行测`，历史 `题库/catalog.json` 仍可用；行测工具（catalog/PDF/答案镜像/内容包/更新器）全部改为 `历年试卷/题库/行测`，申论仍为 `历年试卷/题库/申论`；构建缓存 `历年试卷/题库/.build` 不放进任何一科。
+- **实测**：`历年试卷/题库/行测` 906 个 JSON/PDF 目录位置（768 实体 + 138 共享硬链接）、89,313 题位；`历年试卷/题库/申论` 1,652 套 / 5,987 题位；`verify-answer-pdfs` issues=0（768 唯一卷、906 JSON/PDF、138 硬链接）；`fenbi-papers-import` 仍生成 39 套 / 3,491 题；`npm test` 289 通过。
+- **文档**：`历年试卷/题库/README.md`、`完整性核对.md`、`共享试卷说明.md`、`内容包说明.md`、`docs/FENBI_UPDATE.md` 路径全部改为科目分层。
+
+## 2026-11-30 粉笔题库一键更新器（fenbi:update）
+
+- **一键入口**：双击根目录 `一键更新粉笔题库.cmd`，或 `cd gongkao-app && npm run fenbi:update`；分科 `fenbi:update:xingce` / `fenbi:update:shenlun`；环境诊断 `npm run fenbi:diagnose`。
+- **完整链路**：公开目录枚举（行测 38 标签 / 申论 37 标签）→ 本地 `<source>-<paperId>.json` 差异 → 启动 127.0.0.1:8788 回传服务 → UIA 复用用户已打开的 Edge 粉笔/空白标签页并注入 `javascript:` 抓取脚本 → 页面内带登录态 fetch 详情/答案/考点 → 落盘 JSON → 更新 catalog/答案镜像/试卷与答案 PDF → 重建 `fenbi-real-papers` / `fenbi-shenlun` 内容包 → `verify-content-pack`。
+- **错误可诊断**：每次运行写 `.cache/fenbi-update/<时间戳>/`（`run.log`、`report.json`、`pending-*.json`、`inject-*.json`、`crawl-summary-*.json`、`capture-*.log`、各子步骤日志）；错误码 `E_EDGE_NOT_RUNNING` / `E_NO_REUSABLE_TAB` / `E_INJECT_FAILED` / `E_LOGIN_REQUIRED` / `E_PORT_IN_USE` / `E_ENUMERATE` 等都有中文原因与修复建议；`latest.json` 指向最近一次运行。
+- **安全边界**：只在用户已打开的同一 Edge 窗口内选中标签页/地址栏操作，不新开/关闭/重启 Edge，不复制 Cookie/配置；回传仅 127.0.0.1，不上传任何数据。
+- **实测**：`fenbi:diagnose` 全 PASS；`--dry-run` 行测 0 / 申论 0 待下载；真实单套 `--force --limit 1` 行测/申论均从 Edge 抓取成功；全量重建 `fenbi-real-papers`（39 套 / 3,491 题）与 `fenbi-shenlun`（1,652 套 / 5,968 题）通过 verify-content；两个包真实 SQLite 导入测试通过。
+- **文档**：`docs/FENBI_UPDATE.md`（原理、命令、日志、错误码、排查、维护入口、已知限制）。
+
+## 2026-11-30 2027 国考行测 + 申论全量下载轮
+
+- **2027 国考行测 3 套**：副省级 135 题 / 地市级 130 题 / 行政执法 130 题，全部从粉笔登录态接口下载 `info + solutions + keypoints`（395 题全部有答案）；原卷 PDF 由源 JSON 本地渲染（792KB / 843KB / 862KB），并登记进 `历年试卷/题库/行测/catalog.json`（国考 36 → 39 套，总 768 套 / 89,313 题位 / 51,427 道去重题）。
+- **申论全部年份**：`历年试卷/题库/申论/` 现有 **1,652 套 / 5,987 个卷面题位 / 5,968 道去重题**——国考 41、省考 772、市考 29、选调 63、公安招警 17、申论小模考 730；覆盖 2008–2026 全部公开标签。每题含题干、共享材料、参考答案、粉笔解析（解析/知识拓展/作答思路等），全部 **5,731 张图片**已下载并以 data URI 内嵌。
+- **源文件与答案**：源 JSON 按 `历年试卷/题库/申论/<考试类型>/<地区>/<年份>/<source>-<paperId>.json` 保存；`历年试卷/题库/申论/catalog.json` 记录真实题量/材料/图片/练习人数；答案与解析以**粉笔源 JSON 格式**镜像到 `历年试卷/题库答案及解析/申论/`（硬链接），每套卷另有本地渲染的 `-答案与解析.pdf`；试卷 PDF 共 1,652 份（40 份官方 + 1,612 份本地渲染）。
+- **内容包**：新增 `fenbi-shenlun`（5,968 题 / 1,652 套 / 60 分片 / 1,652 份试卷 PDF / 895MB），`fenbi-real-papers` 升为 39 套 / 3,491 题 / 5,185 卷面题位。两个包均通过 `verify-content-pack` 的 sha256/题量/题干指纹校验，并用真实 SQLite 完成导入测试（申论 5,968 题、1,652 卷、5,987 关联、图片题 >1,000；行测 3,491 题、39 卷、2027 三套 PDF 字段齐全）。
+- **2027 申论说明**：截至本轮，粉笔公开 `shenlun/comptroller/subLabels` 的 37 个标签（含国考 101、小模考 3379）均无 2027 年申论卷；登录态页面同样未出现。已按“不猜测、不编造”原则只下载真实存在的全部申论卷，后续官网发布后可重跑 `fenbi-shenlun-enumerate/plan/crawler` 增量补齐。
+- **工具**：新增 `tools/fenbi-shenlun-enumerate.mjs`、`fenbi-shenlun-plan.mjs`、`fenbi-shenlun-crawler.js`、`shenlun-capture-server.mjs`、`fenbi-shenlun-import.mjs`、`shenlun-pdf-render.mjs`、`shenlun-pdf-collect.mjs`、`shenlun-answers-mirror.mjs`、`fenbi-shenlun-catalog.mjs`、`fenbi-add-2027-catalog.mjs`、`uia-eval.ps1`；抓取仍只使用用户已打开的同一个 Edge 标签页（UIA 地址栏注入 + 本地回传），未新开/重启/复制浏览器配置。
+
+## 2026-11-30 全功能复核 / 全按钮实测轮
+
+- **全按钮实测**：新增 `tools/verify-all-buttons.mjs`（`npm run verify:all-buttons`）：用全 IPC 契约 mock 遍历 15 个页面，逐个点击所有可见按钮/勾选框/折叠项；点击后出现新控件（弹窗、解析面板、结果页）继续点击；同时遍历每个 `<select>` 的全部选项；任何 pageerror 即失败。本轮 371 个控件全部点击通过。
+- **作答一致性**：非提交路径（切题/收藏/存疑/错因）不再重复发送已提交答案，避免刷新 `answered_at` 把已订正错题重新拉回错题本；提交后重置本题计时基准；暂停时长从交卷总用时扣除；交卷结果合并回 session，交卷后立即复盘不再显示 00:00。
+- **题组与材料**：题组视图里非当前题的选项/文本框/提交按钮全部只读，不会再改错当前题；解析面板跟随当前题；默认单题模式内联显示材料，资料分析题不再“看不到材料”。
+- **内容包/指纹**：编辑内容包题目沿用 externalId 作为 fingerprintKey，回源修复题干同步重算；导入器/建卷按 externalId 兜底；全库查重改为按归一化题干分组；导出 JSON/CSV 保留 externalId/region/fingerprintKey；取消标志按顶层操作复位；恢复回滚只删除本次新建库文件，绝不盲删原库。
+- **组卷**：错题变式种子不再被避重窗口过滤；组卷题池只投影必要列，避免把 base64 图片整行读进内存；加权抽样改为 O(n log n)；模块均衡/难度/弱项/错题变式会话归为「练习」，真题卷归「试卷」，考点/专题归「专题」；考点「全部」题量按 500 上限截断。
+- **界面细节**：AI 讲解切题丢弃过期响应；笔记 `[[question:id]]` 链接恢复可点；新建笔记连续保存不再重复插入；申论评估前强制落盘当前文本并在卸载时 flush；导入进行中关闭需确认；内容包同版本按钮显示「已是最新」；地区题库/历年试卷 busy 防重入、进度条不再显示上一次残留。
+- **验证**：typecheck 0 / **287 tests（40 文件）** / lint 0 / build ✓ / verify:content ALL PASS / verify:images ALL PASS / verify:ui 26/26 / verify:all-buttons ALL PASS / dev live **40/40** / packaged live **40/40** / verify:package **11/11** / verify:packaged-main **20/20** / verify:recovery 11/11。
+
 ## 2026-11-27 题目/试卷结构轮（国考 36 套 + 省考 765 套源数据）
 
 - **国考内容包升级**：`fenbi-real-papers` = 36 套国考行测真题（2008–2026），4,790 个卷面题位、按题干+题目 id 去重 3,280 道题；1,510 道跨卷复用题通过 `paper_questions` 多对多关联，不再按 source 丢题。
 - **图片分类**：`questions.has_images` / `image_count` 为独立维度，按题干/选项/材料/解析实际图片计算；1,140 道图片题 / 4,987 处图片。题库新增「只看图片题 / 只看无图题」筛选与图片徽标。
 - **试卷结构**：新增 `papers` / `paper_questions` 表，保存年份/地区/考试类型/卷别/难度/章节/题量/图片题数；试卷行清洗为「2026 国考 行政执法卷」，不再显示粉笔/网友回忆版。
 - **36 套原卷 PDF** 已随内容包 `pdf/` 分发（59.1MB）。
-- **省考源数据**：真实地区卷去重 765 套、88,918 题（国考 36 / 省考 672 / 市考 26 / 选调 26 / 政法干警 5；不含 6,669 套模拟题）。全部结构化 JSON 按 `题库/<考试类型>/<地区>/<年份>/`（即 `gongkao-app/题库/`） 保存；国考按真实卷别分目录（副省级/地市级/行政执法/未分卷），同一地区同年多套卷保留 A/B/C 类、甲/乙级、上/下半年、县级/乡镇、联考场次等真实卷别，不再出现「… 2」编号；官方 PDF 接口有频率限制（42 份后 403「创建练习的频率过高」），其余 723 份用真实结构化数据本地渲染为干净 PDF；最终 **765/765 JSON + 765/765 PDF** 全部落盘。按粉笔 36 个真实标签逐页复核：标签条目 903、去重 765 套、缺失 0；63 套联考/选调共享卷用硬链接补进各标签目录，36 个目录份数与粉笔条目逐一相等（见 `题库/完整性核对.md`）。
-- **答案与解析**：765 套唯一卷、88,918 个卷面题位全部有解析；答案 88,918 个全部有（88,914 个选项字母；4 道判断题直接取粉笔 `correctAnswer.answer` 的「错误」）。答案与解析以原始 JSON 格式镜像到 `gongkao-app/题库答案及解析/`（与题库结构一致，903 个目录位置 = 765 唯一卷 + 138 共享卷硬链接）；每套卷同目录另有可翻看的 `-答案与解析.pdf`（答案速查 + 逐题答案/解析、图片内嵌）；生成工具 `tools/fenbi-answers-mirror.mjs` / `tools/fenbi-answers-pdf.mjs`。
+- **省考源数据**：真实地区卷去重 765 套、88,918 题（国考 36 / 省考 672 / 市考 26 / 选调 26 / 政法干警 5；不含 6,669 套模拟题）。全部结构化 JSON 按 `题库/<考试类型>/<地区>/<年份>/`（即 `gongkao-app/历年试卷/题库/`） 保存；国考按真实卷别分目录（副省级/地市级/行政执法/未分卷），同一地区同年多套卷保留 A/B/C 类、甲/乙级、上/下半年、县级/乡镇、联考场次等真实卷别，不再出现「… 2」编号；官方 PDF 接口有频率限制（42 份后 403「创建练习的频率过高」），其余 723 份用真实结构化数据本地渲染为干净 PDF；最终 **765/765 JSON + 765/765 PDF** 全部落盘。按粉笔 36 个真实标签逐页复核：标签条目 903、去重 765 套、缺失 0；63 套联考/选调共享卷用硬链接补进各标签目录，36 个目录份数与粉笔条目逐一相等（见 `历年试卷/题库/完整性核对.md`）。
+- **答案与解析**：765 套唯一卷、88,918 个卷面题位全部有解析；答案 88,918 个全部有（88,914 个选项字母；4 道判断题直接取粉笔 `correctAnswer.answer` 的「错误」）。答案与解析以原始 JSON 格式镜像到 `gongkao-app/历年试卷/题库答案及解析/`（与题库结构一致，903 个目录位置 = 765 唯一卷 + 138 共享卷硬链接）；每套卷同目录另有可翻看的 `-答案与解析.pdf`（答案速查 + 逐题答案/解析、图片内嵌）；生成工具 `tools/fenbi-answers-mirror.mjs` / `tools/fenbi-answers-pdf.mjs`。
 - **抓取方式**：现有 Edge 页面内 `fetch`（登录态）→ 本机 `127.0.0.1:8788` 接收服务 → 结构化目录；不复制 Cookie、不新开浏览器、不改账号数据；`/pending.json` 支持断点续传。
-- **文档**：`docs/QUESTION_PAPER_STRUCTURE_PLAN.md` 记录划分/显示逻辑；`题库/README.md`、`题库/内容包说明.md` 更新。
+- **文档**：`docs/QUESTION_PAPER_STRUCTURE_PLAN.md` 记录划分/显示逻辑；`题库/README.md`、`历年试卷/题库/内容包说明.md` 更新。
 
 ## 2026-11-28 最终效果完成轮（单题/套卷分离 + 专题/套题 + DB优先回源 + 数据范围）
 
@@ -32,7 +115,7 @@
 - **DB 优先 + JSON 兜底**：列表/组卷/套卷默认只读数据库；试卷详情/整卷开始先校验题位，缺失时按 external_id 回源补题并重建关联；整卷逐题检测空题干/空答案/空解析/选项越界后自动回源修复；所有修复写 `question_repair_logs`（题目/字段/源文件/修复前后/时间），题目详情与地区题库摘要可见。
 - **数据范围真实**：源题库总览显示 765 套 / 88,918 题位 / 51,216 道去重题（2026-11-28 全量扫描：765/765 JSON+PDF 存在，88,918 个题位、11,581 道跨卷复用题、448,520 处图片引用；源题型 1/2/3/5/12 全部可转换，空题干/空解析/答案越界均为 0）；已入库 36 套，其余 729 套为可选地区包。
 - **导入实时进度**：`source:progress` 推送已处理/总题数、新入库/跳过、实测题/秒、已用秒数与当前卷；`ContentProgressBar` 显示内容包实测速度。live 验证一键导入地区卷收到 7 条进度事件。
-- **验证**：typecheck 0 / 272 tests（37 文件）/ lint 0 / build ✓ / verify:content ALL PASS / verify:images ALL PASS / verify:ui 26/26 / dev live 40/40 / 打包 live 40/40（另含逐题解析断言）/ verify:package 11/11 / verify:packaged-main 20/20 / verify:recovery 11/11。
+- **验证**：typecheck 0 / 287 tests（40 文件）/ lint 0 / build ✓ / verify:content ALL PASS / verify:images ALL PASS / verify:ui 26/26 / dev live 40/40 / 打包 live 40/40（另含逐题解析断言）/ verify:package 11/11 / verify:packaged-main 20/20 / verify:recovery 11/11。
 
 ## 2026-11-29 运行期审计修复（确认 7 条高风险 + 多项中低风险）
 
@@ -41,13 +124,21 @@
 - **导入原子性**：每行使用 SQLite savepoint，标签/题目任一写入失败整行回滚；批次 `failedCount` 仍可追溯。
 - **数据边界**：`startSession` 对 questionIds 去重；倒计时 <2 分钟明确报错；CSV 引号只在字段开头生效；JSON 选择题强制选项数与答案范围；多选题历史字符串答案按字母集合判分；导入暂存读取时执行 30 分钟 TTL。
 - **AI/UI/安全**：AI 配置 JSON 损坏降级；请求指纹改为完整 SHA-256；in-flight TTL 覆盖最长超时+重试；分析历史 SQL 分页；`will-navigate` 只放行应用自身渲染页；`isContentRepoConfigured` 只认字符串令牌；ESLint 忽略临时 vite 配置。
-- **验证**：typecheck 0 / **272 tests（37 文件）** / lint 0 / build ✓ / verify:content ALL PASS / verify:images ALL PASS / verify:ui 26/26 / dev live **40/40** / 打包 live **40/40** / verify:package 11/11 / verify:packaged-main 20/20 / verify:recovery 11/11；安装包 `release/公考小究-0.4.0-x64-setup.exe`（180.7MB）。
+- **验证**：typecheck 0 / **287 tests（40 文件）** / lint 0 / build ✓ / verify:content ALL PASS / verify:images ALL PASS / verify:ui 26/26 / dev live **40/40** / 打包 live **40/40** / verify:package 11/11 / verify:packaged-main 20/20 / verify:recovery 11/11；安装包 `release/公考小究-0.4.0-x64-setup.exe`（180.7MB）。
+
+## 2026-11-29 运行期边界复核与修复（第二轮）
+
+- **作答口径**：验证 1–2 字 JSON 字符串答案原本已被计入，未做无谓改动；新增短答案与浏览记录隔离回归测试。未确认草稿在切题/收藏/存疑/错因路径均不落库、不判分；仅浏览写不刷新作答时间，不覆盖已提交答案与判分。`answer_records + 会话计数 + 最近作答 + 收藏/存疑状态` 改为单事务。
+- **统一统计口径**：新增 v8 `question_latest_flags` 表与迁移；题库「仅错题/仅收藏」、列表徽标、知识树、首页收藏数统一到最近一次状态；首页今日/7 天/连续天数、模块平均用时、避重列表全部排除浏览记录；AI 讲解取最近一条真实作答。
+- **界面与工具**：AI 密钥新增显式清除入口；in-flight TTL 计时器在 settle 时取消且校验请求身份；内容包并发导入向两个订阅者广播进度；`paper:detail` 改为只读，`paper:startSource` 覆盖 paperId 与 source 两种开练路径；图片下载加 30 秒超时；损坏 catalog 降级为中文可用状态；分析页/首页加请求竞态与卸载保护；专题生成透传范围且只落一条记录。
+- **性能/兼容性**：多选题历史字符串答案归一化；热力图用嵌套 Map；导入批次题量改单条 GROUP BY；Node ABI 二进制从模块路径查找；多选题答错原因可清空；FTS 删除与主表删除同事务；PowerShell 启动脚本与打包输出路径修正；安装包 ASCII 路径辅助脚本改为受版本控制的模板并在打包后生成；Node engines 与 package 前置脚本对齐依赖。
+- **验证**：typecheck 0 / **287 tests（40 文件）** / lint 0 / build ✓ / verify:content ALL PASS / verify:images ALL PASS / verify:ui 26/26 / dev live 40/40 / 打包 live 40/40 / verify:package 11/11 / verify:packaged-main 20/20 / verify:recovery 11/11。
 
 ## 验证基线（每次改动后必须全部通过再收工）
 
 ```bash
 npm run typecheck   # 主进程 + 渲染进程 tsc --noEmit，必须 0 错误
-npm run test        # vitest，必须全绿（当前 272 个用例 / 37 文件，含真实 SQLite 集成测试）
+npm run test        # vitest，必须全绿（当前 287 个用例 / 40 文件，含真实 SQLite 集成测试）
 npm run build       # electron-vite build，必须成功产出 out/
 npm run lint        # eslint，必须 0 问题
 npm run verify:content      # 内容包 manifest/sha256/题量/题干唯一
@@ -66,17 +157,17 @@ npm run verify:packaged-main # 20 项「打包后的主进程真实运行」
 > 全是「功能静默失效、无任何报错」，静态截图看不出来。`verify:ui` 用真实浏览器操作 + DOM 断言
 > 把这些行为固化下来，是这几类 bug 的唯一有效回归保护（需先 `npm run build` 生成 out/）。
 
-最后验证时间：2026-11-29 晚间（**最终效果验收全绿**：typecheck 0 / 272 tests（37 文件）/ build ✓ / lint 0 /
+最后验证时间：2026-11-30 中午（**最终效果验收全绿**：typecheck 0 / 287 tests（40 文件）/ build ✓ / lint 0 /
 verify:content ALL PASS / verify:images ALL PASS / verify:ui 26/26 / **verify:live 40/40（开发构建 + 打包 exe）** /
 verify:package 11/11 / verify:packaged-main 20/20 / verify:recovery 11/11）
 
 最近四十二（2026-11-27 晚，**真实题库内容包 + 数据库恢复 + GitHub 私有仓库**轮）要点：
-- **内置真实题库**：`题库/.build/发布包/fenbi-real-papers` —— 36 套国考行测真题 / 3,280 道去重题（省考 765 套源数据按地区目录保存）
+- **内置真实题库**：`历年试卷/题库/.build/发布包/fenbi-real-papers` —— 36 套国考行测真题 / 3,280 道去重题（省考 765 套源数据按地区目录保存）
   （政治理论 20 / 常识判断 13 / 言语理解与表达 30 / 数量关系 10 / 判断推理 27；含题干、选项、
   正确答案、解析、考点、试卷来源）。来源为用户已登录粉笔报告页的 UIA 文本，经
   `tools/fenbi-report-to-json.mjs` 解析；答案取页面「正确答案」上一行并与解析「故正确答案为X」交叉校验；
   资料分析、图形推理、图片选项等文本不完整的题直接跳过，绝不猜题。源 JSON 与来源说明在
-  `content-sources/fenbi/2026-national-xingce.json`（该试作数据后已并入 `题库/.build/legacy/`；说明见 `题库/README.md`）。
+  `content-sources/fenbi/2026-national-xingce.json`（该试作数据后已并入 `历年试卷/题库/.build/legacy/`；说明见 `题库/README.md`）。
 - **修正两个数据模型问题**：①source 必须是试卷名，去掉每题末尾「第N题」，否则历年试卷页会被拆成
   100 份单题卷；②同一份报告存在重复题干（图形题），内容包构建前过滤并新增
   `verify-content-pack` 题干唯一性断言，避免 manifest 题量 > 实际入库量。

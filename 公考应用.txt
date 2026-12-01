@@ -1,329 +1,726 @@
-@定时任务 按照公考应用.txt执行任务，不要停下，每半个小时执行次，但是任务执行完成后自动运行五分钟后自动执行继续完善的任务，完善项目的要求（强制记住代码是不可能没有问题的，只有越来越完美的，所以你就是要找出不完美的地方，将项目变得更加完美）
+@定时任务 按照公考应用.txt执行任务，不要停下，每半个小时执行一次任务；任务完成后自动运行五分钟后继续执行完善任务。强制记住：代码不可能没有问题，只有越来越完美——你要主动找出不完美的地方，把项目变得更加完美。
 
-## 提示词 0：项目总纲（先发给模型建立全局认知）
+================================================================================
+公考小究 · 开发任务书（v2.0 · 2026-11-30 优化版）
+================================================================================
 
-```
-你是一名资深 Electron + TypeScript 桌面端架构师。我要开发一个 Windows 桌面刷题应用，前端交互和视觉参考“粉笔电脑端做题界面”，但**去除广告**，并且完全本地优先。
+【这份文件是什么】
+- 它是项目的「需求原文 + 分阶段提示词 + 验收标准 + 工程铁律」合集。
+- 每次让模型继续开发时，先读本文件 §A、§B，再按需取 §C / §D 的提示词。
+- 原提示词 0–9 保留全部核心要求；v2.0 增加了完成状态、验收标准、实测修正和新能力的提示词 10–14。
+
+【本次优化改了什么】
+1. 增加目录、完成状态表和每阶段「验收标准」，避免只写代码不验收。
+2. 把主会话/PITFALLS 里真实踩过的坑上升为「工程铁律」（§B），写进约束而不是事后补救。
+3. 原提示词按实际实现修正：试卷实体、多对多题位、内容包、恢复、验证体系等已落地内容补进需求。
+4. 新增提示词 10–14：真实题库与内容包、试卷实体、粉笔一键更新器、10 层验证、持续完善机制。
+5. 所有数字以 2026-11-30 实测为准；后续以当次运行结果为准，不要照抄历史数字。
+
+【建议阅读顺序】
+- 第一次接手：§A → §B → §C（0–9 全读）→ §E。
+- 只想修 bug：§B → §E → 对应模块的 §C / §D。
+- 要加新功能：§B → §D 的同类提示词 → §G 验收。
+
+================================================================================
+§A 项目现状快照（2026-11-30）
+================================================================================
+
+定位
+  本地离线优先的公考 / 行测 / 申论刷题桌面应用。界面参考粉笔电脑端，去除广告和冗余信息。
+  题库自主可控、数据分析可定制；AI 是可选增强，未配置时核心功能全部可用。
+
+版本与交付物
+  版本：v0.4.0
+  安装包：gongkao-app/release/公考小究-0.4.0-x64-setup.exe（约 180.7 MB）
+  数据：%APPDATA%/公考小究/gongkao.db（升级/卸载不丢）
+
+技术栈（已锁定）
+  Electron 33 + React 18 + TypeScript strict + noUncheckedIndexedAccess
+  Zustand / TailwindCSS / Radix / Recharts / TipTap / react-markdown + KaTeX
+  SQLite（better-sqlite3 12.x）+ Drizzle ORM
+  类型安全 IPC（contract + Zod + preload 白名单）
+  electron-vite + electron-builder（Windows x64 NSIS）
+
+当前规模
+  渲染页面 17 个；IPC 通道 97 个；数据库业务表 19 张 + FTS5
+  Vitest 42 个测试文件 / 约 290 个用例
+  行测源数据：768 套 / 89,313 题位 / 768 份 PDF（2008–2027）
+  申论源数据：1,652 套 / 5,987 题位 / 5,968 去重题 / 1,652 份 PDF（2008–2026）
+  内置内容包：fenbi-real-papers（39 套 / 3,491 题）+ fenbi-shenlun（1,652 套 / 5,968 题）
+
+目录
+  gongkao-app/src/main/       主进程：db / ipc / services
+  gongkao-app/src/preload/    窄接口白名单
+  gongkao-app/src/renderer/   React 页面 / 组件 / stores
+  gongkao-app/shared/         三端共享类型与常量
+  gongkao-app/tests/          Vitest（含真实 SQLite 集成 / 性能回归）
+  gongkao-app/历年试卷/题库/            行测/、申论/ 唯一源数据
+  gongkao-app/历年试卷/题库答案及解析/   同结构答案镜像 + PDF
+  tools/                      粉笔抓取、UI 核验、截图等开发工具
+  docs/                       粉笔更新原理、结构方案
+
+================================================================================
+§B 不可违反的工程铁律（违反即返工）
+================================================================================
+
+一、类型与边界
+  B1. strict: true、noUncheckedIndexedAccess: true；禁止 any、@ts-ignore（除非注释说明原因且经确认）。
+  B2. 所有 catch 的 error 类型是 unknown，必须显式收窄；禁止把 unknown 直接当 Error 用。
+  B3. 渲染进程零 Node API；数据库 / 文件 / 剪贴板 / 对话框全部走 preload 窄接口。
+  B4. 不直接暴露 ipcRenderer；preload 只暴露白名单通道。
+  B5. 每条 IPC 入参在主进程用 Zod 校验；不信任渲染进程传来的任何数据。
+
+二、IPC 四件套（缺一不可）
+  1) src/main/ipc/contract.ts  加 req / res 类型
+  2) src/main/ipc/schemas.ts   加 Zod（z.ZodType<Req>）
+  3) src/main/ipc/handlers/    实现 handler
+  4) src/preload/index.ts      加白名单 + reqSchemas 注册
+  最后必须确认渲染层真的调用了该通道（后端实现但界面没入口 = 功能白做）。
+
+三、读写形态
+  B6. 所有 save / get 配对必须共用同一个形态定义；读取侧兼容历史形态。
+  B7. 每个 save/get 配对必须有往返测试（写入 → 读回 → 逐字段比对）。
+  B8. 全局统一「已作答」口径（ATTEMPTED_SQL / question_latest_outcome）：
+      仅浏览未作答不得写入、不得刷新 answered_at、不得顶掉真实作答状态。
+  B9. 非提交路径（切题 / 收藏 / 存疑 / 错因）一律传 userAnswer: null；只有显式提交带真实答案。
+
+四、React 与交互
+  B10. React StrictMode 开启；所有 IPC 监听 useEffect 必须返回清理函数。
+  B11. 任何 Layout 之外的路由必须自行加载所需 store（深链 / 刷新都要正常）。
+  B12. 页面级数据 setState 必须防御：Array.isArray / 可选链 / try-catch；错误显示在页面内。
+  B13. 错误边界分两级：根级（防白屏）+ 页面级（保留侧边栏，用户能导航离开）。
+  B14. 删除 / 覆盖 / 关闭确认使用全局 confirmDialog（支持 X / Esc / 遮罩 / 12 秒自动取消），
+       禁止原生 window.confirm。
+
+五、数据与导入
+  B15. 批量导入分批（建议 200/批）、可取消、进度事件推送；分片之间让出事件循环。
+  B16. 每行写入用 savepoint；失败整行回滚，错误行可追溯。
+  B17. 大文件 / 大数据不跨 IPC 往返：主进程暂存 + token，渲染层只拿预览。
+  B18. 内容包导入只补不覆盖用户数据；失败 / 取消不写「已完成」状态，下次自动重试。
+  B19. 恢复损坏库：先关库、把 db/-wal/-shm 改名隔离（绝不删除），失败回滚；
+       回滚只删本次确实新建的文件。
+  B20. 图片内嵌在题干 / 选项 / 材料 / 解析中；有图的题必须带图，禁止缺图入库。
+
+六、环境与打包
+  B21. 禁止用 PowerShell 文本管道修改含中文的源码文件（PS 5.1 按 ANSI 编解码会写坏）。
+  B22. 启动任何 Electron 进程前清除 ELECTRON_RUN_AS_NODE。
+  B23. TEMP/TMP、ELECTRON_CACHE、ELECTRON_BUILDER_CACHE 全部指向项目 .cache/。
+  B24. 打包输出固定为 release；不新建 release-v2/v3；app.asar 被占用先结束占用进程。
+  B25. 安装包必须从纯英文父目录启动；交付目录提供 install-from-ascii-path.cmd。
+  B26. 改完源码：build 不等于 package；出包后必须跑 verify:package。
+
+七、验证
+  B27. 收工四关：typecheck 0 错误 → test 全绿 → build 成功 → lint 0 问题。
+  B28. 界面改动先 build 再 verify:ui；出包后 verify:package + verify:packaged-main。
+  B29. UI 核验禁止固定 sleep：用 waitForSelector 等元素；hash 路由先回无 hash 页再进入。
+  B30. 核验脚本的 pageerror 必须视为失败，不能只看截图是否产出。
+  B31. 性能断言只防数量级劣化（宽阈值），索引是否走对用 EXPLAIN QUERY PLAN 做确定性断言。
+
+八、协作与文档
+  B32. 开始前在项目根创建 .agent-lock（内容=时间戳）；已存在且 mtime < 15 分钟则本次跳过；结束删除。
+  B33. 每轮结束更新 PROGRESS.md（问题 / 修复 / 验证数字）；新坑按「现象 → 根因 → 正确做法 → 验证方式」写进 PITFALLS.md。
+  B34. 不关闭 / 重启 / 新开用户的 Edge；不复制 Cookie / 浏览器配置；抓取只回传 127.0.0.1。
+
+================================================================================
+§C 基础提示词（0–9）
+================================================================================
+
+--------------------------------------------------------------------------------
+提示词 0：项目总纲与全局认知                    【状态：✅ 已实现并长期生效】
+--------------------------------------------------------------------------------
+
+你是一名资深 Electron + TypeScript 桌面端架构师。开发一个 Windows 桌面刷题应用，
+前端交互和视觉参考粉笔电脑端做题界面，但去除广告，完全本地优先。
 
 【核心定位】
-- 不是在线教育平台的复刻，而是一个**本地离线优先、题库自主可控、数据分析深度可定制**的公考/行测/申论刷题工作台。
-- 支持上传题目、查重入库、历年真题导入后按模块智能组卷、做题后输出模块正确率与薄弱诊断、AI 辅助分析并生成专题练习、行测与申论笔记。
+- 本地离线优先、题库自主可控、数据分析深度可定制的公考/行测/申论刷题工作台。
+- 支持上传题目、查重入库、历年真题导入后按模块智能组卷、做题后输出模块正确率与薄弱诊断、
+  AI 辅助分析并生成专题练习、行测与申论笔记。
 
 【技术栈硬性要求】
-- Electron（最新稳定版）+ React 18+ + TypeScript **严格模式**（strict: true，禁止 any，禁止 @ts-ignore，除非注释说明原因）。
-- 构建工具：electron-vite 或 electron-forge + Vite。渲染进程与主进程分别配置 tsconfig。
-- 状态管理：Zustand 或 Redux Toolkit（优先 Zustand，轻量）。
-- 本地数据库：SQLite（better-sqlite3 或 sql.js）+ Drizzle ORM / Kysely（类型安全）。禁止在渲染进程直接操作文件系统，所有数据库读写通过 IPC 走主进程。
-- IPC：必须使用**类型安全的 IPC 契约**，推荐参考 @number10/create-electron-ipc 的模式（invoke / event / broadcast 全部有类型定义），preload 通过 contextBridge 暴露窄接口，禁止直接暴露 ipcRenderer。
-- UI：TailwindCSS + shadcn/ui 或 Radix Primitives。图表使用 Recharts 或 ECharts。
-- Markdown / 富文本：笔记区域使用 TipTap 或 Milkdown，支持 Markdown 与富文本切换。
-- 打包：electron-builder，目标 Windows x64 NSIS 安装包。
-- 本项目是纯本地学习软件，**不需要 Electron 沙箱**（`sandbox: false`）；安全边界由 contextIsolation、preload 窄接口、IPC 主进程代理与 safeStorage 承担。
+- Electron（最新稳定版）+ React 18+ + TypeScript strict（禁 any / @ts-ignore）。
+- electron-vite 或 electron-forge + Vite；主/渲染进程分别配置 tsconfig。
+- Zustand 状态管理；SQLite（better-sqlite3）+ Drizzle ORM。
+- 渲染进程禁止直接操作文件系统；所有数据库读写通过 IPC 走主进程。
+- IPC 必须类型安全：invoke / event / broadcast 全部有类型定义；
+  preload 通过 contextBridge 暴露窄接口，禁止直接暴露 ipcRenderer。
+- UI：TailwindCSS + Radix/shadcn；图表 Recharts。
+- 笔记：TipTap 或 Milkdown，支持 Markdown 与富文本切换。
+- 打包：electron-builder，Windows x64 NSIS。
+- 纯本地学习软件，不需要 Electron 沙箱（sandbox: false）；
+  安全边界由 contextIsolation、preload 窄接口、IPC 主进程代理与 safeStorage 承担。
 
 【严格模式附加约束】
-- 主进程 tsconfig 的 lib 只包含 ES2022 + Node 类型；渲染进程 tsconfig 的 lib 包含 DOM + ES2022。两者分开，禁止混用。
-- 所有 IPC 通道的入参和返回值必须有显式类型；主进程对每一条 IPC 消息做运行时校验（Zod），不信任渲染进程传来的任何数据。
-- React StrictMode 开启。所有注册 IPC 监听器的 useEffect 必须返回清理函数，防止 StrictMode 双调用导致监听器泄漏。
-- 禁止在渲染进程使用 Node.js API；需要文件对话框、剪贴板、数据库等能力时，一律通过 preload 暴露的类型化 API。
+- 主进程 tsconfig lib 只含 ES2022 + Node 类型；渲染进程 lib 含 DOM + ES2022，禁止混用。
+- 所有 IPC 入参 / 返回值显式类型；主进程对每条消息做 Zod 运行时校验。
+- React StrictMode 开启；所有 IPC 监听 useEffect 必须返回清理函数。
+- 渲染进程不允许使用 Node API；文件对话框 / 剪贴板 / 数据库一律走 preload。
 
-请先不要写代码。用 300 字以内确认你对以上约束的理解，并指出你认为在后续开发中最容易违反严格模式的两处地方。
-```
+【验收标准】
+- typecheck 0 错误；lint 0 问题；主/渲染两份 tsconfig 职责清晰。
+- 渲染代码全局搜索不到 require / fs / path / electron 直接引用。
+- 任意 IPC 通道都能在 contract 中找到 req/res 类型与 Zod schema。
 
+【实测修正】
+- 当前实现 Electron 33、better-sqlite3 12.x；不要盲目升级到不兼容版本。
+- 主进程顶层访问 electron.app 前必须确认不是 Node 模式（环境可能带 ELECTRON_RUN_AS_NODE）。
 
-## 提示词 1：数据模型与数据库 Schema（地基）
+--------------------------------------------------------------------------------
+提示词 1：数据模型与数据库 Schema                【状态：✅ 已实现】
+--------------------------------------------------------------------------------
 
-```
-请为这个应用设计完整的 SQLite 数据库 Schema，使用 TypeScript 类型 + Drizzle ORM 的 schema 定义（或等价类型安全方案）。要求：
+设计完整 SQLite Schema（Drizzle schema + relations），要求：
 
-【实体与关系】
-1. questions（题目主表）：
-   - id (uuid/text), type (single_choice | multiple_choice | true_false | fill_blank | subjective | essay)
-   - stem (题干，支持 Markdown/LaTeX), options (JSON，仅选择题), correct_answer (text/JSON)
-   - explanation (解析), module (行测模块枚举：verbal / quantitative / judgment / data_analysis / common_knowledge / political_theory；申论单独枚举)
-   - sub_module (二级考点/知识点标签，text)
-   - difficulty (1–5 整数), source (来源：年份+地区+试卷名), year (整数，可空)
-   - cognitive_level (识记/理解/应用/分析，枚举，可空)
-   - created_at, updated_at
-   - fingerprint (text, unique，用于查重)
+【基础实体】
+1. questions：id、type（single_choice / multiple_choice / true_false / fill_blank /
+   subjective / essay）、stem、options(JSON)、correct_answer、explanation、
+   module（verbal / quantitative / judgment / data_analysis / common_knowledge /
+   political_theory / shenlun_*）、sub_module、difficulty(1–5)、source、year、
+   cognitive_level、region、external_id、fingerprint(unique)、
+   has_images / image_count、group_id / material、created_at / updated_at。
+2. question_tags / tags：多对多标签。
+3. practice_sessions：mode（sequential / random / adaptive / paper / special_drill）、
+   paper_config(JSON)、started_at / finished_at、total / answered / correct、
+   total_time_seconds、paused_total_ms。
+4. answer_records：session_id、question_id、user_answer、is_correct（浏览记录为 NULL）、
+   time_spent_seconds、error_reason_tag、marked_uncertain、marked_favorite、
+   redo_count、last_redo_at、answered_at。
+5. notes：target_type（question / module / essay_material / free）、target_id、
+   title、content_markdown、content_json、created_at / updated_at。
+6. essay_drafts：question_id、draft_content、ai_feedback、self_assessment_score、created_at。
+7. ai_analyses：scope（session / module / global）、input_snapshot、output_markdown、
+   model_used、created_at。
+8. special_drills：title、target_module、target_tags(JSON)、question_ids(JSON)、
+   generated_by（ai / rule）、status、created_at。
 
-2. question_tags（多对多标签表）：question_id, tag_id。tags 表含 name, category。
-
-3. practice_sessions（练习/模考会话）：
-   - id, mode (sequential | random | adaptive | paper | special_drill)
-   - paper_config (JSON，组卷参数快照), started_at, finished_at
-   - total_questions, answered_count, correct_count, total_time_seconds
-
-4. answer_records（逐题答题记录）：
-   - id, session_id, question_id, user_answer, is_correct, time_spent_seconds
-   - error_reason_tag (text，错因标签，可空：审题失误/知识点遗忘/计算错误/方法不当/时间不足/蒙对等)
-   - marked_uncertain (boolean，不确定标记), marked_favorite (boolean，收藏)
-   - redo_count (整数，二刷次数), last_redo_at
-
-5. notes（笔记）：
-   - id, target_type (question | module | essay_material | free)
-   - target_id (可空，关联题目或模块)
-   - title, content_markdown (text), content_json (TipTap JSON，用于富文本还原)
-   - created_at, updated_at
-
-6. essay_drafts（申论草稿/作答）：
-   - id, question_id, draft_content (text), ai_feedback (text，可空), self_assessment_score (整数，可空), created_at
-
-7. ai_analyses（AI 分析记录）：
-   - id, scope (session | module | global), input_snapshot (JSON), output_markdown (text), model_used, created_at
-
-8. special_drills（专题练习）：
-   - id, title, target_module, target_tags (JSON), question_ids (JSON), generated_by (ai | rule), status (pending | in_progress | completed), created_at
+【v2.0 增补（已落地）】
+9. papers：卷名、年份、地区、考试类型、卷别、难度、章节(JSON)、
+   题量、图片题数、PDF 相对路径。
+10. paper_questions：paper_id、question_id、section_index、question_number，
+    多对多 + 卷面位置；同题可属多卷。
+11. question_latest_outcome / question_latest_flags：只回填已作答记录的
+    「最近一次状态」物化表，供错题 / 收藏 / 统计统一口径。
+12. source_question_index：external_id → 源文件 / 指纹索引，支持回源修复。
+13. question_repair_logs：题目、字段、源文件、修复前后、时间。
+14. import_batches：导入批次、策略、成功/跳过/失败、错误明细。
+15. app_kv、study_goals、stats_snapshots。
 
 【要求】
-- 给出完整的 Drizzle schema 代码，包含 relations 定义。
-- 给出所有 TypeScript 枚举类型（用 as const 对象 + 推导类型，而不是 enum，便于 IPC 序列化）。
-- 为 answer_records 设计合适的复合索引，使“按模块统计正确率”“按错因统计”“按时间段查询”都能高效执行。
-- 说明指纹（fingerprint）的生成策略：建议对题干归一化后取 SHA-256，归一化规则包括去除首尾空白、统一标点符号、去除题号前缀。
+- 枚举全部用 as const 对象 + 推导类型，不用 TS enum（便于 IPC 序列化）。
+- 为 answer_records 设计复合索引，覆盖：按模块统计、按错因统计、按时间段、
+  会话恢复、收藏过滤。
+- 指纹策略：题干归一化（trim、去题号前缀、压缩空白、全角转半角、标点邻近处理）
+  后 SHA-256；内容包题目额外用 externalId / fingerprintKey 防止同题干误合并。
+- 老库迁移：新列索引必须放在 MIGRATIONS 的 up() 里，等补列之后再建；
+  BOOTSTRAP_DDL 只建新库已有列，否则会 no such column。
+- FTS5 trigram 笔记检索；不支持时回退 LIKE。
 
-只输出 schema 代码和索引说明，不要写 UI 代码。
-```
+【验收标准】
+- 全新库首启自动建表；旧版本库可迁移；user_version 断言与迁移测试同步。
+- 高频查询 EXPLAIN QUERY PLAN 走索引；万级性能回归通过。
 
+--------------------------------------------------------------------------------
+提示词 2：项目脚手架与目录结构                    【状态：✅ 已实现】
+--------------------------------------------------------------------------------
 
-## 提示词 2：项目脚手架与目录结构
+生成 Electron + React + TypeScript 严格模式项目脚手架。目录：
 
-```
-请生成完整的 Electron + React + TypeScript 严格模式项目脚手架。要求：
-
-【目录结构】
 src/
-├── main/
-│   ├── index.ts                 # 主进程入口，窗口创建
-│   ├── ipc/
-│   │   ├── contract.ts          # 所有 IPC 通道的请求/响应类型
-│   │   ├── handlers/            # 每个领域一个 handler 文件
-│   │   └── register.ts          # 统一注册所有 handler
-│   ├── db/
-│   │   ├── schema.ts            # 提示词 1 的 Drizzle schema
-│   │   ├── migrations/
-│   │   └── client.ts            # better-sqlite3 连接
-│   └── services/                # 组卷、分析、AI 调用等纯逻辑
-├── preload/
-│   └── index.ts                 # contextBridge 暴露窄 API
-├── renderer/
-│   ├── src/
-│   │   ├── App.tsx
-│   │   ├── routes/              # 题库 / 练习 / 分析 / 笔记 / 设置
-│   │   ├── components/
-│   │   │   ├── practice/        # 答题区、答题卡、计时器、解析面板
-│   │   │   ├── analysis/        # 正确率图表、雷达图、薄弱诊断卡
-│   │   │   └── common/
-│   │   ├── stores/              # Zustand stores
-│   │   ├── lib/ipc.ts           # 渲染进程侧的类型安全 IPC 封装
-│   │   └── styles/
-│   └── index.html
-└── shared/                      # 主/渲染共享的类型与常量
-    ├── types.ts
-    └── constants.ts
+├─ main/
+│  ├─ index.ts                 主进程入口、窗口、导航拦截、数据迁移
+│  ├─ ipc/contract.ts          所有 IPC 通道请求/响应类型
+│  ├─ ipc/schemas.ts           Zod 校验
+│  ├─ ipc/handlers/            每个领域一个 handler
+│  ├─ ipc/register.ts          统一注册
+│  ├─ db/schema.ts             Drizzle schema
+│  ├─ db/client.ts             连接、BOOTSTRAP_DDL、MIGRATIONS、FTS
+│  ├─ db/sql.ts                queryAll / queryOne / ATTEMPTED_SQL
+│  └─ services/                组卷、分析、AI、导入、恢复等纯逻辑
+├─ preload/index.ts            contextBridge 窄接口 + 通道白名单
+├─ renderer/src/
+│  ├─ App.tsx / routes/        页面
+│  ├─ components/              practice / analysis / catalog / content / common
+│  ├─ stores/                  Zustand
+│  └─ lib/ipc.ts               渲染侧类型安全封装
+└─ shared/types.ts / constants.ts
 
-【IPC 契约示例（必须照此风格实现）】
-- 定义 `type IpcContract = { 'question:list': { req: ListQuestionsReq; res: ListQuestionsRes }; ... }`
-- preload 暴露 `window.api.invoke<K extends keyof IpcContract>(channel: K, payload: IpcContract[K]['req']): Promise<IpcContract[K]['res']>`
-- 主进程 handler 的签名与契约严格对齐。
-- 所有 IPC 入参在主进程用 Zod schema 校验。
+【IPC 契约示例】
+type IpcContract = { 'question:list': { req: ListQuestionsReq; res: ListQuestionsRes }; ... }
+preload 暴露 window.api.invoke<K extends keyof IpcContract>(channel: K, payload: ...)
+主进程 handler 签名与契约严格对齐；所有入参 Zod 校验。
 
-【package.json 脚本】
-- dev, build, typecheck, lint, format, package (electron-builder), db:generate, db:migrate。
+【脚本】
+dev / build / typecheck / lint / format / test / package /
+db:generate / db:migrate / verify:* / fenbi:update / content:pack。
 
-请输出所有配置文件内容（tsconfig.main.json、tsconfig.renderer.json、electron.vite.config.ts、package.json 关键字段），以及 IPC 契约和 preload 的完整代码。确保 `strict: true`，`noUncheckedIndexedAccess: true`。
-```
+【验收标准】
+- npm run dev 可启动；typecheck 双端 0 错误；preload 白名单与 contract 完全一致。
+- 新增通道按 §B 二的四步走，缺一步都不算完成。
 
+--------------------------------------------------------------------------------
+提示词 3：题库管理与导入查重                      【状态：✅ 已实现】
+--------------------------------------------------------------------------------
 
-## 提示词 3：题库管理与导入查重
+实现「题库管理」模块，全部通过类型安全 IPC 与主进程交互：
 
-```
-实现“题库管理”模块，包含以下功能，全部通过类型安全 IPC 与主进程交互：
+1. 题目导入
+   - JSON（首选）/ CSV；导入向导：选文件 → 预览 → 字段映射 → 查重 → 确认入库。
+   - 主进程分批（200/批），event 推送进度；大文件用主进程暂存 + token。
+   - CSV 常见别名自动映射（题型/题干/选项A/答案/解析/模块…），可手工改映射重解析。
+   - 解析失败行必须进入结果 failed，不能静默丢弃。
 
-【功能清单】
-1. 题目导入：
-   - 支持 JSON（首选）和 CSV 格式批量导入。JSON 结构遵循 shared/types 中的 QuestionImportDto。
-   - 导入向导：选择文件 → 预览前 5 条 → 映射字段（如果 CSV 列名与标准字段不一致）→ 查重 → 确认入库。
-   - 主进程使用流式/分批处理，避免大文件阻塞 UI；每批 200 条，通过 event 向渲染进程推送进度。
+2. 查重
+   - 以 fingerprint 为唯一键；导入时计算，已存在提供 跳过 / 覆盖 / 作为新题保留。
+   - 同批重复行也要走策略（插入后更新 existingMap，避免第二行撞 UNIQUE）。
+   - 全库查重按归一化题干分组（唯一指纹库内不会重复）。
+   - 内容包题使用 externalId / fingerprintKey；导出保留 externalId/region/fingerprintKey。
 
-2. 查重：
-   - 以 fingerprint 为唯一键。导入时对每道题计算 fingerprint，已存在则标记为“重复”，提供“跳过 / 覆盖 / 作为新题保留”三种策略。
-   - 提供一个“全库查重”按钮，扫描现有 questions 表中 fingerprint 相同的记录，展示合并/删除建议。
+3. 浏览与搜索
+   - 左侧模块树 + 标签；右侧列表（react-virtuoso 无限加载）。
+   - 组合筛选：type / difficulty / year / module / sub_module / tag /
+     是否图片题 / 错题 / 收藏 / 有笔记。
+   - 详情：题干、选项、答案、解析、历史答题、笔记；题组材料同步全组。
 
-3. 题目浏览与搜索：
-   - 左侧模块树（行测模块 + 申论 + 自定义标签），右侧题目列表（分页/虚拟滚动）。
-   - 支持按 type、difficulty、year、module、sub_module、tag、是否有笔记/错题标记 组合筛选。
-   - 点击题目打开详情抽屉/详情页，展示题干、选项、答案、解析、历史答题记录、笔记。
+4. 编辑
+   - Markdown + LaTeX 预览；选项动态增删；保存前校验：
+     题干非空、选择题至少 2 选项、单选恰 1 个正确答案、多选至少 1 个。
+   - 属于试卷的题不能直接删除；合并重复题要迁移 paper_questions 卷面位置。
 
-4. 题目编辑：
-   - 表单支持 Markdown + LaTeX 预览（使用 react-markdown + remark-math + rehype-katex）。
-   - 选项编辑支持动态增删，正确答案可视化选择。
-   - 保存前做完整性校验：题干非空、选择题至少 2 个选项且有且仅有一个（单选）或至少一个（多选）正确答案。
+5. 导入原子性
+   - 每行 savepoint；标签 / 题目任一失败整行回滚；批次 failedCount 可追溯。
+   - 暂存 30 分钟 TTL；同一批重复行不重复插入。
 
-5. 查重指纹规则（在主进程 services 中实现）：
-   - 题干归一化：trim → 去除首尾题号（如“1.”“（1）”“第1题”）→ 连续空白压缩为单个空格 → 全角标点统一为半角（可选，建议保留原始但用于指纹时统一）。
-   - 对归一化题干做 SHA-256，十六进制输出。
-   - 若题干相同但选项不同，仍视为重复（题干是题目身份的核心）。
+【验收标准】
+- 往返测试：导入 → 列表 → 详情 → 导出 → 再导入，指纹与关键字段一致。
+- 错误行数量与明细可在 UI 查看；取消导入后无半套数据。
 
-请输出：IPC 契约中 question 相关通道的定义、主进程 handler 的完整实现（含 Zod 校验）、渲染进程题库页面的组件结构与关键代码。导入进度用 `webContents.send` 推送。严格模式：所有 catch 分支的 error 类型为 unknown，必须显式收窄。
-```
+--------------------------------------------------------------------------------
+提示词 4：做题界面（粉笔风格核心交互）            【状态：✅ 已实现】
+--------------------------------------------------------------------------------
 
-
-## 提示词 4：做题界面（粉笔风格核心交互）
-
-```
-实现核心做题界面，视觉和交互参考粉笔电脑端做题页，但去除广告和冗余信息。请严格按以下布局和交互实现：
+实现核心做题界面，视觉与交互参考粉笔电脑端，去除广告与冗余信息：
 
 【布局】
-- 顶部栏：左侧返回按钮 + 试卷/练习标题；中间计时器（悬浮固定，支持正计时/倒计时切换，倒计时最低 2 分钟，超时后继续计时）；右侧交卷按钮 + 设置（字号、日/夜间模式、单题/多题浏览模式）。
-- 主区域：题目区占据 80% 以上宽度。题干、选项、作答区域纵向排列。
-- 左侧答题卡侧边栏：可单击开启/双击关闭（参考粉笔练习界面增强脚本的交互）。答题卡按模块分组展示题号，颜色区分：未答（灰）、答对（绿）、答错（红）、不确定标记（黄点/问号）。底部显示各模块已答/总数。
-- 题目区左右两侧或底部：明显的“上一题 / 下一题”按钮（不依赖答题卡也能翻题）。
-- 底部/右侧：解析面板默认收起；提交当前题后自动展开。解析面板内只保留文字解析 + 笔记入口，**移除视频解析、会员广告、来源/考点等冗余信息**（参考“极简模式”）。
+- 顶部：返回 + 标题；计时器（正计时 / 倒计时，倒计时最低 2 分钟，超时继续计时）；
+  交卷 + 设置（字号、主题、单题/多题）。
+- 主区域题目占 80% 以上；左答题卡可单击开启 / 双击收起；
+  颜色：未答灰、答对绿、答错红、不确定黄点、收藏星标；按模块分组显示已答/总数。
+- 明显的上一题 / 下一题按钮。
+- 解析面板默认收起，提交后展开；只保留文字解析 + 笔记入口。
+- 材料题组：资料分析等固定「左材料 + 右题目」横向分屏，材料默认 52%，
+  分隔条 25%–70% 可拖拽、双击复位；右侧整卷题号标签可跳题。
+- 多题视图里非当前题的选项 / 输入 / 提交全部只读。
 
 【交互】
-- 键盘快捷键：← / → 翻题，A/B/C/D 或 1/2/3/4 选择选项，Enter 提交当前题，Ctrl+Enter 交卷。
-- 答题卡跳题：点击题号直接跳转。
-- 不确定标记：题目右上角提供“?”按钮，标记后不影响答案提交，但在答题卡和后续分析中体现。
-- 收藏：题目右上角星标按钮。
-- 单题/多题浏览模式切换：单题模式一次只显示一道题；多题模式（资料分析题组场景）支持材料与题目分屏，材料固定在左侧/上方，题目滚动。
-- 草稿纸：浮层画板（Canvas），支持简单笔迹和擦除，按 session 保存到本地（可存为图片路径或 JSON 笔迹数据）。
+- 快捷键：← / → 翻题；A–H 或 1–8 选项；Enter 提交（已提交则下一题）；
+  Ctrl+Enter 交卷；? 不确定；textarea 内 Enter 换行、方向键移动光标，不得误触发。
+- 不确定标记不影响提交，但答题卡与分析体现；收藏星标。
+- 单题 / 多题浏览；资料分析不受该选项影响，始终分屏。
+- 草稿纸 Canvas：多色笔、撤销/重做、擦除，按 session 保存。
+- 背题模式：不判分，可看答案与解析。
 
 【状态管理】
-- Zustand store: sessionStore 管理当前会话 id、题目列表、当前索引、每道题的 userAnswer、isSubmitted、timeSpent、uncertain、favorite。
-- 每道题的作答和用时在切换题目/提交时通过 IPC 增量写入 answer_records（不是交卷时一次性写入，防止崩溃丢失）。
-- 计时器每秒 tick 由渲染进程实现，但总用时在交卷时以服务端（主进程）时间校正，防止前端篡改。
+- sessionStore：sessionId、题目列表、当前索引、userAnswer、isSubmitted、
+  timeSpent、uncertain、favorite、pausedTotalMs。
+- 增量落盘：切题 / 提交即写 answer_records；浏览不写、不刷新 answered_at。
+- 非提交路径传 userAnswer: null；只有 submitCurrent 带答案。
+- 计时：渲染每秒 tick，交卷以主进程墙钟校正并扣除暂停；提交后重置本题计时基准。
+- 快速连续切题：先更新 index 再异步落盘，不得回到旧题。
 
-请输出：做题页面的组件树、Zustand store 定义、IPC 契约中 session/answer 相关通道、答题卡组件和计时器组件的完整代码。CSS 使用 Tailwind。严格模式要求：所有可选 props 显式标注 | undefined，禁止隐式 any 的事件参数。
-```
+【验收标准】
+- verify:ui 的材料分屏、答题卡、快捷键断言通过；
+  verify:all-buttons 遍历做题页无 pageerror。
+- 只浏览错题不会让它从错题池消失（回归测试）。
 
+--------------------------------------------------------------------------------
+提示词 5：智能组卷引擎                            【状态：✅ 已实现】
+--------------------------------------------------------------------------------
 
-## 提示词 5：智能组卷引擎
+在 src/main/services/paperComposer.ts 实现纯函数组卷引擎，不依赖 UI。
 
-```
-实现智能组卷引擎，位于主进程 services/paperComposer.ts，纯 TypeScript 严格模式，不依赖 UI。
-
-【组卷模式】
-1. 模块均衡组卷：用户选择模块（可多选）和每个模块的题量，系统按 sub_module 尽量均匀抽取，同一 sub_module 不超过该模块题量的 40%。
-2. 难度梯度组卷：用户设定易/中/难比例（如 3:5:2）和总题量，系统按 difficulty 1–5 映射到三档（1–2 易，3 中，4–5 难），在各模块内按比例抽取。
-3. 弱项强化组卷：输入来自分析模块的模块正确率排名，对正确率低于阈值的模块增加权重，对已掌握模块减少权重。权重公式：`weight = max(0.1, 1 - (accuracy - 0.5))`，即正确率越低权重越高。
-4. 错题变式组卷：从 answer_records 中筛选 is_correct = 0 且未掌握（redo 后仍错或 redo_count < 2）的题目，优先选择同 module + 同 sub_module 的其他题目；若同 sub_module 题目不足，降级到同 module。
-5. 真题卷组卷：按 source（年份+地区+试卷名）聚合题目，支持“整卷抽取”或“按题型配置抽取”。
+【模式】
+1. 模块均衡：选模块与题量，按 sub_module 尽量均匀，同一 sub_module ≤ 模块题量 40%。
+2. 难度梯度：易/中/难比例（1–2 易，3 中，4–5 难），各模块内按比例抽取。
+3. 弱项强化：weight = max(0.1, 1 - (accuracy - 0.5))，正确率越低权重越高。
+4. 错题变式：筛 is_correct=0 且未掌握；优先同 module + 同 sub_module；
+   不足降级同 module；种子题不被避重窗口误过滤；可混合原错题。
+5. 真题卷：按 source 聚合，整卷抽取或按题型配置抽取。
 
 【通用约束】
-- 避重：默认排除过去 30 天内已经出现在 practice_sessions 中的题目（可配置天数）。
-- 随机种子：组卷函数接受可选的 seed 参数，使用种子随机保证相同参数+相同种子输出稳定结果，便于复现和测试。
-- 输出：返回 `{ questionIds: string[], meta: { moduleDistribution, difficultyDistribution, totalTimeEstimate } }`。
-- 如果约束无法完全满足（如某模块题量不足），返回 warnings 数组，而不是静默降级。
+- 避重：默认排除过去 30 天出现在 practice_sessions 的题（可配置）。
+- 种子随机：mulberry32 + Fisher–Yates；相同参数 + 相同种子输出稳定。
+- 输出：{ questionIds, meta: { moduleDistribution, difficultyDistribution,
+  totalTimeEstimate }, warnings }；约束无法满足返回 warnings，不静默降级。
+- 题池只投影必要列（id/type/module/subModule/difficulty/source/year/hasImages/region），
+  禁止把 base64 图片整行读进内存。
+- 加权抽样用 Efraimidis–Spirakis，O(n log n)，禁止每轮 reduce + splice 的 O(n²)。
 
-【实现要求】
-- 使用 Fisher–Yates 洗牌 + 种子随机（自己实现一个简单的 mulberry32 PRNG，禁止依赖 Math.random 做可复现逻辑）。
-- 抽取逻辑用纯函数实现，输入是题目池和约束，输出是 id 列表。便于单元测试。
-- 为每个组卷模式编写 Vitest 单元测试：测试约束满足情况、避重逻辑、种子可复现性。
+【验收标准】
+- Vitest 覆盖：约束满足、40% 上限、避重、种子复现、题量不足 warnings。
+- 8.8 万题库组卷不卡死（性能回归）。
 
-请输出组卷引擎的完整代码和单元测试。IPC 契约中增加 `paper:compose` 通道，入参为组卷配置，返回组卷结果。
-```
+--------------------------------------------------------------------------------
+提示词 6：模块正确率分析与薄弱诊断                【状态：✅ 已实现】
+--------------------------------------------------------------------------------
 
+实现学习分析：主进程聚合 + 渲染可视化。
 
-## 提示词 6：模块正确率分析与薄弱诊断
+【统计维度】
+1. 模块正确率：correct / answered；同时输出平均用时与用时标准差。
+2. 薄弱识别：双重损失——正确率 < 60% 且平均用时高于全局 → high；
+   60%–75% 或用时明显偏高 → medium；其余 low。
+3. 趋势：最近 7 天 / 30 天 / 全部，各模块正确率曲线。
+4. 错因分布：按 error_reason_tag；支持 全部 / 错题 / 蒙对 三种口径。
+5. 知识点热力：sub_module / tags 聚合，行=模块，列=知识点，色深=正确率低。
+6. 能力雷达：各模块正确率、用时效率、不稳定度。
+7. 个人历史得分分布（替代粉笔全站得分分布）。
 
-```
-实现学习分析模块，包含数据聚合层（主进程）和可视化层（渲染进程）。
+【口径要求】
+- 所有统计只认「最近一次已作答」；排除浏览记录；
+  已作答 = ATTEMPTED_SQL（is_correct IS NOT NULL 或主观题答案非空）。
+- 结果页与分析页得分分母统一为「有客观判分的题」；主观题不计分。
+- 组卷 / 统计 / 开练必须共用 knowledgeWhereSql，避免「看到 N 道却练 M 道」。
 
-【统计维度（必须全部覆盖）】
-1. 模块正确率：按 module 分组，计算 `correct_count / answered_count`。同时输出每个模块的**平均用时**和**用时标准差**。
-2. 薄弱模块识别：综合正确率和用时，定义“双重损失”指标：正确率低于 60% 且平均用时高于全局平均用时的模块，标记为“高优先级薄弱”。正确率 60%–75% 或用时明显偏高的标记为“需关注”。
-3. 趋势：按时间维度（最近 7 天 / 30 天 / 全部）展示各模块正确率变化曲线。
-4. 错因分布：按 error_reason_tag 统计错题数量，输出错因饼图或条形图。
-5. 知识点/标签热力：按 sub_module 或 tags 聚合正确率，用热力矩阵展示（行=模块，列=知识点标签，色深=正确率低）。
-6. 能力雷达图：维度包括各模块正确率、平均用时效率、不稳定度（正确率方差），用于直观呈现能力画像。
+【输出通道】
+analytics:moduleSummary / errorDistribution / subModuleHeatmap / radar /
+overview / scoreDistribution / scoreTrend / moduleGaps / knowledgeCounts。
+返回字段类型显式声明，不用 as 强制断言。
 
-【输出格式】
-- 主进程提供 `analytics:moduleSummary` IPC，返回：
-  `{ module: string; accuracy: number; answered: number; avgTime: number; timeStd: number; trend: { date: string; accuracy: number }[]; priority: 'high' | 'medium' | 'low' }[]`
-- 提供 `analytics:errorDistribution` 返回错因统计。
-- 提供 `analytics:subModuleHeatmap` 返回二维矩阵数据。
+【验收标准】
+- 分析页 4 通道 Promise.all、loading/error 态、刷新可用、空态引导；
+- 1280×800 不溢出；薄弱卡片可跳组卷。
 
-【可视化要求】
-- 使用 Recharts。模块正确率用分组柱状图 + 折线（趋势叠加）。
-- 薄弱模块卡片：用红色/橙色/灰色标签区分优先级，点击卡片直接跳转到“针对该模块组卷”。
-- 雷达图用 Recharts RadarChart。
-- 所有图表必须响应式，在 1280×800 窗口下不溢出。
+--------------------------------------------------------------------------------
+提示词 7：AI 智能分析与专题练习生成                【状态：✅ 已实现】
+--------------------------------------------------------------------------------
 
-请输出：分析服务的 SQL 聚合查询（使用 Drizzle 的 sql 模板或原生 better-sqlite3 查询）、IPC 契约定义、分析页面的 React 组件和 Recharts 配置。严格模式：图表数据的每个字段类型显式声明，不使用 `as` 强制断言。
-```
+实现 AI 辅助模块。核心原则：AI 是可选增强，不是必需依赖。
 
-
-## 提示词 7：AI 智能分析与专题练习生成
-
-```
-实现 AI 辅助分析模块。核心原则：**AI 是可选增强，不是必需依赖**。没有配置模型时，所有基于规则的分析和组卷必须完全可用。
-
-【AI 使用场景】
-1. 薄弱诊断报告：将提示词 6 的模块摘要、错因分布、近期答题记录（脱敏，不含用户身份）组装为结构化 prompt，调用用户配置的 LLM（OpenAI 兼容接口 / DeepSeek / Ollama 本地模型均可），生成 Markdown 格式的诊断报告。
-2. 专题练习生成：
-   - 规则模式（默认）：根据薄弱模块和 sub_module，从题库中抽取 10–20 道题，标注为 special_drill。
-   - AI 增强模式：将薄弱知识点和已有题目样本发给 LLM，让 LLM 从现有题库中**选择**最合适的题目组成练习，而不是让 LLM 凭空生成新题（避免题目质量不可控）。
-3. 错题深度讲解：对单道错题，将题干、选项、正确答案、用户答案、解析发给 LLM，请求生成“为什么你会错 + 正确思路拆解 + 同类题注意点”。
+【场景】
+1. 薄弱诊断报告：模块摘要 + 错因 + 近期答题（脱敏）→ Markdown 报告。
+2. 专题生成：规则模式默认；AI 增强只从现有题库「选择」题目，不凭空生成。
+3. 错题深度讲解：为什么错 + 正确思路 + 同类题注意点。
+4. 申论评估：立意 / 结构 / 论证 / 语言四维反馈。
 
 【安全与约束】
-- API Key 使用 Electron safeStorage 加密保存，渲染进程永远拿不到明文密钥；AI 调用在主进程发起。
-- 所有 AI 请求设置超时（默认 30s）和重试上限（1 次）；失败时优雅降级到规则模式，并在 UI 提示。
-- Prompt 中不包含任何本地文件路径、数据库路径、设备信息。
-- AI 返回内容存入 ai_analyses 表，标记 model_used 和 created_at，便于追溯。
+- API Key 用 Electron safeStorage 加密；渲染进程永远拿不到明文；调用在主进程。
+- 超时 30 秒、最多重试 1 次；失败优雅降级规则模式并提示。
+- Prompt 不含本地路径、数据库路径、设备信息。
+- 返回内容存 ai_analyses，记录 model_used 与 created_at。
+- LLM 返回必须类型守卫；禁止 JSON.parse 后直接 any；选题 id 白名单过滤。
 
 【UI】
-- 设置页提供“AI 配置”：服务商（OpenAI 兼容 / DeepSeek / Ollama 自定义）、Base URL、模型名、API Key（密码输入框，只写不读）。
-- 分析报告页：如果 AI 可用，显示“生成 AI 诊断”按钮；生成后以 Markdown 渲染，支持复制和保存。
-- 专题练习页：展示规则模式生成的练习列表，以及“用 AI 优化选题”按钮（调用 AI 从候选题池中重排/筛选）。
+- 设置页 AI 配置：服务商（OpenAI 兼容 / DeepSeek / Ollama）、Base URL、
+  模型名、API Key（只写不读）、显式清除密钥。
+- 分析页「生成 AI 诊断」；Markdown 渲染、复制、保存。
+- 专题页「用 AI 优化选题」。
 
-请输出：AI 服务的主进程实现（含 safeStorage 加密/解密）、设置页的 AI 配置表单、诊断报告页的组件、专题练习的 IPC 契约与规则生成逻辑。严格模式：LLM 响应解析必须做类型守卫，不允许 `JSON.parse` 后直接 `any`。
-```
+【验收标准】
+- 未配置 AI 时所有核心流程可用；密钥损坏 / 请求失败有降级与提示；
+- 并发请求有 in-flight 去重与 TTL；切题丢弃过期响应。
 
-
-## 提示词 8：笔记系统（行测 + 申论）
-
-```
-实现笔记系统，覆盖行测题目笔记和申论材料/作答笔记。
+--------------------------------------------------------------------------------
+提示词 8：笔记系统（行测 + 申论）                  【状态：✅ 已实现】
+--------------------------------------------------------------------------------
 
 【行测笔记】
-- 每道题在解析面板内提供“添加笔记”入口。笔记与 question_id 关联，支持 Markdown + 富文本（TipTap）。
-- 笔记列表页：按模块、时间、关键词筛选；支持将笔记导出为 Markdown 文件（通过主进程的 dialog.showSaveDialog 实现）。
-- 笔记内可以插入题目引用（以 `[[question:id]]` 形式的内部链接），点击跳转到对应题目。
+- 解析面板「添加笔记」；与 question_id 关联；Markdown + TipTap 双模式。
+- 列表按模块 / 时间 / 关键词筛选；导出 Markdown 单篇 / ZIP 批量。
+- 笔记可插入 [[question:id]]，点击弹窗预览题目。
+- FTS5 trigram（≥3 字中文子串）；短词与旧库回退 LIKE。
+- 新建笔记保存后回填 id，连续保存不重复插入。
 
-【申论笔记与草稿】
-- 申论题目页面增加“草稿纸”Tab 和“作答”Tab。
-- 草稿纸：纯文本/富文本混合，自动保存（debounce 2s，写入 essay_drafts）。
-- 作答区：支持材料高亮标注（选中文字→高亮色块）、段落折叠、字数实时统计（中文字符计数规则：汉字+标点+字母数字各计 1，连续空白计 1）。
-- 可选 AI 语义评估：用户点击“AI 评估”后，将作答文本和题目要求发给 LLM，返回分维度反馈（立意、结构、论证、语言），存入 ai_feedback。
-- 申论笔记支持“树形结构”的草稿版本历史：每次保存生成一个快照，用户可以在版本列表中恢复或对比。
+【申论】
+- 草稿 / 作答双 Tab；2 秒 debounce 自动保存；卸载时 flush。
+- 作答区材料高亮（作用域是题组，不是单题）、段落折叠、中文字数统计
+  （汉字+标点+字母数字各计 1，连续空白计 1）。
+- 每次保存生成版本快照，可恢复 / 逐字 diff 对比。
+- 可选 AI 四维评估，结果存 ai_feedback。
 
 【数据一致性】
-- notes 和 essay_drafts 的所有写操作通过 IPC 走主进程，渲染进程不直接调用 fs。
-- 笔记搜索使用 SQLite FTS5 虚拟表（如果 better-sqlite3 编译支持），否则用 LIKE 模糊查询 + 前端高亮。
+- notes / essay_drafts 所有写操作走 IPC；渲染进程不直接调 fs。
+- 删除笔记 / 题目时 FTS 与主表同事务。
+- 题组高亮键：有 groupId 用 essay:highlights:group:{gid}，否则用 questionId；
+  删题时只有组内最后一题被删才清 group 键，且清理在删题之前。
 
-请输出：笔记编辑器的 TipTap 配置（或 Milkdown 配置）、申论草稿自动保存逻辑、IPC 契约中 notes/essay 通道、笔记列表页和申论作答页的组件结构。严格模式：TipTap 的 editor 实例类型显式声明，避免 any。
-```
+【验收标准】
+- 往返测试覆盖笔记 / 草稿 / 高亮 / 版本；
+- 搜索中文子串可命中；导出成功提示保存路径。
 
-
-## 提示词 9：整合、自检与打包
-
-```
-现在请对项目进行整合自检，确保所有模块可以协同运行。
+--------------------------------------------------------------------------------
+提示词 9：整合、自检与打包                        【状态：✅ 已实现；打包需真机】
+--------------------------------------------------------------------------------
 
 【自检清单】
-1. TypeScript 严格模式：运行 `tsc --noEmit`，确保 0 error。检查是否出现 any（包括隐式 any）、@ts-ignore、非空断言 `!` 的滥用。
-2. IPC 类型安全：每个 channel 都有 contract 类型，preload 暴露的 API 是窄接口，渲染进程没有直接接触 ipcRenderer。
-3. React StrictMode：所有 IPC 监听 useEffect 都有 cleanup；开发模式下无监听器泄漏警告。
-4. 数据库迁移：首次启动时自动创建表结构；从旧版本升级时有 migration 路径。
-5. 离线可用：断开网络后，题库、组卷、做题、分析、笔记全部正常；只有 AI 功能提示“未配置或不可用”。
-6. 打包：electron-builder 配置生成 Windows NSIS 安装包，应用图标、产品名称、版本号齐全。安装后能正常启动，数据存储在 `app.getPath('userData')` 下。
+1. tsc --noEmit 双端 0 错误；无 any / @ts-ignore / 滥用非空断言。
+2. 每个 channel 都有 contract；preload 是窄接口；渲染层不碰 ipcRenderer。
+3. StrictMode 下无监听器泄漏；所有订阅有 cleanup。
+4. 首次启动自动建表；旧版本有迁移路径。
+5. 断网后题库 / 组卷 / 做题 / 分析 / 笔记正常；AI 提示未配置。
+6. electron-builder 出 Windows NSIS；图标、产品名、版本齐全；
+   数据在 app.getPath('userData')，升级/卸载不丢。
 
-【请输出】
-- 最终 package.json 的完整内容。
-- electron-builder 配置（electron-builder.yml 或 package.json 中的 build 字段）。
-- 一个简短的 README.md 草稿，包含开发命令、构建命令、数据库位置、AI 配置说明。
-- 如果你在自检中发现之前模块之间有类型/接口不一致，列出不一致点并给出修复方案，等我确认后再改代码。
+【打包实测要求】
+- TEMP/TMP、ELECTRON_CACHE、ELECTRON_BUILDER_CACHE 指向项目内。
+- 输出固定 release；安装包从纯英文父目录启动。
+- 打包后跑 verify:package 与 verify:packaged-main；
+  并可用 verify:live --exe=... 对解包产物跑同一套真实点击。
 
-不要跳过自检直接输出打包命令。先用 checklist 形式报告自检结果。
-```
+【交付】
+- 最终 package.json、electron-builder.yml、README 草稿（开发/构建/数据库位置/AI 配置）。
+- 自检发现的不一致先列清单，等确认再改代码；不要跳过自检直接打包。
 
+================================================================================
+§D 新增提示词（10–14，均已落地）
+================================================================================
 
+--------------------------------------------------------------------------------
+提示词 10：真实题库、内容包与损坏恢复              【状态：✅ 已实现】
+--------------------------------------------------------------------------------
+
+【目标】把真实粉笔题库变成可离线分发、可校验、可恢复的数据资产。
+
+【要求】
+1. 源数据唯一位置：gongkao-app/历年试卷/题库/行测 与 历年试卷/题库/申论，按考试类型/地区/年份分层；
+   每套 JSON + PDF 同名；答案镜像到 历年试卷/题库答案及解析/ 同结构，并生成 -答案与解析.pdf。
+2. 内容包：
+   - 构建产物放 历年试卷/题库/.build/发布包/<packId>/，manifest 含 version、questionCount、
+     shards（文件 + count + sha256）、papers。
+   - 题目 / 选项 / 材料 / 解析中的远程图片全部下载并以 data URI 内嵌；
+     校验无远程图片残留、data URI 可解码。
+   - 版本号递增（如 YYYY.MM.DD.HHmmss），应用才能识别并重导。
+3. 首启导入：
+   - 只补不覆盖；分批、可取消、进度推送；分片惰性加载，避免 OOM。
+   - 逐包检查版本 + 卷题关联完整性；半套库自动补齐。
+   - 失败 / 取消不写完成状态；同版本但关联损坏也重新导入。
+4. 损坏恢复：
+   - 入口：内置内容包 / 本地备份 / GitHub 私有仓库（只下载，不上传用户数据）。
+   - 先关库、改名隔离 db/-wal/-shm（绝不删除），失败回滚；只删本次新建文件。
+   - 取消保留已完成分片；重新检测自动补齐。
+   - UI 明确：内容包只恢复题库，作答 / 笔记 / 目标需本地备份。
+5. 数据保护：
+   - 删除仍属于试卷的题直接拒绝；合并重复题迁移卷面位置。
+   - 回源修复写 question_repair_logs，界面可见。
+6. 数据规模基线（2026-11-30）：
+   行测 768 套 / 89,313 题位 / 768 PDF；申论 1,652 套 / 5,987 题位 / 5,968 去重题 / 1,652 PDF。
+   2027 申论截至本轮粉笔公开标签不存在，不猜测、不编造。
+
+【验收】
+- verify:content 的 sha256 / 题量 / 题干唯一全 PASS；
+- verify:images 全 PASS；verify:recovery 11 项全 PASS；
+- 真实 SQLite 导入后题量、卷数、关联数、图片题数与 manifest 一致。
+
+--------------------------------------------------------------------------------
+提示词 11：试卷实体与「单题 / 套卷」分层            【状态：✅ 已实现】
+--------------------------------------------------------------------------------
+
+【目标】数据库同时存在清晰的「单题对象」和「整套试卷对象」，且都是真实文字内容。
+
+【要求】
+1. questions 存题干、选项、标准答案、解析、材料、模块、知识点、题型、年份、
+   难度、来源、地区、图片统计；答案与解析归属题目，不按试卷重复保存。
+2. papers 存卷名、年份、地区、类型、卷别、难度、章节结构、题量、图片题数、PDF。
+3. paper_questions 多对多，保留每卷 section_index / question_number；
+   同题可属多卷；删 / 合并题不能让任何卷缺题或题量失真。
+4. 试卷名清洗：去掉「粉笔 / 网友回忆版 / 第 N 题」；国考按副省级 / 地市级 /
+   行政执法 / 未分卷分目录；省考同年多卷保留真实卷别，禁止「… 2」编号。
+5. 试卷页合并已入库卷与源数据卷；未导入明确标注「未导入·源数据可用」，
+   点击行才导入，不能把源数据伪装成已入库。
+6. 整卷开始按 paper_questions 顺序；逐题缺失自动回源补题并重建关联。
+7. PDF 只允许包内 .pdf 相对路径；打开前校验 realpath 包含关系与扩展名。
+
+【验收】
+- 删除属于试卷的题被拒绝并列出卷名；
+- 合并重复题后卷面题号 / 章节位置迁移正确；
+- 整卷回看含未作答题。
+
+--------------------------------------------------------------------------------
+提示词 12：粉笔题库一键更新器（fenbi:update）       【状态：✅ 已实现】
+--------------------------------------------------------------------------------
+
+【目标】下次不再让模型临时研究接口：一条命令增量更新题库、答案、PDF、内容包。
+
+【入口】
+  双击根目录 一键更新粉笔题库.cmd
+  或 cd gongkao-app && npm run fenbi:update
+  分科：fenbi:update:xingce / :shenlun；诊断：fenbi:diagnose。
+
+【链路】
+1. 公开接口枚举目录（行测 38 标签 / 申论 37 标签），不需要登录。
+2. 与本地 <source>-<paperId>.json 差异，只下载新增 / 变更。
+3. 启动 127.0.0.1:8788 回传服务；UIA 复用用户已打开的 Edge 粉笔/空白标签页，
+   地址栏注入抓取脚本；页面内带登录态 fetch 详情 / 答案 / 考点。
+4. 落盘 JSON → 更新 catalog / 答案镜像 / 试卷与答案 PDF →
+   重建 fenbi-real-papers / fenbi-shenlun → verify-content-pack。
+
+【错误可诊断】
+  每次运行写 .cache/fenbi-update/<时间戳>/：run.log、report.json、pending-*.json、
+  inject-*.json、crawl-summary-*.json、capture-*.log、各子步骤日志；latest.json 指向最近一次。
+  错误码：E_EDGE_NOT_RUNNING / E_NO_REUSABLE_TAB / E_INJECT_FAILED / E_LOGIN_REQUIRED /
+  E_PORT_IN_USE / E_ENUMERATE，均有中文原因与修复建议。
+
+【安全边界】
+- 不新开 / 关闭 / 重启 Edge；不复制 Cookie / 浏览器配置；不移动鼠标键盘。
+- 回传仅 127.0.0.1，不上传任何数据。
+
+【实测补充】
+- Edge 地址栏内联补全会给 javascript: URL 追加字符：SetValue 后先 ESC，
+  确认值与目标完全相等且焦点在地址栏，再 Enter。
+- 长 javascript: 脚本会被当搜索：压成单行，外层 javascript:void(...)；
+  更长脚本先 fetch 本机 /crawler.js 再 eval。
+- PowerShell 输出中文会乱码：PS 把 JSON 以 UTF-8 写 -Out 文件，Node 读文件。
+- 申论材料引用 [materialid]xxx[/materialid]：按 id 关联 materials，题干去标记。
+- 行测 / 申论题目 id 会碰撞：申论 externalId / fingerprintKey 加 shenlun- 前缀。
+- 单套 JSON 超 V8 字符串上限：按 150 题分片。
+- 答案镜像与图片下载必须增量，重跑不重复下载 / 不删已生成 PDF。
+- 端口 8788 旧服务：识别命令行含 shenlun-capture-server.mjs 的进程并停止；
+  其他占用报 E_PORT_IN_USE，不误杀。
+- fatal 退出前先 stopServer()，避免遗留子进程。
+
+【验收】
+- fenbi:diagnose 全 PASS；--dry-run 待下载数正确；
+- --force --limit 1 行测/申论均能从 Edge 抓取成功；
+- 重建后 verify:content 通过；两个包真实 SQLite 导入测试通过。
+
+--------------------------------------------------------------------------------
+提示词 13：十层验证体系                            【状态：✅ 已实现】
+--------------------------------------------------------------------------------
+
+【目标】不只「测试通过」，而是覆盖类型、逻辑、真实数据库、真实界面、真实安装包。
+
+【十层】
+1. npm run typecheck        主/渲染严格类型，0 错误
+2. npm run test             Vitest + 真实 SQLite 集成 + 性能回归
+3. npm run build            构建成功
+4. npm run lint             ESLint 0 问题
+5. npm run verify:content   manifest / sha256 / 题量 / 题干唯一
+6. npm run verify:images    data URI 可解码 / 无远程残留
+7. npm run verify:ui        浏览器 DOM + 真实鼠标行为断言
+8. npm run verify:all-buttons  15 页全控件 + 全 select 选项 + 新出现控件，pageerror 即失败
+9. npm run verify:recovery  真实损坏库 + 6 万题压力包：恢复/取消/隔离
+10. npm run verify:live     真实 Electron 窗口 + 真实 SQLite 全链路点击
+    + verify:package / verify:packaged-main 安装包完整性与打包后主进程
+
+【方法要求】
+- 用 waitForSelector 等元素，不用固定 sleep；关键断言加重试。
+- hash 路由先回无 hash 的 index.html 再 goto，强制干净挂载。
+- 核验脚本报错必须失败；mock 字符串先 new Function 编译自检。
+- 验证脚本依赖项目内 playwright-core，用 createRequire 解析，不依赖绝对路径。
+- 测试 Electron 用独立 userData / 独立 DB；结束后清理，不残留「数据库恢复」窗口。
+
+【验收】
+- 每次改动后四关全绿；界面改动加 verify:ui；出包加 package + verify:package。
+- 当前基线数字以当次运行结果为准，不照抄历史。
+
+--------------------------------------------------------------------------------
+提示词 14：持续完善机制                            【状态：✅ 已实现】
+--------------------------------------------------------------------------------
+
+【目标】让项目在没有人类提醒时也能持续变好。
+
+【机制】
+1. 文档三件套：
+   - PROGRESS.md：本轮问题 / 修复 / 验证数字 / 下一步。
+   - PITFALLS.md：每条按「现象 → 根因 → 正确做法 → 验证方式」写，注明日期。
+   - IMPROVEMENTS.md：P0/P1/P2 任务队列，完成后移入「已修复」。
+2. 锁协议：.agent-lock 内容=时间戳；存在且 mtime < 15 分钟则跳过；结束删除。
+3. 每轮固定动作：
+   读 PROGRESS 顶部 + PITFALLS §一 → 只读审计 → 列问题与证据 →
+   能确认的修复 → 四关 + 相关 verify → 更新文档。
+4. 只读审计要求：
+   - 后端实现但界面无入口的通道要排查（contract vs 渲染层 invoke）。
+   - 所有 setState(data.x) 要防御；所有 invoke 要有失败处理。
+   - 所有 save/get 配对要有往返测试。
+   - 所有「最近一次」统计要排除浏览记录。
+5. 不制造虚假数据 / 假验证：测试夹具与真实题库分开，测试数据不随安装包分发。
+
+【验收】
+- 每轮结束文档有更新；新坑有记录；验证数字有出处；
+- 发现问题若无法确认，先记录证据与复现步骤，不臆测、不编造。
+
+================================================================================
+§E 每次任务的固定流程
+================================================================================
+
+1. 创建 .agent-lock（若可）；读 PROGRESS.md 顶部 5 条、PITFALLS.md §一、本文件 §B。
+2. 明确任务属于哪一类：修 bug / 补功能 / 数据更新 / 打包发布 / 只读审计。
+3. 先只读定位：相关 contract → schema → service → handler → preload → 页面。
+   列出「现象 + 证据 + 影响面」，再改代码。
+4. 小步修改，优先复用已有口径与工具函数；不新增第二套统计口径。
+5. 新增 IPC 按 §B 二四步；新增 save/get 补往返测试；新增路由确保 store 加载。
+6. 验证：typecheck → test → build → lint；界面改动 verify:ui；
+   涉及导入 / 恢复再加 verify:recovery / verify:content；出包加 package + verify:package。
+7. 更新 PROGRESS.md；新坑写 PITFALLS.md；任务队列更新 IMPROVEMENTS.md。
+8. 删除 .agent-lock。
+
+================================================================================
+§F 速查
+================================================================================
+
+【常用命令（在 gongkao-app/ 下）】
+  . .\env.ps1
+  npm run dev
+  npm run typecheck && npm run test && npm run build && npm run lint
+  npm run verify:ui / verify:all-buttons / verify:recovery / verify:live
+  npm run verify:content / verify:images / verify:package / verify:packaged-main
+  npm run package
+  npm run fenbi:update / fenbi:update:xingce / fenbi:update:shenlun / fenbi:diagnose
+  npm run icon:build
+  npm run db:generate / db:migrate
+
+【关键路径】
+  IPC 契约        src/main/ipc/contract.ts
+  Zod 校验        src/main/ipc/schemas.ts
+  IPC 注册        src/main/ipc/register.ts
+  preload 白名单  src/preload/index.ts
+  数据库 DDL      src/main/db/client.ts
+  Drizzle schema  src/main/db/schema.ts
+  SQL 口径        src/main/db/sql.ts（ATTEMPTED_SQL）
+  组卷            src/main/services/paperComposer.ts
+  分析            src/main/services/analytics.ts
+  AI              src/main/services/aiService.ts
+  导入            src/main/services/{importer,csv,importStaging,fingerprint}.ts
+  内容包          src/main/services/contentPackService.ts
+  恢复            src/main/services/dbRestore.ts
+  源题库          src/main/services/sourceLibraryService.ts
+  做题页          src/renderer/src/routes/PracticePage.tsx
+  会话 store      src/renderer/src/stores/sessionStore.ts
+  确认框          src/renderer/src/components/common/confirm.ts + ConfirmHost.tsx
+
+【新增 IPC 四步】
+  contract → schemas → handler → preload 白名单 + reqSchemas 注册 → 确认页面调用
+
+【Electron 启动前】
+  Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+  $env:TEMP="$PWD\.cache\tmp"; $env:TMP=$env:TEMP
+
+【打包输出】
+  固定 gongkao-app/release/，不建 release-v2/v3；
+  安装包从纯英文父目录启动，或用 release/install-from-ascii-path.cmd。
+
+================================================================================
+§G 收工验收清单（逐项打勾）
+================================================================================
+
+[ ] typecheck 0 错误
+[ ] test 全绿（记录当次文件数 / 用例数）
+[ ] build 成功
+[ ] lint 0 问题
+[ ] 改主进程后已重新 build 再跑 verify:live / verify:recovery
+[ ] 界面改动已跑 verify:ui；新控件已跑 verify:all-buttons
+[ ] 新 save/get 配对有往返测试
+[ ] 新 IPC 四件套齐全且页面真的调用
+[ ] 非提交路径不刷新 answered_at、不判分
+[ ] 统计口径统一为「最近一次已作答」
+[ ] 页面 setState 有防御；错误有页面内提示
+[ ] 出包后 verify:package + verify:packaged-main 通过
+[ ] PROGRESS.md / PITFALLS.md / IMPROVEMENTS.md 已更新
+[ ] 未提交虚假数据 / 未伪造验证结果
+
+================================================================================
+结束语
+================================================================================
+
+代码不可能没有问题，只有越来越完美。
+每轮只做三件事：找到真问题、用证据确认、修到验证通过并写进文档。
+不要为了「看起来完成」而跳过验证；不要为了赶进度而制造假数据。

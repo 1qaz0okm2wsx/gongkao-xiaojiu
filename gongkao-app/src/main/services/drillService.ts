@@ -8,7 +8,7 @@ import { inArray } from 'drizzle-orm';
 import { DRILL_MAX_QUESTIONS, DRILL_MIN_QUESTIONS } from '@shared/constants';
 import type { ExamModule, SpecialDrill } from '@shared/types';
 import type { DbContext } from '@main/db/client';
-import { questions, specialDrills } from '@main/db/schema';
+import { questions, paperQuestions, specialDrills } from '@main/db/schema';
 import { ATTEMPTED_SQL, queryAll } from '@main/db/sql';
 import { moduleSummary, weaknessInputs } from './analytics';
 import { optimizeDrillSelection } from './aiService';
@@ -24,11 +24,27 @@ export interface GenerateDrillInput {
 }
 
 /** 规则模式：薄弱知识点（正确率低）优先，不足时按题库顺序补充；约束未满足时返回 warnings */
-export function generateDrill(ctx: DbContext, input: GenerateDrillInput): { drill: SpecialDrill; warnings: string[] } {
+export function generateDrill(
+  ctx: DbContext,
+  input: GenerateDrillInput,
+  options: { persist?: boolean } = {}
+): { drill: SpecialDrill; warnings: string[] } {
   const count = Math.min(Math.max(input.count, DRILL_MIN_QUESTIONS), DRILL_MAX_QUESTIONS);
 
-  // 候选池：目标模块全部题目
-  const fullPool = ctx.orm.select().from(questions).all().filter((q) => q.module === input.targetModule);
+  // 候选池：目标模块的「专题题」——排除任何属于历年试卷的题目。
+  // 历年试卷题目只能从「历年试卷」按卷练习，不能混入专题练习。
+  const paperQuestionIds = new Set(
+    ctx.orm
+      .select({ id: paperQuestions.questionId })
+      .from(paperQuestions)
+      .all()
+      .map((row) => row.id)
+  );
+  const fullPool = ctx.orm
+    .select()
+    .from(questions)
+    .all()
+    .filter((q) => q.module === input.targetModule && !paperQuestionIds.has(q.id));
 
   // 出题范围过滤（粉笔自定义刷题面板的"仅未做/仅错题"）：
   // 口径 = 有实际作答记录才算"做过"——仅浏览未作答的记录不计；最近一次作答错误即错题。
@@ -102,7 +118,7 @@ export function generateDrill(ctx: DbContext, input: GenerateDrillInput): { dril
     status: 'pending',
     createdAt: Date.now()
   };
-  insertDrill(ctx, drill);
+  if (options.persist !== false) insertDrill(ctx, drill);
   return { drill, warnings };
 }
 
@@ -138,13 +154,14 @@ function insertDrill(ctx: DbContext, drill: SpecialDrill): void {
 
 /** AI 增强模式：规则候选 -> LLM 重选 -> 失败回退规则结果 */
 export async function generateDrillWithAi(ctx: DbContext, input: GenerateDrillInput): Promise<{ drill: SpecialDrill; warnings: string[]; degraded: boolean; message: string | null }> {
-  const { drill: ruleDrill, warnings } = generateDrill(ctx, input);
+  const { drill: ruleDrill, warnings } = generateDrill(ctx, input, { persist: false });
   const pool = ctx.orm
     .select()
     .from(questions)
     .where(inArray(questions.id, ruleDrill.questionIds.length > 0 ? ruleDrill.questionIds : ['']))
     .all();
   if (pool.length === 0) {
+    insertDrill(ctx, ruleDrill);
     return { drill: ruleDrill, warnings, degraded: true, message: '候选题池为空' };
   }
 
@@ -173,9 +190,12 @@ export async function generateDrillWithAi(ctx: DbContext, input: GenerateDrillIn
       generatedBy: 'ai',
       title: `${ruleDrill.title}（AI 优化）`
     };
-    insertDrill(ctx, aiDrill);
-    return { drill: aiDrill, warnings, degraded: false, message: null };
+    // 规则候选这次没有落库：AI 成功与降级都只插入一条最终记录，id 保持一致。
+    const finalDrill = { ...aiDrill, id: ruleDrill.id };
+    insertDrill(ctx, finalDrill);
+    return { drill: finalDrill, warnings, degraded: false, message: null };
   }
+  insertDrill(ctx, ruleDrill);
   return {
     drill: ruleDrill,
     warnings,

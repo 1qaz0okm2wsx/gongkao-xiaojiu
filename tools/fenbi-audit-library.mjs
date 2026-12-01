@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * tools/fenbi-audit-library.mjs — 用粉笔实时目录核对题库完整性，并生成 题库/完整性核对.md。
+ * tools/fenbi-audit-library.mjs — 用粉笔实时目录核对题库完整性，并生成 历年试卷/题库/完整性核对.md。
  *
  * 核对口径：
  *   - 36 个真实标签（排除「国考模拟题」「省考模拟题」），逐标签按 pageInfo.totalPage 翻完；
- *   - 去重后的 paperId 必须全部存在于 题库/catalog.json；
+ *   - 去重后的 paperId 必须全部存在于 历年试卷/题库/行测/catalog.json；
  *   - 每个标签对应目录的 PDF 份数必须等于粉笔该标签的条目数（共享卷由硬链接补齐）。
  */
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -12,8 +12,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const ROOT = join(REPO, 'gongkao-app', '题库');
-const OUT = join(ROOT, '完整性核对.md');
+const ROOT = join(REPO, 'gongkao-app', '历年试卷', '题库', '行测');
+const OUT = join(REPO, 'gongkao-app', '历年试卷', '题库', '完整性核对.md');
 const API = 'https://tiku.fenbi.com/api/xingce/comptroller';
 const HEADERS = {
   'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36',

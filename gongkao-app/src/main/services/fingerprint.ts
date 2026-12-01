@@ -26,7 +26,11 @@ export function computeFingerprint(stem: string): string {
 export function computeDtoFingerprint(dto: {
   stem: string;
   fingerprintKey?: string | undefined;
+  dedupeKey?: string | undefined;
 }): string {
+  // 导出 -> 导入：dedupeKey 已经是库内指纹（可能是 keep 变体），必须原样使用。
+  const dedupe = dto.dedupeKey?.trim() ?? '';
+  if (dedupe !== '') return dedupe;
   const key = dto.fingerprintKey?.trim() ?? '';
   return computeFingerprint(key === '' ? dto.stem : `${dto.stem}
 #fingerprint:${key}`);

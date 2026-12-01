@@ -10,6 +10,32 @@ export interface DiffLine {
   text: string;
 }
 
+/** 超过该规模不再分配 (n+1)*(m+1) DP（大段作答会直接 OOM/卡死界面） */
+const MAX_DIFF_LINES = 2000;
+const MAX_DIFF_CELLS = 4_000_000;
+
+/** 超大规模时的线性兜底：公共前缀/后缀标 same，中间整体视为删除+新增。 */
+function coarseDiff(a: readonly string[], b: readonly string[]): DiffLine[] {
+  let prefix = 0;
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < a.length - prefix &&
+    suffix < b.length - prefix &&
+    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const out: DiffLine[] = [];
+  for (let i = 0; i < prefix; i += 1) out.push({ type: 'same', text: a[i] ?? '' });
+  for (let i = prefix; i < a.length - suffix; i += 1) out.push({ type: 'del', text: a[i] ?? '' });
+  for (let i = prefix; i < b.length - suffix; i += 1) out.push({ type: 'add', text: b[i] ?? '' });
+  for (let i = a.length - suffix; i < a.length; i += 1) {
+    out.push({ type: 'same', text: a[i] ?? '' });
+  }
+  return out;
+}
+
 /**
  * 对比两段文本（按 \n 切行）：
  * same=两版一致；del=旧版有、新版删改；add=新版新增/改后。
@@ -20,6 +46,11 @@ export function diffLines(oldText: string, newText: string): DiffLine[] {
   const b = newText.length === 0 ? [] : newText.split('\n');
   const n = a.length;
   const m = b.length;
+
+  // 作答区没有行数上限：超过阈值时用线性兜底，避免 n*m 的数组把渲染进程打爆。
+  if (n > MAX_DIFF_LINES || m > MAX_DIFF_LINES || n * m > MAX_DIFF_CELLS) {
+    return coarseDiff(a, b);
+  }
 
   // dp[i][j] = a[i..] 与 b[j..] 的最长公共子序列长度
   const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));

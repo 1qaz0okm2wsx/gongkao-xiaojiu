@@ -80,6 +80,31 @@ function answer(ctx: ReturnType<typeof getDb>, sessionId: string, questionId: st
   });
 }
 
+describe('交卷用时（暂停扣除）', () => {
+  it('totalTimeSeconds 扣除渲染层上报的暂停时长', () => {
+    const ctx = getDb();
+    const q = mustSave(saveQuestion(ctx, choiceReq('verbal', '暂停用时题')));
+    const session = startSession(ctx, {
+      mode: 'paper',
+      title: '暂停用时测试',
+      questionIds: [q]
+    });
+    // 固定墙钟 10 秒，模拟其中暂停 6 秒
+    ctx.raw
+      .prepare('UPDATE practice_sessions SET started_at = ? WHERE id = ?')
+      .run(Date.now() - 10_000, session.sessionId);
+    const finished = finishSession(ctx, session.sessionId, 6_000);
+    expect(finished.totalTimeSeconds).toBeGreaterThanOrEqual(3);
+    expect(finished.totalTimeSeconds).toBeLessThanOrEqual(5);
+    const stored = queryOne<{ total_time_seconds: number }>(
+      ctx.raw,
+      'SELECT total_time_seconds FROM practice_sessions WHERE id = ?',
+      [session.sessionId]
+    );
+    expect(stored?.total_time_seconds).toBe(finished.totalTimeSeconds);
+  });
+});
+
 describe('背题模式（真实 SQLite）', () => {
   it('标记持久化；交卷不写统计快照；不产生作答记录', () => {
     const ctx = getDb();

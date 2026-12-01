@@ -10,7 +10,7 @@ import type { IpcContract } from '../contract';
 import type { PaperDetail, PaperDetailQuestion, PaperChapter } from '@shared/types';
 import { getDb } from '@main/db/client';
 import { paperSources } from '@main/services/analytics';
-import { ensurePaperIntegrity, resolvePaperPdf } from '@main/services/sourceLibraryService';
+import { inspectPaperQuestionFields, resolvePaperPdf } from '@main/services/sourceLibraryService';
 
 type Handler<K extends keyof IpcContract> = (
   payload: IpcContract[K]['req'],
@@ -42,9 +42,10 @@ function parseChapters(raw: string | null): PaperChapter[] {
 export const paperHandlers: Partial<{
   [K in keyof IpcContract]: Handler<K>;
 }> = {
-  'paper:detail': async (payload) => {
+  'paper:detail': (payload) => {
     const ctx = getDb();
-    const integrity = await ensurePaperIntegrity(ctx, payload.paperId);
+    // 详情是只读接口：只统计卷面题位，不补题、不回源下载图片、不写修复日志。
+    // 修复只在「开始整卷练习」时发生；缺题会在详情里明确提示。
     const summary = paperSources(ctx).find((p) => p.id === payload.paperId);
     if (summary === undefined) throw new Error(`试卷不存在：${payload.paperId}`);
 
@@ -89,15 +90,20 @@ export const paperHandlers: Partial<{
     });
 
     const linked = questions.length;
+    const missing = Math.max(0, summary.questionCount - linked);
+    const fieldCheck = inspectPaperQuestionFields(ctx, payload.paperId);
     const detail: PaperDetail = {
       paper: summary,
       questions,
       integrity: {
         expected: summary.questionCount,
         linked,
-        missing: Math.max(0, summary.questionCount - linked),
-        repaired: integrity.repaired,
-        message: integrity.message
+        missing,
+        repaired: 0,
+        message:
+          missing > 0
+            ? `卷面还缺 ${missing} 题，开始练习时会尝试从源数据补回`
+            : fieldCheck.message
       }
     };
     return detail;

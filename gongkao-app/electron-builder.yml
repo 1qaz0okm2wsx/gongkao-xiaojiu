@@ -17,10 +17,13 @@ files:
 # 题库内容包随安装包分发（安装后首次启动自动校验并导入）
 extraResources:
   # 只分发真实题库内容包；starter 仅用于开发/测试，不进安装包。
-  # 内容包由题库派生，存放于 题库/.build/发布包；安装包内仍叫 content-packs。
+  # 内容包由题库派生，存放于 历年试卷/题库/.build/发布包；安装包内仍叫 content-packs。
   # 36 套国考行测真题（2008–2026，3280 道去重题 + 36 份原卷 PDF + 内嵌图片）。
-  - from: 题库/.build/发布包/fenbi-real-papers
+  - from: 历年试卷/题库/.build/发布包/fenbi-real-papers
     to: content-packs/fenbi-real-papers
+  # 全部年份申论真题/小模考（1652 套，5968 道去重主观题 + 参考答案/解析 + 内嵌图片）。
+  - from: 历年试卷/题库/.build/发布包/fenbi-shenlun
+    to: content-packs/fenbi-shenlun
 
 asar: true
 

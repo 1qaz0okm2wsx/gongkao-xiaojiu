@@ -25,7 +25,7 @@ import {
   saveQuestion
 } from '@main/services/questionService';
 import { saveAnswer, startSession, wrongQuestionPool } from '@main/services/sessionService';
-import { rebuildLatestOutcomes } from '@main/services/latestOutcome';
+import { rebuildLatestOutcomes, setLatestFlag } from '@main/services/latestOutcome';
 import { scopeQuestionIds } from '@main/services/analytics';
 
 let tmpDir: string;
@@ -72,6 +72,34 @@ function outcomeRow(ctx: ReturnType<typeof getDb>, qid: string): { is_correct: n
     .prepare('SELECT is_correct, answered_count FROM question_latest_outcome WHERE question_id = ?')
     .get(qid) as { is_correct: number | null; answered_count: number } | undefined;
 }
+
+describe('question_latest_flags 时间戳', () => {
+  it('重复写同一个 true 不刷新 favoriteAt；先取消再收藏才刷新', () => {
+    const ctx = getDb();
+    const q = mustSave(saveQuestion(ctx, choiceReq({ stem: '收藏时间戳测试' })));
+    setLatestFlag(ctx, q, 'favorite', true);
+    ctx.raw.prepare('UPDATE question_latest_flags SET favorite_at = 1000 WHERE question_id = ?').run(q);
+
+    // 切题/提交等非显式路径再次写 true：时间戳必须保持
+    setLatestFlag(ctx, q, 'favorite', true);
+    const kept = ctx.raw
+      .prepare('SELECT favorite_at FROM question_latest_flags WHERE question_id = ?')
+      .get(q) as { favorite_at: number };
+    expect(kept.favorite_at).toBe(1000);
+
+    setLatestFlag(ctx, q, 'favorite', false);
+    const cleared = ctx.raw
+      .prepare('SELECT favorite_at FROM question_latest_flags WHERE question_id = ?')
+      .get(q) as { favorite_at: number | null };
+    expect(cleared.favorite_at).toBeNull();
+
+    setLatestFlag(ctx, q, 'favorite', true);
+    const refreshed = ctx.raw
+      .prepare('SELECT favorite_at FROM question_latest_flags WHERE question_id = ?')
+      .get(q) as { favorite_at: number };
+    expect(refreshed.favorite_at).toBeGreaterThan(1000);
+  });
+});
 
 describe('question_latest_outcome 一致性（真实 SQLite）', () => {
   it('首次作答写入、二次作答更新（订正：错 -> 对）', () => {

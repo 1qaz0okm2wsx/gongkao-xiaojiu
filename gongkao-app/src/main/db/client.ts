@@ -245,6 +245,17 @@ CREATE TABLE IF NOT EXISTS question_latest_outcome (
 CREATE INDEX IF NOT EXISTS question_latest_outcome_correct_idx ON question_latest_outcome (is_correct, answered_at);
 CREATE INDEX IF NOT EXISTS question_latest_outcome_answered_idx ON question_latest_outcome (answered_at);
 
+CREATE TABLE IF NOT EXISTS question_latest_flags (
+  question_id TEXT PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,
+  marked_favorite INTEGER NOT NULL DEFAULT 0,
+  marked_uncertain INTEGER NOT NULL DEFAULT 0,
+  favorite_at INTEGER,
+  uncertain_at INTEGER,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS question_latest_flags_favorite_idx ON question_latest_flags (marked_favorite, favorite_at);
+CREATE INDEX IF NOT EXISTS question_latest_flags_uncertain_idx ON question_latest_flags (marked_uncertain, uncertain_at);
+
 CREATE TABLE IF NOT EXISTS source_question_index (
   external_id TEXT PRIMARY KEY,
   paper_id INTEGER NOT NULL,
@@ -300,16 +311,25 @@ function resolveNativeBinding(): string | undefined {
   if (override !== undefined && override.length > 0 && existsSync(override)) {
     return override;
   }
-  const nodeCopy = path.join(
-    process.cwd(),
-    'node_modules',
-    'better-sqlite3',
-    'build',
-    'Release',
-    'node',
-    'better_sqlite3.node'
-  );
-  return existsSync(nodeCopy) ? nodeCopy : undefined;
+  // 以本模块所在目录向上找 app 根，不依赖 process.cwd()；从仓库根以外启动纯 Node
+  // 脚本 / 单测时也能找到 Node ABI 副本。
+  let dir = __dirname;
+  for (let i = 0; i < 8; i += 1) {
+    const nodeCopy = path.join(
+      dir,
+      'node_modules',
+      'better-sqlite3',
+      'build',
+      'Release',
+      'node',
+      'better_sqlite3.node'
+    );
+    if (existsSync(nodeCopy)) return nodeCopy;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return undefined;
 }
 
 function resolveDbPath(): string {
@@ -371,7 +391,7 @@ function initFts(raw: Database.Database): boolean {
  * - 结构性变更（建表 + 回填数据 + 重建索引）登记在 MIGRATIONS，按 version 递增执行；
  * - 执行前记录 user_version，成功后才推进，失败会抛出并保持原版本（下次启动重试）。
  */
-const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
   // 登记格式（发布后加列时追加，勿删历史条目）：
   // v2 -> v3：导入批次关联（老库补列，新导入的题目可追溯到批次）
@@ -402,6 +422,19 @@ CREATE TABLE IF NOT EXISTS question_latest_outcome (
 );
 CREATE INDEX IF NOT EXISTS question_latest_outcome_correct_idx ON question_latest_outcome (is_correct, answered_at);
 CREATE INDEX IF NOT EXISTS question_latest_outcome_answered_idx ON question_latest_outcome (answered_at);
+`;
+
+const QUESTION_LATEST_FLAGS_DDL = `
+CREATE TABLE IF NOT EXISTS question_latest_flags (
+  question_id TEXT PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,
+  marked_favorite INTEGER NOT NULL DEFAULT 0,
+  marked_uncertain INTEGER NOT NULL DEFAULT 0,
+  favorite_at INTEGER,
+  uncertain_at INTEGER,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS question_latest_flags_favorite_idx ON question_latest_flags (marked_favorite, favorite_at);
+CREATE INDEX IF NOT EXISTS question_latest_flags_uncertain_idx ON question_latest_flags (marked_uncertain, uncertain_at);
 `;
 
 /**
@@ -565,6 +598,51 @@ const MIGRATIONS: readonly Migration[] = [
           LIMIT 1
         ), '')
         WHERE region = '' OR region IS NULL
+      `);
+    }
+  },
+  {
+    version: 8,
+    description: '新增每题全局收藏/存疑状态表并兼容回填历史标记',
+    up: (raw) => {
+      raw.exec(QUESTION_LATEST_FLAGS_DDL);
+      raw.exec(`CREATE INDEX IF NOT EXISTS questions_import_batch_idx ON questions (import_batch_id)`);
+      // 旧版本只有「每条作答记录上的标志」，且新会话默认 false 并不是用户显式取消收藏。
+      // 因此升级回填按历史 MAX 保留「曾标记过」，避免旧收藏在升级后无声消失；
+      // 升级后的取消收藏由 favoriteChanged/uncertainChanged 显式更新全局状态。
+      raw.exec(`
+        INSERT INTO question_latest_flags
+          (question_id, marked_favorite, marked_uncertain, favorite_at, uncertain_at, updated_at)
+        SELECT ar.question_id,
+               MAX(CASE WHEN ar.marked_favorite = 1 THEN 1 ELSE 0 END),
+               MAX(CASE WHEN ar.marked_uncertain = 1 THEN 1 ELSE 0 END),
+               MAX(CASE WHEN ar.marked_favorite = 1 THEN ar.answered_at END),
+               MAX(CASE WHEN ar.marked_uncertain = 1 THEN ar.answered_at END),
+               MAX(ar.answered_at)
+        FROM answer_records ar
+        JOIN questions q ON q.id = ar.question_id
+        GROUP BY ar.question_id
+        ON CONFLICT(question_id) DO UPDATE SET
+          marked_favorite = excluded.marked_favorite,
+          marked_uncertain = excluded.marked_uncertain,
+          favorite_at = excluded.favorite_at,
+          uncertain_at = excluded.uncertain_at,
+          updated_at = excluded.updated_at
+      `);
+      // 老库物化表按当前 ATTEMPTED_SQL 口径重建一次，避免历史空白答案误判。
+      raw.exec(`DELETE FROM question_latest_outcome`);
+      raw.exec(`
+        INSERT INTO question_latest_outcome (question_id, is_correct, answered_at, answered_count)
+        SELECT question_id, is_correct, answered_at, cnt FROM (
+          SELECT ar.question_id AS question_id,
+                 ar.is_correct AS is_correct,
+                 ar.answered_at AS answered_at,
+                 ROW_NUMBER() OVER (PARTITION BY ar.question_id ORDER BY ar.answered_at DESC, ar.id DESC) AS rn,
+                 COUNT(*) OVER (PARTITION BY ar.question_id) AS cnt
+          FROM answer_records ar
+          WHERE ar.question_id IN (SELECT id FROM questions)
+            AND (ar.is_correct IS NOT NULL OR (ar.user_answer IS NOT NULL AND length(trim(ar.user_answer)) > 2))
+        ) WHERE rn = 1
       `);
     }
   }

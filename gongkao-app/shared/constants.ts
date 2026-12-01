@@ -48,6 +48,8 @@ export const AI_DEFAULT_BASE_URLS: Record<string, string> = {
 
 /** app_kv 中 appearance 设置的键 */
 export const KV_KEY_APPEARANCE = 'appearance';
+/** 启动时是否自动导入内置内容包（'1' = 开启；缺省关闭）。关闭后仍可在设置页手动导入。 */
+export const KV_KEY_AUTO_IMPORT_BUNDLED = 'ui.autoImportBundled';
 /** app_kv 中 AI 配置的键 */
 export const KV_KEY_AI_CONFIG = 'ai.config';
 export const KV_KEY_AI_KEY_ENC = 'ai.apiKey.enc';
@@ -65,7 +67,7 @@ export const CONTENT_REPO_CONFIG_FILE = 'content-repo.json';
 /** 内置内容包目录名（安装包 resources/content-packs） */
 export const CONTENT_PACK_DIR_NAME = 'content-packs';
 /** 开发态内置内容包目录（题库内构建缓存；打包时由 electron-builder 复制到 resources/content-packs） */
-export const DEV_CONTENT_PACK_DIR_NAME = '题库/.build/发布包';
+export const DEV_CONTENT_PACK_DIR_NAME = '历年试卷/题库/.build/发布包';
 
 /** 选项字母序列 */
 export const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const;

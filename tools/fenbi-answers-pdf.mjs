@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * tools/fenbi-answers-pdf.mjs — 为每套卷生成「答案与解析」PDF，放进 题库答案及解析/。
+ * tools/fenbi-answers-pdf.mjs — 为每套卷生成「答案与解析」PDF，放进 历年试卷/题库答案及解析/行测/。
  *
  * 内容：试卷信息 → 答案速查 → 逐题（题干/选项/正确答案/解析，图片一起嵌入）。
  * 数据只来自题库 JSON 的 solutions（粉笔只读接口），不生成、不补写。
- * 输出目录结构与题库一一对应；共享卷的 PDF 以硬链接补进其它标签目录。
+ * 输出目录结构与 历年试卷/题库/行测 一一对应；共享卷的 PDF 以硬链接补进其它标签目录。
  *
  * 用法：node tools/fenbi-answers-pdf.mjs [--concurrency 4] [--paper 5823067] [--limit 10]
  */
@@ -18,8 +18,8 @@ const requireApp = createRequire(join(REPO, 'gongkao-app', 'package.json'));
 const PDFDocument = requireApp('pdfkit');
 const sharp = requireApp('sharp');
 
-const LIBRARY = join(REPO, 'gongkao-app', '题库');
-const OUT_ROOT = join(REPO, 'gongkao-app', '题库答案及解析');
+const LIBRARY = join(REPO, 'gongkao-app', '历年试卷', '题库', '行测');
+const OUT_ROOT = join(REPO, 'gongkao-app', '历年试卷', '题库答案及解析', '行测');
 const CATALOG = join(LIBRARY, 'catalog.json');
 const FONT = 'C:/Windows/Fonts/simhei.ttf';
 

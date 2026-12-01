@@ -6,10 +6,11 @@
  * - 令牌由主进程 safeStorage 加密保存，渲染层只拿得到 hasToken；
  * - 应用运行时只下载内容包，不上传任何本地数据库、作答、笔记或凭证。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@renderer/lib/ipc';
 import { useContentProgress } from '@renderer/lib/useContentProgress';
 import { ContentProgressBar } from '@renderer/components/content/ContentProgressBar';
+import { confirmDialog } from '@renderer/components/common/confirm';
 import type { ContentRepoConfigView } from '@shared/types';
 import { Download, Save } from 'lucide-react';
 
@@ -24,6 +25,8 @@ function errorMessage(error: unknown): string {
 
 export function ContentRepoPanel({ onChanged }: ContentRepoPanelProps = {}): JSX.Element {
   const progress = useContentProgress();
+  // 上一次操作残留的 done/100% 进度不是本次进度：开始新导入时先忽略旧值
+  const progressAtStart = useRef(progress);
 
   const [repo, setRepo] = useState('');
   const [branch, setBranch] = useState('main');
@@ -89,24 +92,34 @@ export function ContentRepoPanel({ onChanged }: ContentRepoPanelProps = {}): JSX
   };
 
   const importFromRepo = async (): Promise<void> => {
-    const confirmed = window.confirm(
-      '将从 GitHub 私有仓库下载题库内容包并导入本地题库。\n\n' +
+    const confirmed = await confirmDialog({
+      title: '从仓库导入题库',
+      message:
+        '将从 GitHub 私有仓库下载题库内容包并导入本地题库。\n\n' +
         '· 幂等：已导入的同一版本会跳过，不会重复写库\n' +
         '· 只下载内容包，不会上传本地数据库、作答、笔记或凭证\n\n' +
-        '确定继续吗？'
-    );
+        '确定继续吗？',
+      confirmText: '继续导入'
+    });
     if (!confirmed) return;
 
     setError(null);
     setResultMsg(null);
+    progressAtStart.current = progress;
     setImporting(true);
     setCancelling(false);
     try {
       const { result } = await invoke('content:repoImport', {});
+      const failures = result.failures ?? [];
+      const failureText =
+        failures.length > 0
+          ? `；仍有 ${failures.length} 题失败（${failures.slice(0, 3).join('；')}${failures.length > 3 ? '…' : ''}）`
+          : '';
       setResultMsg(
-        result.cancelled
+        (result.cancelled
           ? `已取消：已处理 ${result.imported} 题（跳过 ${result.skipped} 题），已完成部分保留`
-          : `导入完成：新增 ${result.imported} 题，跳过 ${result.skipped} 题（共 ${result.total} 题）`
+          : `导入完成：新增 ${result.imported} 题，跳过 ${result.skipped} 题（共 ${result.total} 题）`) +
+          failureText
       );
       onChanged?.();
     } catch (err) {
@@ -206,7 +219,7 @@ export function ContentRepoPanel({ onChanged }: ContentRepoPanelProps = {}): JSX
             {hasToken && <span className="text-xs text-slate-400">已保存令牌（令牌永不出主进程）</span>}
           </div>
 
-          {importing && progress !== null && (
+          {importing && progress !== null && progress !== progressAtStart.current && (
             <ContentProgressBar
               progress={progress}
               onCancel={() => void cancelImport()}

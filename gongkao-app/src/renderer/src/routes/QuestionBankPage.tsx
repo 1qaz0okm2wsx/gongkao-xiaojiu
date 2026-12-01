@@ -23,13 +23,18 @@ import type { ListQuestionsReq, QuestionDetailRes } from '@main/ipc/contract';
 import { QuestionEditor } from '@renderer/routes/QuestionEditor';
 import { ImportWizard } from '@renderer/routes/ImportWizard';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
+import { BankTabs } from '@renderer/components/bank/BankTabs';
+import { confirmDialog } from '@renderer/components/common/confirm';
+import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
+import { describeTrueFalseAnswer } from '@shared/text';
 import { FilePen, Pencil, Plus, Search, Trash2, TriangleAlert } from 'lucide-react';
 
 interface Filters {
+  /** topic=专题题库（排除历年试卷题）；paper=只看试卷题；all=全部 */
+  scope: 'topic' | 'paper' | 'all';
   module: string;
   subModule: string;
   type: string;
-  image: string;
   difficulty: string;
   keyword: string;
   tagId: string;
@@ -55,10 +60,10 @@ function formatRepairAt(ts: number): string {
 }
 
 const EMPTY_FILTERS: Filters = {
+  scope: 'topic',
   module: '',
   subModule: '',
   type: '',
-  image: '',
   difficulty: '',
   keyword: '',
   tagId: '',
@@ -73,13 +78,17 @@ const MAX_BATCH_DELETE = 500;
 
 /** UI 筛选状态 -> IPC 筛选条件（列表与导出共用，保证「导出当前筛选」与列表同口径） */
 function toListFilters(filters: Filters): ListQuestionsReq['filters'] {
+  // 难度下拉是精确等级（与选项文案一致）；后端 difficultyMin/Max 闭区间，
+  // 只传 Min 会变成「难度 ≥ 所选」，用户选「中等」却得到中等+较难+很难。
+  const difficulty =
+    filters.difficulty !== '' ? Number.parseInt(filters.difficulty, 10) : undefined;
   return {
+    scope: filters.scope === 'all' ? undefined : filters.scope,
     modules: filters.module !== '' ? [filters.module] : undefined,
     subModule: filters.subModule !== '' ? filters.subModule : undefined,
     types: filters.type !== '' ? [filters.type] : undefined,
-    hasImages: filters.image === 'with' ? true : filters.image === 'without' ? false : undefined,
-    difficultyMin:
-      filters.difficulty !== '' ? Number.parseInt(filters.difficulty, 10) : undefined,
+    difficultyMin: difficulty,
+    difficultyMax: difficulty,
     keyword: filters.keyword !== '' ? filters.keyword : undefined,
     tagIds: filters.tagId !== '' ? [filters.tagId] : undefined,
     favoriteOnly: filters.favoriteOnly || undefined,
@@ -90,7 +99,7 @@ function toListFilters(filters: Filters): ListQuestionsReq['filters'] {
 
 export function QuestionBankPage(): JSX.Element {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<QuestionSummary[]>([]);
   const [total, setTotal] = useState(0);
@@ -159,6 +168,16 @@ export function QuestionBankPage(): JSX.Element {
     void load(1);
   }, [load]);
 
+  // 顶栏全局搜索：已经在题库页时再次提交新关键字，URL 变化必须同步到筛选框
+  const urlKeyword = searchParams.get('keyword');
+  useEffect(() => {
+    const keyword = urlKeyword ?? '';
+    setFilters((prev) => (prev.keyword === keyword ? prev : { ...prev, keyword }));
+  }, [urlKeyword]);
+
+  // 后台导入完成：重新拉取第一页（不重挂组件，编辑中的题目草稿不丢）
+  useReloadOnContentChange(() => load(1));
+
   // 标签字典（供筛选下拉；失败不阻塞题目列表，仅提示）
   useEffect(() => {
     let cancelled = false;
@@ -200,16 +219,30 @@ export function QuestionBankPage(): JSX.Element {
     [items.length, total, loadingMore]
   );
 
+  // 详情请求序号：连续快速点两道题时，先点题目的慢响应不能覆盖后点题目的详情
+  const detailSeqRef = useRef(0);
   const openDetail = async (id: string): Promise<void> => {
+    const seq = ++detailSeqRef.current;
     try {
       const res = await invoke('question:detail', { id });
-      setDetail(res);
+      if (seq === detailSeqRef.current) setDetail(res);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (seq === detailSeqRef.current) setError(e instanceof Error ? e.message : String(e));
     }
   };
 
   const removeQuestion = async (id: string): Promise<void> => {
+    if (
+      !(await confirmDialog({
+        title: '确认删除',
+        message:
+          '确定删除该题吗？\n\n会级联删除作答记录、笔记、申论草稿与标签关联，并从专题 / 练习会话中剔除；此操作不可恢复。',
+        confirmText: '删除',
+        danger: true
+      }))
+    ) {
+      return;
+    }
     try {
       await invoke('question:delete', { ids: [id] });
       setDetail(null);
@@ -237,11 +270,15 @@ export function QuestionBankPage(): JSX.Element {
       setError(`单次最多删除 ${MAX_BATCH_DELETE} 题（当前已选 ${ids.length} 题），请分批操作。`);
       return;
     }
-    const confirmed = window.confirm(
-      `确定删除选中的 ${ids.length} 题吗？\n\n` +
+    const confirmed = await confirmDialog({
+      title: '确认批量删除',
+      message:
+        `确定删除选中的 ${ids.length} 题吗？\n\n` +
         '题目删除会级联删除作答记录、笔记、申论草稿、材料高亮与标签关联，并从专题 / 练习会话中剔除。\n\n' +
-        '此操作不可恢复。'
-    );
+        '此操作不可恢复。',
+      confirmText: '删除',
+      danger: true
+    });
     if (!confirmed) return;
     setBatchDeleting(true);
     setError(null);
@@ -267,10 +304,10 @@ export function QuestionBankPage(): JSX.Element {
   };
 
   const hasFilters =
+    filters.scope !== 'topic' ||
     filters.module !== '' ||
     filters.subModule !== '' ||
     filters.type !== '' ||
-    filters.image !== '' ||
     filters.difficulty !== '' ||
     filters.keyword !== '' ||
     filters.tagId !== '' ||
@@ -304,7 +341,10 @@ export function QuestionBankPage(): JSX.Element {
   };
 
   return (
-    <div className="flex h-full min-h-0">
+    <div className="flex h-full min-h-0 flex-col">
+      {/* 「题库」一级页签：题目管理 / 地区题库 合并在一起 */}
+      <BankTabs active="questions" />
+      <div className="flex min-h-0 flex-1">
       {/* 左侧模块树 */}
       <aside className="w-44 shrink-0 overflow-auto border-r border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-800">
         <div className="px-2 py-1 text-xs font-semibold text-slate-400">模块</div>
@@ -344,11 +384,46 @@ export function QuestionBankPage(): JSX.Element {
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="space-y-2 border-b border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
           <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="flex items-center gap-0.5 rounded-md bg-slate-100 p-0.5 dark:bg-slate-700"
+              role="group"
+              aria-label="题库范围"
+            >
+              {(
+                [
+                  ['topic', '专题题库'],
+                  ['all', '全部题目'],
+                  ['paper', '只看试卷题']
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={filters.scope === value}
+                  title={
+                    value === 'topic'
+                      ? '只显示不属于任何历年试卷的题目'
+                      : value === 'paper'
+                        ? '只显示属于历年试卷的题目'
+                        : '显示全部已入库题目（含历年试卷题）'
+                  }
+                  onClick={() => setFilters((f) => ({ ...f, scope: value }))}
+                  className={`rounded px-2.5 py-1 text-xs transition-colors ${
+                    filters.scope === value
+                      ? 'bg-white font-medium text-[#4775FE] shadow-sm dark:bg-slate-800 dark:text-blue-300'
+                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <div className="relative">
               <Search size={14} className="absolute left-2 top-2.5 text-slate-400" />
               <input
                 className="input w-56 pl-7"
                 placeholder="搜索题干 / 解析"
+                maxLength={200}
                 value={filters.keyword}
                 onChange={(e) => setFilters((f) => ({ ...f, keyword: e.target.value }))}
               />
@@ -364,16 +439,6 @@ export function QuestionBankPage(): JSX.Element {
                   {v}
                 </option>
               ))}
-            </select>
-            <select
-              className="input w-28"
-              aria-label="按是否有图片筛选"
-              value={filters.image}
-              onChange={(e) => setFilters((f) => ({ ...f, image: e.target.value }))}
-            >
-              <option value="">全部题目</option>
-              <option value="with">只看图片题</option>
-              <option value="without">只看无图题</option>
             </select>
             <select
               className="input w-24"
@@ -470,13 +535,25 @@ export function QuestionBankPage(): JSX.Element {
           <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
             <span>
               共 {total} 题
+              {filters.scope === 'topic'
+                ? '（专题题库，不含历年试卷）'
+                : filters.scope === 'paper'
+                  ? '（历年试卷题目）'
+                  : ''}
               {items.length < total ? ` · 已加载 ${items.length} 题，滚动到底自动加载` : ''}
             </span>
             <button
               type="button"
               className="btn-ghost shrink-0 px-2 py-0.5 text-xs"
               disabled={!hasFilters}
-              onClick={() => setFilters({ ...EMPTY_FILTERS })}
+              onClick={() => {
+                setFilters({ ...EMPTY_FILTERS });
+                // URL 里的 keyword 只是首页搜索的预填来源；清空筛选必须同步清掉，
+                // 否则刷新/后退会再次带回旧关键字。
+                if (searchParams.get('keyword') !== null) {
+                  setSearchParams({}, { replace: true });
+                }
+              }}
             >
               清空筛选
             </button>
@@ -512,9 +589,15 @@ export function QuestionBankPage(): JSX.Element {
         <div className="min-h-0 flex-1">
           {items.length === 0 ? (
             <p className="py-10 text-center text-sm text-slate-500">
-              {filters.tagId !== ''
-                ? '当前标签下没有题目。试试切换标签或清空筛选。'
-                : '没有符合条件的题目。试试「导入题目」批量导入 JSON / CSV 题库。'}
+              {loadingMore
+                ? '加载中…'
+                : filters.scope === 'topic'
+                  ? '专题题库暂无题目。历年试卷的题目只在「历年试卷」中按卷练习，不计入专题题库。'
+                  : filters.scope === 'paper'
+                    ? '还没有历年试卷题目。到「历年试卷」打开一套卷后，题目会出现在这里。'
+                    : filters.tagId !== ''
+                      ? '当前标签下没有题目。试试切换标签或清空筛选。'
+                      : '没有符合条件的题目。试试「导入题目」批量导入 JSON / CSV 题库。'}
             </p>
           ) : (
             <Virtuoso
@@ -538,14 +621,6 @@ export function QuestionBankPage(): JSX.Element {
                         {EXAM_MODULE_LABELS[q.module]}
                       </span>
                       <span>{QUESTION_TYPE_LABELS[q.type]}</span>
-                      {q.hasImages && (
-                        <span
-                          className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
-                          title={`该题含 ${q.imageCount} 处图片`}
-                        >
-                          图片 {q.imageCount}
-                        </span>
-                      )}
                       <span>{DIFFICULTY_LABELS[q.difficulty]}</span>
                       {q.year !== null && <span>{q.year}</span>}
                       {q.source !== '' && <span className="truncate">{q.source}</span>}
@@ -575,6 +650,7 @@ export function QuestionBankPage(): JSX.Element {
             />
           )}
         </div>
+      </div>
       </div>
 
       {/* 详情抽屉 */}
@@ -631,6 +707,11 @@ export function QuestionBankPage(): JSX.Element {
                   {detail.repair.message}
                 </div>
               )}
+            {error !== null && (
+              <div className="mt-3 rounded-md border border-red-200 bg-red-50 p-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300">
+                {error}
+              </div>
+            )}
             {detail.repair !== null &&
               detail.repair !== undefined &&
               Array.isArray(detail.repair.details) &&
@@ -659,6 +740,12 @@ export function QuestionBankPage(): JSX.Element {
                 </ul>
               </div>
             )}
+            {detail.question.material !== null && detail.question.material.trim() !== '' && (
+              <div className="mt-3 rounded-md border border-amber-100 bg-amber-50/70 p-3 dark:border-slate-700 dark:bg-slate-800/60">
+                <div className="mb-1 text-xs font-semibold text-slate-500">材料</div>
+                <MarkdownView content={detail.question.material} className="text-sm" />
+              </div>
+            )}
             <MarkdownView content={detail.question.stem} className="mt-3" />
             {detail.question.options !== null && (
               <ul className="mt-2 space-y-1 text-sm">
@@ -672,9 +759,11 @@ export function QuestionBankPage(): JSX.Element {
             )}
             <div className="mt-3 rounded-md bg-green-50 p-3 text-sm text-green-800 dark:bg-green-900/30 dark:text-green-300">
               正确答案：
-              {Array.isArray(detail.question.correctAnswer)
-                ? detail.question.correctAnswer.join('、')
-                : detail.question.correctAnswer}
+              {detail.question.type === 'true_false'
+                ? describeTrueFalseAnswer(detail.question.correctAnswer, detail.question.options)
+                : Array.isArray(detail.question.correctAnswer)
+                  ? detail.question.correctAnswer.join('、')
+                  : detail.question.correctAnswer}
             </div>
             {detail.question.explanation !== '' && (
               <div className="mt-3">
@@ -768,6 +857,11 @@ export function QuestionBankPage(): JSX.Element {
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-lg font-semibold">全库查重（{dedupeGroups.length} 组疑似重复）</h3>
+            {error !== null && (
+              <div className="mt-2 rounded-md border border-red-200 bg-red-50 p-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300">
+                {error}
+              </div>
+            )}
             {dedupeGroups.length === 0 && <p className="mt-3 text-sm text-slate-500">题库很干净，没有重复题干。</p>}
             <ul className="mt-3 space-y-3">
               {dedupeGroups.map((g) => (
@@ -787,6 +881,16 @@ export function QuestionBankPage(): JSX.Element {
                       try {
                         const [keep, ...rest] = g.questionIds;
                         if (keep !== undefined && rest.length > 0) {
+                          if (
+                            !(await confirmDialog({
+                              title: '合并重复题',
+                              message: `合并这组重复题？将保留 #${keep.slice(0, 8)}，删除其余 ${rest.length} 题及其笔记/作答记录，不可恢复。`,
+                              confirmText: '合并',
+                              danger: true
+                            }))
+                          ) {
+                            return;
+                          }
                           await invoke('question:mergeDuplicates', { keepId: keep, removeIds: rest });
                         }
                         const res = await invoke('question:dedupeScan', {});

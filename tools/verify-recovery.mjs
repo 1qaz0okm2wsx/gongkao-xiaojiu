@@ -41,6 +41,9 @@ function check(name, ok, detail = '') {
 }
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// 先清掉上一次中断/异常留下的测试 Electron，避免桌面上残留「数据库恢复」窗口。
+killRecoveryElectron();
+
 /* ---------------- 1. 生成测试内容包（仅测试用，不进入安装包） ---------------- */
 
 function buildStressPack() {
@@ -91,6 +94,27 @@ function buildStressPack() {
 }
 
 /* ---------------- 2. 启动 Electron ---------------- */
+
+/**
+ * 兜底清理：Electron 有时会把主进程从启动器进程树中脱离，只 killTree(child.pid) 可能留下
+ * 一个“数据库恢复”窗口挂在桌面上（用户会误以为是自己的库坏了）。按命令行里的
+ * recovery-verify 标记杀掉测试专用 Electron，不碰用户应用。
+ */
+function killRecoveryElectron() {
+  try {
+    spawnSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-Command',
+        "Get-CimInstance Win32_Process -Filter \"Name='electron.exe'\" | Where-Object { $_.CommandLine -match 'recovery-verify' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+      ],
+      { stdio: 'ignore', windowsHide: true, timeout: 15_000 }
+    );
+  } catch {
+    // ignore
+  }
+}
 
 function killTree(pid) {
   if (pid === undefined) return;
@@ -343,6 +367,29 @@ async function main() {
       null,
       { timeout: 60_000 }
     );
+    // 取消后重新检测现在会进入“界面可用 + 后台补齐”。旧 pack state 可能仍显示
+    // 60000 题（取消前写入），且切换数据库瞬间可能读到旧库；必须连续两次
+    // 「实际题数=60000 且没有后台导入」才算补齐。
+    let retryTotal = 0;
+    let stableFull = 0;
+    const retryDeadline = Date.now() + 120_000;
+    while (Date.now() < retryDeadline) {
+      const snap = await page.evaluate(async () => {
+        const status = (await window.api.invoke('content:status', {}))?.status;
+        const total = await window.api
+          .invoke('question:list', { page: 1, pageSize: 1, filters: {} })
+          .then((r) => Number(r.total));
+        return { total, running: status?.bundledImportRunning === true };
+      });
+      retryTotal = snap.total;
+      if (retryTotal === pack.total && snap.running !== true) stableFull += 1;
+      else stableFull = 0;
+      if (stableFull >= 2) break;
+      await delay(1000);
+    }
+    if (stableFull < 2) {
+      throw new Error(`重新检测后题库未补齐：${retryTotal}/${pack.total}`);
+    }
     const totalAfterCancelRetry = await page.evaluate(() =>
       window.api.invoke('question:list', { page: 1, pageSize: 1, filters: {} }).then((r) => r.total)
     );
@@ -361,6 +408,7 @@ async function main() {
     if (browser !== null) await browser.close().catch(() => undefined);
     killTree(child.pid);
     killTree(extraPid ?? undefined);
+    killRecoveryElectron();
     await delay(800);
     if (!KEEP) rmSync(CACHE, { recursive: true, force: true });
     else console.log(`KEEP dir=${CACHE}`);

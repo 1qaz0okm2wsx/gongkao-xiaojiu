@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { nationalVariantFolder, safeSegment } from './fenbi-paper-naming.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const ROOT = join(REPO, 'gongkao-app', '题库');
+const ROOT = join(REPO, 'gongkao-app', '历年试卷', '题库', '行测');
 const CATALOG = join(ROOT, 'catalog.json');
 const API = 'https://tiku.fenbi.com/api/xingce/comptroller';
 const HEADERS = {

@@ -59,6 +59,7 @@ const errorDistReqSchema = z.object({
 
 /** 题库筛选条件（question:list 与 question:export 共用同一口径） */
 const questionFiltersSchema = z.object({
+  scope: z.enum(['topic', 'paper', 'all']).optional(),
   modules: z.array(z.enum(EXAM_MODULES)).optional(),
   types: z.array(z.enum(QUESTION_TYPES)).optional(),
   difficultyMin: z.number().int().min(1).max(5).optional(),
@@ -96,7 +97,7 @@ export const saveQuestionReqSchema: z.ZodType<SaveQuestionReq> = z.object({
   type: z.enum(QUESTION_TYPES),
   stem: z.string().min(1).max(10_000_000),
   options: z.record(z.string().max(10_000_000)).nullable(),
-  correctAnswer: z.union([z.string().max(2000), z.array(z.string().max(50))]),
+  correctAnswer: z.union([z.string().max(200_000), z.array(z.string().max(50_000))]),
   explanation: z.string().max(10_000_000),
   module: z.enum(EXAM_MODULES),
   subModule: z.string().max(200),
@@ -158,6 +159,7 @@ const weaknessInput = z.object({
 
 /** 与 contract 的 ComposeConfig 判别联合严格对应 */
 const composeYearFrom = z.number().int().min(1900).max(2100).optional();
+const composePoolScope = z.enum(['auto', 'topic', 'paper']).optional();
 const composeFilterShape = {
   yearFrom: composeYearFrom,
   yearTo: z.number().int().min(1900).max(2100).optional(),
@@ -176,6 +178,7 @@ export const composeConfigSchema: z.ZodType<ComposeConfig> = z.discriminatedUnio
       { message: 'moduleCounts 不能为空' }
     ),
     yearFrom: composeYearFrom,
+    poolScope: composePoolScope,
     excludeRecentDays: z.number().int().min(0).max(3650).optional(),
     seed: z.number().int().optional()
   }),
@@ -185,6 +188,7 @@ export const composeConfigSchema: z.ZodType<ComposeConfig> = z.discriminatedUnio
     ratio: difficultyRatio,
     modules: z.array(z.enum(EXAM_MODULES)).optional(),
     yearFrom: composeYearFrom,
+    poolScope: composePoolScope,
     excludeRecentDays: z.number().int().min(0).max(3650).optional(),
     seed: z.number().int().optional()
   }),
@@ -193,6 +197,7 @@ export const composeConfigSchema: z.ZodType<ComposeConfig> = z.discriminatedUnio
     totalQuestions: z.number().int().min(1).max(500),
     weaknesses: z.array(weaknessInput).max(20),
     yearFrom: composeYearFrom,
+    poolScope: composePoolScope,
     excludeRecentDays: z.number().int().min(0).max(3650).optional(),
     seed: z.number().int().optional()
   }),
@@ -202,6 +207,7 @@ export const composeConfigSchema: z.ZodType<ComposeConfig> = z.discriminatedUnio
     wrongQuestionIds: z.array(z.string().min(1).max(64)).min(1).max(2000),
     includeOriginal: z.boolean().optional(),
     yearFrom: composeYearFrom,
+    poolScope: composePoolScope,
     excludeRecentDays: z.number().int().min(0).max(3650).optional(),
     seed: z.number().int().optional()
   }),
@@ -262,10 +268,15 @@ export const saveAnswerReqSchema: z.ZodType<SaveAnswerReq> = z.object({
   markedUncertain: z.boolean(),
   markedFavorite: z.boolean(),
   // 错因收敛为预定义枚举（UI 仅提供这些标签；防止任意字符串污染错因统计）
-  errorReasonTag: z.enum(ERROR_REASON_TAGS).optional()
+  errorReasonTag: z.enum(ERROR_REASON_TAGS).nullable().optional(),
+  favoriteChanged: z.boolean().optional(),
+  uncertainChanged: z.boolean().optional()
 });
 
-export const sessionFinishReqSchema = z.object({ sessionId: z.string().min(1).max(64) });
+export const sessionFinishReqSchema = z.object({
+  sessionId: z.string().min(1).max(64),
+  pausedTotalMs: z.number().int().min(0).max(31_536_000_000).optional()
+});
 export const sessionGetReqSchema = z.object({ id: z.string().min(1).max(64) });
 /** 批量删除练习场次：单次上限 500，防止一条 IPC 造成长时间阻塞 */
 export const sessionDeleteReqSchema = z.object({
@@ -306,11 +317,15 @@ export const aiSetConfigReqSchema: z.ZodType<SaveAiConfigReq> = z.object({
   provider: z.enum(AI_PROVIDERS),
   baseUrl: z.string().url().max(300),
   model: z.string().min(1).max(100),
-  apiKey: z.string().max(500)
+  apiKey: z.string().max(500),
+  clearApiKey: z.boolean().optional()
+}).refine((value) => !(value.clearApiKey === true && value.apiKey.length > 0), {
+  message: '清除密钥时不能同时提交新密钥'
 });
 
 export const aiExplainReqSchema = z.object({
   questionId: z.string().min(1).max(64),
+  sessionId: z.string().min(1).max(64).optional(),
   userAnswer: z.union([z.string().max(5000), z.array(z.string().max(50)), z.null()]),
   isCorrect: z.boolean().nullable()
 });
@@ -535,7 +550,9 @@ export const reqSchemas: { [K in IpcChannel]: z.ZodType<IpcContract[K]['req']> }
         z.object({
           from: z.string().min(1).max(200),
           to: z.string().min(1).max(200),
-          module: z.enum(EXAM_MODULES)
+          module: z.enum(EXAM_MODULES).optional(),
+          fromModule: z.enum(EXAM_MODULES).optional(),
+          toModule: z.enum(EXAM_MODULES).optional()
         })
       )
       .min(1)
@@ -574,6 +591,7 @@ export const reqSchemas: { [K in IpcChannel]: z.ZodType<IpcContract[K]['req']> }
   'app:openDataDir': emptyObject,
   'dialog:openFile': openFileReqSchema,
   'app:info': emptyObject,
+  'app:beep': emptyObject,
   'content:status': emptyObject,
   'content:ensureBundled': emptyObject,
   'content:pickPack': emptyObject,
@@ -582,6 +600,8 @@ export const reqSchemas: { [K in IpcChannel]: z.ZodType<IpcContract[K]['req']> }
   'content:repoConfigSet': contentRepoConfigReqSchema,
   'content:repoImport': emptyObject,
   'content:cancel': emptyObject,
+  'shenlun:listPapers': emptyObject,
+  'shenlun:importPaper': z.object({ paperId: z.string().min(1).max(100) }),
   'recovery:restoreBackup': emptyObject
 };
 

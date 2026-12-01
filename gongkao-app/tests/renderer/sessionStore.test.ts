@@ -317,4 +317,61 @@ describe('暂停计时口径（sessionStore 单测）', () => {
     expect(per?.favorite).toBe(true);
   });
 
+  it('未确认多选题草稿：切题/收藏只保存标记，不提交答案判分', async () => {
+    const s = useSessionStore;
+    const invokeMock = vi.mocked(invoke);
+    invokeMock.mockClear();
+    invokeMock.mockImplementation(async () => ({}) as never);
+    const question = {
+      id: 'q-draft',
+      type: 'multiple_choice',
+      stem: '未确认草稿',
+      options: { A: '甲', B: '乙', C: '丙', D: '丁' },
+      correctAnswer: ['A', 'B'],
+      explanation: '解析',
+      module: 'verbal',
+      subModule: '主旨概括',
+      difficulty: 2,
+      source: '',
+      year: 2025,
+      hasImages: false,
+      imageCount: 0,
+      cognitiveLevel: null,
+      material: null,
+      groupId: null,
+      fingerprint: 'fp-draft',
+      tags: [],
+      createdAt: 0,
+      updatedAt: 0
+    } as never;
+    s.setState({
+      sessionId: 's-draft',
+      session: {
+        id: 's-draft', mode: 'sequential', title: '草稿', paperConfig: null,
+        startedAt: 0, finishedAt: null, totalQuestions: 1, answeredCount: 0,
+        correctCount: 0, totalTimeSeconds: 0, durationSeconds: null, studyMode: false
+      } as never,
+      questions: [question],
+      perQuestion: {
+        'q-draft': {
+          userAnswer: ['A'], submitted: false, isCorrect: null, correctAnswer: null,
+          timeSpentSeconds: 5, uncertain: false, favorite: false, errorReasonTag: null
+        }
+      },
+      index: 0,
+      enteredAt: Date.now() - 2000,
+      reviewMode: false,
+      loading: false,
+      finished: null,
+      paused: false
+    });
+    s.getState().toggleMultiOption('A');
+    await s.getState().toggleFavorite();
+    const favoriteCall = invokeMock.mock.calls.find((call) => call[0] === 'session:saveAnswer') as
+      | [string, { userAnswer: unknown; favoriteChanged?: boolean }]
+      | undefined;
+    expect(favoriteCall?.[1].userAnswer).toBeNull();
+    expect(favoriteCall?.[1].favoriteChanged).toBe(true);
+  });
+
 });

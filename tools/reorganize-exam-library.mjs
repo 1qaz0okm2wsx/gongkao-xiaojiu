@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * tools/reorganize-exam-library.mjs — 一次性迁移脚本：regions/ → gongkao-app/题库/<考试类型>/<地区>/<年份>/。
+ * tools/reorganize-exam-library.mjs — 一次性迁移脚本：regions/ → gongkao-app/历年试卷/题库/<考试类型>/<地区>/<年份>/。
  *
  * 已于 2026-11-27 执行完毕。现在再运行只会提示「已迁移」并退出；
  * 保留此文件仅作为目录约定的可执行记录，不参与日常构建。
@@ -11,7 +11,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 const APP = resolve('gongkao-app');
 // 旧结构 regions/ 已不存在；保留常量用于识别「已完成迁移」。
 const OLD = join(APP, '.migrated-regions');
-const NEW = join(APP, '题库');
+const NEW = join(APP, '历年试卷', '题库');
 if (!existsSync(OLD)) {
   if (existsSync(NEW)) {
     console.log(`[reorganize] 已完成迁移：${NEW}`);
@@ -62,7 +62,7 @@ for (const paper of catalog.papers) {
 if (conflicts.length > 0) throw new Error(`移动冲突：\n${conflicts.slice(0, 20).join('\n')}`);
 
 catalog.generatedAt = new Date().toISOString();
-catalog.structure = '题库/国考/<年份>; 题库/省考/<省份>/<年份>; 题库/市考/<深圳|广州>/<年份>; 题库/选调/<年份>; 题库/政法干警/<年份>';
+catalog.structure = '历年试卷/题库/国考/<年份>; 历年试卷/题库/省考/<省份>/<年份>; 历年试卷/题库/市考/<深圳|广州>/<年份>; 历年试卷/题库/选调/<年份>; 历年试卷/题库/政法干警/<年份>';
 writeFileSync(join(NEW, 'catalog.json'), JSON.stringify(catalog, null, 2) + '\n', 'utf8');
 // 把说明文件也移到新根
 for (const name of ['README.md']) {

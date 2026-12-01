@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { invoke } from '@renderer/lib/ipc';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
 import { EXAM_MODULE_LABELS } from '@shared/constants';
+import { describeTrueFalseAnswer } from '@shared/text';
 import type { Question } from '@shared/types';
 import { X } from 'lucide-react';
 
@@ -39,6 +40,7 @@ export function QuestionPreviewDialog({
   const correctText = (() => {
     if (question === null) return '';
     const ans = question.correctAnswer;
+    if (question.type === 'true_false') return describeTrueFalseAnswer(ans, options);
     return Array.isArray(ans) ? ans.join('、') : ans;
   })();
 

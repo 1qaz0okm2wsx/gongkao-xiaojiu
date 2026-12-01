@@ -18,6 +18,8 @@ import {
   Sparkles
 } from 'lucide-react';
 import { invoke } from '@renderer/lib/ipc';
+import { confirmDialog } from '@renderer/components/common/confirm';
+import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
 import type {
   ExamModule,
   PaperSourceSummary,
@@ -62,7 +64,6 @@ export function DrillsPage(): JSX.Element {
   const [difficultyMin, setDifficultyMin] = useState(1);
   const [difficultyMax, setDifficultyMax] = useState(5);
   const [region, setRegion] = useState('');
-  const [imageOnly, setImageOnly] = useState(false);
   const [avoidDays, setAvoidDays] = useState(0);
   const [seed, setSeed] = useState('');
   const [studyMode, setStudyMode] = useState(false);
@@ -92,6 +93,8 @@ export function DrillsPage(): JSX.Element {
     void load();
   }, [load]);
 
+  useReloadOnContentChange(load);
+
   const visibleRows = useMemo(() => {
     const k = keyword.trim();
     return rows.filter((row) => {
@@ -116,8 +119,12 @@ export function DrillsPage(): JSX.Element {
     [rows, selected]
   );
   const selectedTotal = useMemo(
-    () => [...selected.values()].reduce((sum, n) => sum + n, 0),
-    [selected]
+    () =>
+      selectedRows.reduce(
+        (sum, row) => sum + (selected.get(keyOf(row)) ?? 0),
+        0
+      ),
+    [selectedRows, selected]
   );
 
   /** 同一模块内已选知识点共同分配 15 题（题量不足时按实际容量）；用户手动改数字后不再强制 */
@@ -194,9 +201,25 @@ export function DrillsPage(): JSX.Element {
     setError(null);
     setMessage(null);
     try {
-      const seedValue = seed.trim() === '' ? undefined : Number.parseInt(seed.trim(), 10);
-      if (seedValue !== undefined && !Number.isFinite(seedValue)) {
-        throw new Error('随机种子必须是整数');
+      const seedText = seed.trim();
+      const seedValue = seedText === '' ? undefined : Number(seedText);
+      if (seedValue !== undefined && (!Number.isInteger(seedValue) || seedText.startsWith('-'))) {
+        throw new Error('随机种子必须是非负整数');
+      }
+      const yearFromValue = yearFrom.trim() === '' ? undefined : Number(yearFrom);
+      const yearToValue = yearTo.trim() === '' ? undefined : Number(yearTo);
+      if (
+        (yearFromValue !== undefined && !Number.isInteger(yearFromValue)) ||
+        (yearToValue !== undefined && !Number.isInteger(yearToValue))
+      ) {
+        throw new Error('年份必须是整数');
+      }
+      if (
+        yearFromValue !== undefined &&
+        yearToValue !== undefined &&
+        yearFromValue > yearToValue
+      ) {
+        throw new Error('起始年份不能晚于结束年份');
       }
       const res = await invoke('paper:composeAndStart', {
         mode: 'topic',
@@ -206,16 +229,27 @@ export function DrillsPage(): JSX.Element {
           count: selected.get(keyOf(row)) ?? DEFAULT_MODULE_QUESTIONS
         })),
         scope,
-        ...(yearFrom.trim() === '' ? {} : { yearFrom: Number(yearFrom) }),
-        ...(yearTo.trim() === '' ? {} : { yearTo: Number(yearTo) }),
+        ...(yearFromValue === undefined ? {} : { yearFrom: yearFromValue }),
+        ...(yearToValue === undefined ? {} : { yearTo: yearToValue }),
         difficultyMin,
         difficultyMax,
         ...(region === '' ? {} : { regions: [region] }),
-        imageOnly,
         excludeRecentDays: avoidDays,
         ...(seedValue === undefined ? {} : { seed: seedValue }),
         studyMode
       });
+      if (res.warnings.length > 0) {
+        const proceed = await confirmDialog({
+          title: '组卷提示',
+          message: `${res.warnings.join('\n')}\n\n是否仍按当前结果开始练习？`,
+          confirmText: '开始练习',
+          cancelText: '返回调整'
+        });
+        if (!proceed) {
+          await invoke('session:delete', { ids: [res.sessionId] }).catch(() => undefined);
+          return;
+        }
+      }
       navigate(`/practice/${res.sessionId}`);
     } catch (e) {
       setError(`无法开始专题练习：${e instanceof Error ? e.message : String(e)}`);
@@ -291,7 +325,7 @@ export function DrillsPage(): JSX.Element {
             <p className="p-10 text-center text-sm text-slate-500">加载考点目录…</p>
           ) : byModule.size === 0 ? (
             <p className="p-10 text-center text-sm text-slate-500">
-              题库里还没有可用的知识点。请先在「题库」或「地区题库」导入真实试卷。
+              专题题库暂无题目。历年试卷的题目只在「历年试卷」中按卷练习；导入非试卷的专题题后会显示在这里。
             </p>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-700/60">
@@ -325,7 +359,7 @@ export function DrillsPage(): JSX.Element {
                         className="btn-ghost px-2 py-0.5 text-xs"
                         onClick={() => selectModule(list)}
                       >
-                        全选本模块（{DEFAULT_MODULE_QUESTIONS} 题）
+                        全选本模块（自动分配 {DEFAULT_MODULE_QUESTIONS} 题）
                       </button>
                     </div>
                     {isOpen && (
@@ -428,10 +462,6 @@ export function DrillsPage(): JSX.Element {
                 <option value={7}>7 天</option>
                 <option value={30}>30 天</option>
               </select>
-            </label>
-            <label className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
-              <input type="checkbox" checked={imageOnly} onChange={(e) => setImageOnly(e.target.checked)} />
-              只看图片题
             </label>
             <label className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
               <input type="checkbox" checked={studyMode} onChange={(e) => setStudyMode(e.target.checked)} />

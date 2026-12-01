@@ -9,6 +9,7 @@ import { Download, FolderOpen } from 'lucide-react';
 import { invoke } from '@renderer/lib/ipc';
 import { useContentProgress } from '@renderer/lib/useContentProgress';
 import { ContentProgressBar } from '@renderer/components/content/ContentProgressBar';
+import { KV_KEY_AUTO_IMPORT_BUNDLED } from '@shared/constants';
 import type { ContentImportResult, ContentProgress, RecoveryStatus } from '@shared/types';
 
 export interface ContentPackPanelProps {
@@ -51,6 +52,47 @@ export function ContentPackPanel({ onChanged }: ContentPackPanelProps = {}): JSX
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // 启动时自动导入内置题库：缺省关闭（专题题库与历年试卷分离，不自动把试卷题目灌进题库）
+  const [autoImportBundled, setAutoImportBundled] = useState(false);
+  const [autoImportLoaded, setAutoImportLoaded] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void invoke('settings:get', { key: KV_KEY_AUTO_IMPORT_BUNDLED })
+      .then((res) => {
+        if (!cancelled) {
+          setAutoImportBundled(res.value === '1');
+          setAutoImportLoaded(true);
+        }
+      })
+      .catch(() => {
+        // 读取失败保持关闭，不改写用户设置
+        if (!cancelled) setAutoImportLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const toggleAutoImport = async (next: boolean): Promise<void> => {
+    const previous = autoImportBundled;
+    setAutoImportBundled(next);
+    setError(null);
+    try {
+      await invoke('settings:set', {
+        key: KV_KEY_AUTO_IMPORT_BUNDLED,
+        value: next ? '1' : '0'
+      });
+      setNotice(
+        next
+          ? '已开启启动时自动导入内置题库（下次启动生效）。'
+          : '已关闭启动时自动导入内置题库（下次启动生效）；仍可手动导入。'
+      );
+    } catch (err) {
+      setAutoImportBundled(previous);
+      setError(`保存自动导入设置失败：${describeError(err)}`);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -142,6 +184,25 @@ export function ContentPackPanel({ onChanged }: ContentPackPanelProps = {}): JSX
         内置题库随安装包离线分发，也可从本地文件夹导入。
       </p>
 
+      <label className="mb-3 flex cursor-pointer items-start gap-2 rounded-md border border-slate-200 bg-slate-50 p-2.5 text-xs dark:border-slate-700 dark:bg-slate-900/60">
+        <input
+          type="checkbox"
+          className="mt-0.5 h-3.5 w-3.5 cursor-pointer accent-blue-600"
+          checked={autoImportBundled}
+          disabled={!autoImportLoaded || busy !== null}
+          onChange={(e) => void toggleAutoImport(e.target.checked)}
+        />
+        <span className="min-w-0">
+          <span className="font-medium text-slate-600 dark:text-slate-300">
+            启动时自动导入内置题库
+          </span>
+          <span className="mt-0.5 block leading-relaxed text-slate-400">
+            缺省关闭：启动不自动写库；需要时再手动「校验并导入内置题库」。当前：
+            {autoImportBundled ? '已开启' : '已关闭'}
+          </span>
+        </span>
+      </label>
+
       {loading ? (
         <p className="text-sm text-slate-500 dark:text-slate-400">正在读取内容包状态…</p>
       ) : status === null ? (
@@ -202,11 +263,17 @@ export function ContentPackPanel({ onChanged }: ContentPackPanelProps = {}): JSX
             <button
               type="button"
               className="btn-primary"
-              disabled={busy !== null || bundled === null}
-              title={bundled === null ? '当前安装包未内置内容包' : undefined}
+              disabled={busy !== null || bundled === null || sameVersion}
+              title={
+                bundled === null
+                  ? '当前安装包未内置内容包'
+                  : sameVersion
+                    ? '已导入同版本内置题库'
+                    : undefined
+              }
               onClick={() => void runImport('bundled')}
             >
-              <Download size={14} /> 校验并导入内置题库
+              <Download size={14} /> {sameVersion ? '内置题库已是最新' : '校验并导入内置题库'}
             </button>
             <button
               type="button"

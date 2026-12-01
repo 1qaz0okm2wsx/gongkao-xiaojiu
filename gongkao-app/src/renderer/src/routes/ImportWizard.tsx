@@ -8,6 +8,7 @@ import type { ImportBatchView, ImportParseResult, ImportProgress, ImportSummary 
 import type { StandardField } from '@main/services/csv';
 import type { ImportStrategy } from '@shared/types';
 import { X } from 'lucide-react';
+import { confirmDialog } from '@renderer/components/common/confirm';
 
 const STRATEGY_LABELS: Record<ImportStrategy, string> = {
   skip: '跳过重复题',
@@ -119,7 +120,15 @@ export function ImportWizard({ onClose, onDone }: { onClose: () => void; onDone:
   /** 整批撤销：删除该批次导入的全部题目（级联清理笔记/作答/专题/会话，不可恢复） */
   const undoBatch = async (): Promise<void> => {
     if (lastBatch === null) return;
-    if (lastBatch.questionCount > 0 && !window.confirm(`撤销本批导入？将删除该批次的 ${lastBatch.questionCount} 道题目及其笔记、作答记录，不可恢复。`)) {
+    if (
+      lastBatch.questionCount > 0 &&
+      !(await confirmDialog({
+        title: '撤销本批导入',
+        message: `撤销本批导入？将删除该批次的 ${lastBatch.questionCount} 道题目及其笔记、作答记录，不可恢复。`,
+        confirmText: '撤销',
+        danger: true
+      }))
+    ) {
       return;
     }
     setError(null);
@@ -134,15 +143,34 @@ export function ImportWizard({ onClose, onDone }: { onClose: () => void; onDone:
     }
   };
 
+  /**
+   * 关闭向导：导入进行中时后台仍在写库，直接关闭会让用户看不到结果、也无法撤销本批；
+   * 必须二次确认（而不是静默关闭）。
+   */
+  const requestClose = async (): Promise<void> => {
+    if (step === 'progress') {
+      if (
+        !(await confirmDialog({
+          title: '关闭导入向导',
+          message: '导入仍在进行中。关闭后将看不到导入结果，也无法使用「撤销本批导入」。确定关闭吗？',
+          confirmText: '关闭'
+        }))
+      ) {
+        return;
+      }
+    }
+    onClose();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={requestClose}>
       <div
         className="card flex max-h-[92vh] w-[760px] max-w-full flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
           <h3 className="font-semibold">导入题目</h3>
-          <button type="button" className="btn-ghost" onClick={onClose}>
+          <button type="button" className="btn-ghost" onClick={requestClose}>
             <X size={16} />
           </button>
         </div>

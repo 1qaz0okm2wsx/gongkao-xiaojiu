@@ -91,16 +91,16 @@ const MOCK = `
         case 'db:restore': return { restored: false, dbPath: null };
         case 'content:status': return { status: {
           healthy: true, error: null, dbPath: 'C:/Users/me/AppData/Roaming/公考小究/gongkao.db',
-          bundledPack: { packId: 'fenbi-real-papers', name: '国考行测历年真题', version: '2026.11.27.6', questionCount: 3280, source: 'bundled' },
+          bundledPack: { packId: 'fenbi-real-papers', name: '国考行测历年真题', version: '2026.11.30.2', questionCount: 3491, source: 'bundled' },
           repoConfigured: false,
-          lastPack: { packId: 'fenbi-real-papers', version: '2026.11.27.6', importedAt: Date.now() - 86400000, questionCount: 3280 }
+          lastPack: { packId: 'fenbi-real-papers', version: '2026.11.30.2', importedAt: Date.now() - 86400000, questionCount: 3491 }
         } };
-        case 'content:ensureBundled': return { result: { packId: 'fenbi-real-papers', version: '2026.11.27.6', imported: 0, skipped: 3280, total: 3280, cancelled: false } };
+        case 'content:ensureBundled': return { result: { packId: 'fenbi-real-papers', version: '2026.11.30.2', imported: 0, skipped: 3491, total: 3491, cancelled: false } };
         case 'content:pickPack': return { result: null };
-        case 'content:restoreFromBundle': return { result: { packId: 'fenbi-real-papers', version: '2026.11.27.6', imported: 3280, skipped: 0, total: 3280, cancelled: false } };
+        case 'content:restoreFromBundle': return { result: { packId: 'fenbi-real-papers', version: '2026.11.30.2', imported: 3491, skipped: 0, total: 3491, cancelled: false } };
         case 'content:repoConfigGet': return { config: { repo: '', branch: 'main', path: '', hasToken: false } };
         case 'content:repoConfigSet': return { config: { repo: 'owner/repo', branch: 'main', path: 'content-packs/fenbi-real-papers', hasToken: true } };
-        case 'content:repoImport': return { result: { packId: 'fenbi-real-papers', version: '2026.11.27.6', imported: 0, skipped: 3280, total: 3280, cancelled: false } };
+        case 'content:repoImport': return { result: { packId: 'fenbi-real-papers', version: '2026.11.30.2', imported: 0, skipped: 3491, total: 3491, cancelled: false } };
         case 'content:cancel': return { ok: true };
         case 'recovery:restoreBackup': return { restored: false, dbPath: null };
         case 'session:delete': return { deleted: 1 };
@@ -238,7 +238,7 @@ const MOCK = `
           { source: '2022 年山东省公务员录用考试《行测》题', year: 2022, questionCount: 120, avgDifficulty: 4.1, moduleCounts: { verbal: 30, quantitative: 10, judgment: 35, data_analysis: 20 }, attempts: 2, bestScore: 55, lastSessionId: 's1', lastFinished: false }
         ] };
         case 'paper:startSource': return { sessionId: 's9' };
-        case 'source:library': return { root: 'C:/题库', available: true, totalPapers: 765, importedPapers: 36, optionalPapers: 729, totalQuestionSlots: 88918, uniqueQuestions: 51216, groups: [{ group: '国考', total: 36, imported: 36 }], regions: ['国考'], papers: [], indexedQuestions: 0, indexBuiltAt: null };
+        case 'source:library': return { root: 'C:/题库', available: true, totalPapers: 768, importedPapers: 39, optionalPapers: 729, totalQuestionSlots: 89313, uniqueQuestions: 51427, groups: [{ group: '国考', total: 39, imported: 39 }], regions: ['国考'], papers: [], indexedQuestions: 0, indexBuiltAt: null };
         case 'source:importPapers': return { importedPapers: 0, importedQuestions: 0, skippedPapers: 0, failedPapers: 0, failures: [], message: 'mock' };
         case 'source:audit': return { checked: 0, issues: 0, repaired: 0, unresolved: 0, details: [], message: 'mock' };
         case 'session:startByScope': return { sessionId: 's9' };

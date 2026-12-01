@@ -9,8 +9,10 @@ $appDir = Join-Path $PSScriptRoot '..\gongkao-app'
 $work = Join-Path $appDir ".cache\gui-verify"
 # The ps1 file is UTF-8 without BOM and Windows PowerShell 5.1 decodes it as ANSI (GBK),
 # so the script must not contain non-ASCII text: locate the exe by wildcard instead.
-$unpacked = Join-Path $appDir 'release-final\win-unpacked'
-$exe = Get-ChildItem -LiteralPath $unpacked -Filter '*.exe' | Select-Object -First 1 -ExpandProperty FullName
+$unpacked = Join-Path $appDir 'release\win-unpacked'
+$exe = Get-ChildItem -LiteralPath $unpacked -Filter '*.exe' |
+  Where-Object { $_.Name -notlike 'elevate*' -and $_.Name -notlike '*crashpad*' -and $_.Name -notlike '*uninstaller*' } |
+  Sort-Object Length -Descending | Select-Object -First 1 -ExpandProperty FullName
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 $db = Join-Path $work "$Tag.db"
 Remove-Item "$db","$db-wal","$db-shm" -ErrorAction SilentlyContinue

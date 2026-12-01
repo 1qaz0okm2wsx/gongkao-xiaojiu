@@ -2,14 +2,15 @@
  * routes/EssayPage.tsx — 申论作答页（提示词 8）：
  * 草稿纸 Tab（debounce 2s 自动保存为版本快照）+ 作答 Tab（材料高亮、字数统计、AI 评估）+ 版本历史。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { invoke } from '@renderer/lib/ipc';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
-import { countEssayWords } from '@shared/text';
+import { countEssayWords, summarizeStem } from '@shared/text';
 import type { EssayDraftMeta, MaterialHighlightRange, Question } from '@shared/types';
 import { ArrowLeft, Check, GitCompare, History, Highlighter, Sparkles, X } from 'lucide-react';
 import { diffLines, diffStats } from '@renderer/lib/textDiff';
+import { confirmDialog } from '@renderer/components/common/confirm';
 
 function MaterialPane({
   material,
@@ -21,6 +22,9 @@ function MaterialPane({
   onAddHighlight: (range: MaterialHighlightRange) => void;
 }): JSX.Element {
   const paragraphs = material.split(/\n+/);
+  // 材料可能内嵌图片（data URI）。纯文本渲染会把整段 base64 当正文展示，
+  // 且无法选中高亮；含图材料改走 Markdown 渲染器，保证图片可见、无 base64 文本。
+  const hasEmbeddedImages = /!\[[^\]]*\]\(|data:image\/|<img\b/i.test(material);
 
   const handleMouseUp = (paragraphIndex: number): void => {
     const selection = window.getSelection();
@@ -68,12 +72,16 @@ function MaterialPane({
 
   return (
     <div className="material-highlight text-sm text-slate-700 dark:text-slate-300">
-      {paragraphs.map((p, i) => (
-        <div key={i}>{renderParagraph(p, i)}</div>
-      ))}
+      {hasEmbeddedImages ? (
+        <MarkdownView content={material} className="text-sm" />
+      ) : (
+        paragraphs.map((p, i) => <div key={i}>{renderParagraph(p, i)}</div>)
+      )}
       <p className="mt-3 text-xs text-slate-400">
         <Highlighter size={12} className="mr-1 inline" />
-        选中材料文字即可高亮标注；再次选中可继续添加。
+        {hasEmbeddedImages
+          ? '材料含图片，已按原样显示；图片段落暂不支持文字高亮。'
+          : '选中材料文字即可高亮标注；再次选中可继续添加。'}
       </p>
     </div>
   );
@@ -92,28 +100,84 @@ export function EssayPage(): JSX.Element {
   const [aiMessage, setAiMessage] = useState<string | null>(null);
   const [savedTip, setSavedTip] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** 草稿加载完成前禁用编辑：否则旧草稿响应会覆盖用户刚输入的内容 */
+  const [hydrated, setHydrated] = useState(false);
   const saveTimer = useRef<number | null>(null);
   const currentDraftId = useRef<string | null>(null);
+  // 最近一次成功落库的正文：用于区分「刚打开还没改」和「用户真的改了」，
+  // 避免打开已有草稿后 2 秒又生成一条内容相同的重复版本。
+  const lastSavedRef = useRef('');
+  const draftTextRef = useRef('');
+  // 题目代次：切换 questionId 后，旧题的加载/保存响应必须丢弃，不能写进新题。
+  const questionEpochRef = useRef(0);
+  const questionIdRef = useRef<string | undefined>(questionId);
+  useEffect(() => {
+    draftTextRef.current = draftText;
+  }, [draftText]);
 
   useEffect(() => {
+    const epoch = questionEpochRef.current + 1;
+    questionEpochRef.current = epoch;
+    // 同一组件内直接切题（旧题 -> 新题）时，先把旧题防抖窗口内的输入落库。
+    const previousQuestionId = questionIdRef.current;
+    const previousText = draftTextRef.current;
+    if (
+      previousQuestionId !== undefined &&
+      previousQuestionId !== questionId &&
+      previousText !== '' &&
+      previousText !== lastSavedRef.current
+    ) {
+      void invoke('essay:saveDraft', {
+        questionId: previousQuestionId,
+        draftContent: previousText,
+        selfAssessmentScore: undefined
+      }).catch(() => undefined);
+    }
+    questionIdRef.current = questionId;
+
+    setQuestion(null);
+    setDraftText('');
+    setDrafts([]);
+    setHighlights([]);
+    setFeedback(null);
+    setAiMessage(null);
+    setError(null);
+    setDiffDraft(null);
+    setHydrated(false);
+    setSavedTip(false);
+    lastSavedRef.current = '';
+    currentDraftId.current = null;
+
     const load = async (): Promise<void> => {
-      if (questionId === undefined) return;
+      if (questionId === undefined) {
+        setHydrated(true);
+        return;
+      }
       try {
         const detail = await invoke('question:detail', { id: questionId });
+        if (epoch !== questionEpochRef.current) return;
         setQuestion(detail.question);
         const draftList = await invoke('essay:listDrafts', { questionId });
+        if (epoch !== questionEpochRef.current) return;
         setDrafts(draftList.drafts);
         const latest = draftList.drafts[0];
         if (latest !== undefined) {
           const full = await invoke('essay:getDraft', { id: latest.id });
+          if (epoch !== questionEpochRef.current) return;
           setDraftText(full.draft.draftContent);
+          lastSavedRef.current = full.draft.draftContent;
           currentDraftId.current = full.draft.id;
           setFeedback(full.draft.aiFeedback);
         }
         const hl = await invoke('essay:getHighlights', { questionId });
+        if (epoch !== questionEpochRef.current) return;
         setHighlights(hl.highlights);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (epoch === questionEpochRef.current) {
+          setError(e instanceof Error ? e.message : String(e));
+        }
+      } finally {
+        if (epoch === questionEpochRef.current) setHydrated(true);
       }
     };
     void load();
@@ -128,18 +192,24 @@ export function EssayPage(): JSX.Element {
   // 版本对比：拉取历史版本全文，与当前编辑器内容逐行 diff
   const [diffDraft, setDiffDraft] = useState<{ oldText: string; createdAt: number } | null>(null);
   const openDiff = async (draftId: string): Promise<void> => {
+    const epoch = questionEpochRef.current;
     try {
       const full = await invoke('essay:getDraft', { id: draftId });
+      if (epoch !== questionEpochRef.current) return;
       setDiffDraft({ oldText: full.draft.draftContent, createdAt: full.draft.createdAt });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (epoch === questionEpochRef.current) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
     }
   };
 
   // 草稿自动保存（debounce 2s，写入 essay_drafts 版本快照）
   useEffect(() => {
-    if (questionId === undefined || draftText === '') return;
+    if (!hydrated || questionId === undefined || draftText === '') return;
+    if (draftText === lastSavedRef.current) return;
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+    const epoch = questionEpochRef.current;
     saveTimer.current = window.setTimeout(async () => {
       try {
         const res = await invoke('essay:saveDraft', {
@@ -147,18 +217,39 @@ export function EssayPage(): JSX.Element {
           draftContent: draftText,
           selfAssessmentScore: undefined
         });
+        // 保存期间切题：旧题响应不能改写新题状态
+        if (epoch !== questionEpochRef.current) return;
+        lastSavedRef.current = draftText;
         currentDraftId.current = res.draftId;
         setSavedTip(true);
         setTimeout(() => setSavedTip(false), 1200);
         await refreshDrafts();
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        if (epoch === questionEpochRef.current) {
+          setError(e instanceof Error ? e.message : String(e));
+        }
       }
     }, 2000);
     return () => {
       if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     };
-  }, [draftText, questionId, refreshDrafts]);
+  }, [draftText, questionId, refreshDrafts, hydrated]);
+
+  // 卸载/切页时把防抖窗口内最后几秒的输入落库（否则用户点返回会丢最后一段）
+  useEffect(
+    () => () => {
+      const qid = questionIdRef.current;
+      if (qid === undefined) return;
+      const text = draftTextRef.current;
+      if (text === '' || text === lastSavedRef.current) return;
+      void invoke('essay:saveDraft', {
+        questionId: qid,
+        draftContent: text,
+        selfAssessmentScore: undefined
+      }).catch(() => undefined);
+    },
+    []
+  );
 
   const addHighlight = async (range: MaterialHighlightRange): Promise<void> => {
     if (questionId === undefined) return;
@@ -174,11 +265,19 @@ export function EssayPage(): JSX.Element {
 
   const restoreVersion = async (id: string): Promise<void> => {
     // 当前内容 2 秒内会自动保存为版本，但恢复仍是显式覆盖操作，加确认防误触
-    if (!window.confirm('恢复该版本将替换当前编辑器内容（当前内容已自动保存为版本，可在历史中找回）？')) {
+    if (
+      !(await confirmDialog({
+        title: '恢复历史版本',
+        message: '恢复该版本将替换当前编辑器内容（当前内容已自动保存为版本，可在历史中找回）？',
+        confirmText: '恢复'
+      }))
+    ) {
       return;
     }
     try {
+      const epoch = questionEpochRef.current;
       const full = await invoke('essay:getDraft', { id });
+      if (epoch !== questionEpochRef.current) return;
       setDraftText(full.draft.draftContent);
       setFeedback(full.draft.aiFeedback);
       currentDraftId.current = full.draft.id;
@@ -189,42 +288,69 @@ export function EssayPage(): JSX.Element {
   };
 
   const evaluate = async (): Promise<void> => {
-    // 防抖窗口内点评估：先立即落一版再评估，避免误提示"请先写内容"
-    if (currentDraftId.current === null && draftText.trim() !== '' && questionId !== undefined) {
-      try {
+    if (questionId === undefined) return;
+    if (!hydrated) {
+      setAiMessage('草稿还在加载，请稍候再评估');
+      return;
+    }
+    if (draftText.trim() === '') {
+      setAiMessage('请先写一些内容（自动保存后即可评估）');
+      return;
+    }
+    const epoch = questionEpochRef.current;
+    // 评估前总是先把当前文本落一版：否则已有旧草稿时，修改后 2 秒内点评估
+    // 会拿旧草稿去评，反馈与当前内容不符。
+    try {
+      if (currentDraftId.current === null || draftText !== lastSavedRef.current) {
         const saved = await invoke('essay:saveDraft', {
           questionId,
           draftContent: draftText,
           selfAssessmentScore: undefined
         });
+        if (epoch !== questionEpochRef.current) return;
+        lastSavedRef.current = draftText;
         currentDraftId.current = saved.draftId;
         await refreshDrafts();
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-        return;
+        if (epoch !== questionEpochRef.current) return;
       }
+    } catch (e) {
+      if (epoch === questionEpochRef.current) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+      return;
     }
-    if (currentDraftId.current === null) {
+    const draftId = currentDraftId.current;
+    if (draftId === null) {
       setAiMessage('请先写一些内容（自动保存后即可评估）');
       return;
     }
     setAiBusy(true);
     setAiMessage(null);
     try {
-      const res = await invoke('essay:evaluate', { id: currentDraftId.current });
+      const res = await invoke('essay:evaluate', { id: draftId });
+      if (epoch !== questionEpochRef.current) return;
       if (res.ok) {
         setFeedback(res.markdown);
       } else {
         setAiMessage(res.error ?? 'AI 评估不可用');
       }
     } catch (e) {
-      setAiMessage(e instanceof Error ? e.message : String(e));
+      if (epoch === questionEpochRef.current) {
+        setAiMessage(e instanceof Error ? e.message : String(e));
+      }
     } finally {
-      setAiBusy(false);
+      if (epoch === questionEpochRef.current) setAiBusy(false);
     }
   };
 
   const wordCount = countEssayWords(draftText);
+
+  // 版本对比结果缓存：每次输入都重算 diff 会在大段作答上卡死（textDiff 内部还有规模兜底）
+  const diffView = useMemo(() => {
+    if (diffDraft === null) return null;
+    const lines = diffLines(diffDraft.oldText, draftText);
+    return { lines, ...diffStats(lines) };
+  }, [diffDraft, draftText]);
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-6">
@@ -232,7 +358,7 @@ export function EssayPage(): JSX.Element {
         <button type="button" className="btn-ghost" onClick={() => navigate(-1)}>
           <ArrowLeft size={16} />
         </button>
-        <h1 className="text-lg font-semibold">{question?.stem.slice(0, 60) ?? '申论作答'}…</h1>
+        <h1 className="text-lg font-semibold">{question !== null ? `${summarizeStem(question.stem).slice(0, 60)}…` : '申论作答'}</h1>
         <div className="ml-auto flex items-center gap-2 text-sm">
           <span className="text-slate-500">字数：{wordCount}</span>
           <span className="text-xs text-green-600">{savedTip ? '已自动保存 ✓' : ''}</span>
@@ -272,8 +398,15 @@ export function EssayPage(): JSX.Element {
           </div>
           <textarea
             className="input min-h-[320px] w-full flex-1 leading-7"
-            placeholder={tab === 'draft' ? '列提纲、写草稿…（自动保存版本历史）' : '正式作答…'}
+            placeholder={
+              !hydrated
+                ? '正在加载历史草稿…'
+                : tab === 'draft'
+                  ? '列提纲、写草稿…（自动保存版本历史）'
+                  : '正式作答…'
+            }
             value={draftText}
+            disabled={!hydrated}
             onChange={(e) => setDraftText(e.target.value)}
           />
 
@@ -347,37 +480,33 @@ export function EssayPage(): JSX.Element {
                 <X size={16} />
               </button>
             </div>
-            {(() => {
-              const lines = diffLines(diffDraft.oldText, draftText);
-              const { added, removed } = diffStats(lines);
-              return (
-                <>
-                  <div className="mb-2 text-xs text-slate-400">
-                    相对当前内容：新增 <span className="text-green-600">+{added}</span> 行 · 删除{' '}
-                    <span className="text-red-600">-{removed}</span> 行（红=旧版内容，绿=当前内容）
-                  </div>
-                  <div className="min-h-0 flex-1 overflow-auto rounded border border-slate-200 font-mono text-xs dark:border-slate-600">
-                    {lines.map((line, idx) => (
-                      <div
-                        key={idx}
-                        className={`px-2 py-0.5 ${
-                          line.type === 'add'
-                            ? 'bg-green-50 text-green-800 dark:bg-green-900/30 dark:text-green-300'
-                            : line.type === 'del'
-                              ? 'bg-red-50 text-red-700 line-through decoration-red-300 dark:bg-red-900/30 dark:text-red-300'
-                              : ''
-                        }`}
-                      >
-                        <span className="mr-1 inline-block w-4 select-none text-slate-400">
-                          {line.type === 'add' ? '+' : line.type === 'del' ? '−' : ' '}
-                        </span>
-                        {line.text === '' ? ' ' : line.text}
-                      </div>
-                    ))}
-                  </div>
-                </>
-              );
-            })()}
+            {diffView !== null && (
+              <>
+                <div className="mb-2 text-xs text-slate-400">
+                  相对当前内容：新增 <span className="text-green-600">+{diffView.added}</span> 行 · 删除{' '}
+                  <span className="text-red-600">-{diffView.removed}</span> 行（红=旧版内容，绿=当前内容）
+                </div>
+                <div className="min-h-0 flex-1 overflow-auto rounded border border-slate-200 font-mono text-xs dark:border-slate-600">
+                  {diffView.lines.map((line, idx) => (
+                    <div
+                      key={idx}
+                      className={`px-2 py-0.5 ${
+                        line.type === 'add'
+                          ? 'bg-green-50 text-green-800 dark:bg-green-900/30 dark:text-green-300'
+                          : line.type === 'del'
+                            ? 'bg-red-50 text-red-700 line-through decoration-red-300 dark:bg-red-900/30 dark:text-red-300'
+                            : ''
+                      }`}
+                    >
+                      <span className="mr-1 inline-block w-4 select-none text-slate-400">
+                        {line.type === 'add' ? '+' : line.type === 'del' ? '−' : ' '}
+                      </span>
+                      {line.text === '' ? ' ' : line.text}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

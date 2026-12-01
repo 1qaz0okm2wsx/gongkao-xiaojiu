@@ -8,13 +8,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { KnowledgeTree, type KnowledgePracticeTarget } from '@renderer/components/catalog/KnowledgeTree';
 import { invoke } from '@renderer/lib/ipc';
+import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
 import { SCOPE_ORDERS, SCOPE_ORDER_LABELS } from '@shared/constants';
 import {
-  KNOWLEDGE_KIND_LABELS,
   type KnowledgeCountRow,
   type KnowledgeKind,
   type ScopeOrder
 } from '@shared/types';
+import { ReportTabs } from '@renderer/components/report/ReportTabs';
 
 const TABS: ReadonlyArray<{ kind: KnowledgeKind; hint: string }> = [
   {
@@ -171,7 +172,7 @@ function readPrefs(value: string | null): WrongBookPrefs | null {
 
 export function WrongBookPage(): JSX.Element {
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const initial = searchParams.get('tab');
   const [kind, setKind] = useState<KnowledgeKind>(isKind(initial) ? initial : 'wrong');
   const [rows, setRows] = useState<KnowledgeCountRow[]>([]);
@@ -302,6 +303,8 @@ export function WrongBookPage(): JSX.Element {
     void load(kind);
   }, [kind, load]);
 
+  useReloadOnContentChange(() => load(kind));
+
   /** 预设时间 chips：切换即生效（自定义日期保留在输入框中，方便再切回） */
   const choosePresetRange = (value: PresetTimeRange): void => {
     setTimeRange(value);
@@ -330,13 +333,19 @@ export function WrongBookPage(): JSX.Element {
     setTimeRange('custom');
   };
 
-  const switchTab = (k: KnowledgeKind): void => {
-    setKind(k);
-    setSearchParams({ tab: k }, { replace: true });
-  };
+  // 顶部报告页签切换（我的错题 ↔ 我的收藏）不重挂组件，必须跟随 URL 同步 kind
+  const urlTab = searchParams.get('tab');
+  useEffect(() => {
+    const next: KnowledgeKind = isKind(urlTab) ? urlTab : 'wrong';
+    setKind((prev) => (prev === next ? prev : next));
+  }, [urlTab]);
 
   const start = async (target: KnowledgePracticeTarget): Promise<void> => {
-    if (busy || bounds === null) return;
+    if (busy) return;
+    if (bounds === null) {
+      setError(rangeError ?? '日期范围无效，请检查开始/结束日期');
+      return;
+    }
     setError(null);
     setBusy(true);
     try {
@@ -360,7 +369,11 @@ export function WrongBookPage(): JSX.Element {
 
   /** 页头「背题模式」：按当前页签/时间范围整包开一场只浏览不判分的练习 */
   const startStudy = async (): Promise<void> => {
-    if (busy || bounds === null) return;
+    if (busy) return;
+    if (bounds === null) {
+      setError(rangeError ?? '日期范围无效，请检查开始/结束日期');
+      return;
+    }
     setError(null);
     setBusy(true);
     try {
@@ -392,16 +405,21 @@ export function WrongBookPage(): JSX.Element {
         ? tab.hint
         : '';
   const emptyHint =
-    kind === 'wrong' && timeRange !== 'all'
-      ? `所选时间范围内没有错题。试试切到「全部」时间，或去做几组题。`
+    timeRange !== 'all'
+      ? `所选时间范围内没有${
+          kind === 'wrong' ? '错题' : kind === 'favorite' ? '收藏' : '笔记'
+        }。试试切到「全部」时间，或去做几组题。`
       : HINTS[kind];
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 p-6">
+      <ReportTabs active={kind === 'favorite' ? 'favorite' : kind === 'note' ? 'notes' : 'wrong'} />
       <header className="flex items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">错题本</h1>
-          <p className="mt-1 text-sm text-slate-500">{hint}</p>
+          <p className="text-sm text-slate-500">{hint}</p>
+          <p className="mt-0.5 text-xs text-slate-400">
+            {loading ? '统计中…' : `共 ${total} 道 · ${rows.length} 个知识点`}
+          </p>
         </div>
         <button
           type="button"
@@ -413,27 +431,6 @@ export function WrongBookPage(): JSX.Element {
           背题模式
         </button>
       </header>
-
-      {/* 页签：错题 / 收藏 / 笔记 */}
-      <div className="flex gap-2">
-        {TABS.map((t) => (
-          <button
-            key={t.kind}
-            type="button"
-            onClick={() => switchTab(t.kind)}
-            className={`rounded-md px-4 py-1.5 text-sm transition-colors ${
-              kind === t.kind
-                ? 'bg-[#4775FE] font-medium text-white'
-                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'
-            }`}
-          >
-            {KNOWLEDGE_KIND_LABELS[t.kind]}
-          </button>
-        ))}
-        <span className="ml-auto self-center text-xs text-slate-500">
-          {loading ? '统计中…' : `共 ${total} 道 · ${rows.length} 个知识点`}
-        </span>
-      </div>
 
       {/* 粉笔式筛选行：录入时间 + 订正自动移除开关 */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">

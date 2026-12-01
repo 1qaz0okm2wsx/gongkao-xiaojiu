@@ -12,10 +12,14 @@ export interface QuestionImageFields {
   explanation?: string | null | undefined;
 }
 
-/** 去掉 data URI 后仍残留的原始 <img>（历史手工数据）也计入图片。 */
+/**
+ * 只统计「渲染器实际会显示」的图片：
+ * - Markdown 图片：`![alt](data:image/... 或 http(s)://...)`；
+ * - 历史 raw `<img>` 标签（MarkdownView 会转换为 Markdown 图片）。
+ * 纯文本里出现的 base64 字符串不会被渲染，因此不再计入（否则「有图」筛选会出空题）。
+ */
 const RAW_IMG_RE = /<img\b[^>]*>/gi;
-const DATA_IMG_RE = /data:image\//g;
-const DATA_IMG_TAG_RE = /<img\b[^>]*\bsrc\s*=\s*["']data:image\/[^"']*["'][^>]*>/gi;
+const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\((?:data:image\/[^)]*|https?:\/\/[^)]*)\)/gi;
 
 export function countQuestionImages(fields: QuestionImageFields): number {
   const parts: string[] = [];
@@ -30,10 +34,8 @@ export function countQuestionImages(fields: QuestionImageFields): number {
 
   let count = 0;
   for (const part of parts) {
-    const dataCount = (part.match(DATA_IMG_RE) ?? []).length;
-    // <img src="data:image/..."> 已由 data 计数覆盖；只补计没有 data URI 的历史原始 <img>。
-    const rawCount = (part.replace(DATA_IMG_TAG_RE, '').match(RAW_IMG_RE) ?? []).length;
-    count += dataCount + rawCount;
+    count += (part.match(RAW_IMG_RE) ?? []).length;
+    count += (part.match(MARKDOWN_IMAGE_RE) ?? []).length;
   }
   return count;
 }

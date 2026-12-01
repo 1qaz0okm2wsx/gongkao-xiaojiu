@@ -35,12 +35,12 @@ $TS = [System.Windows.Automation.TreeScope]
 $CT = [System.Windows.Automation.ControlType]
 
 $repo = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-# 题库是唯一数据源：导出过程文件放 题库/.build/export，目录快照读 题库/.build/national-catalog.json。
-$paperDir = Join-Path $repo 'gongkao-app\题库\.build\export'
+# 题库是唯一数据源：导出过程文件放 历年试卷/题库/.build/export，目录快照读 历年试卷/题库/.build/national-catalog.json。
+$paperDir = Join-Path $repo 'gongkao-app\历年试卷\题库\.build\export'
 $rawDir = Join-Path $paperDir 'raw'
 $pdfDir = Join-Path $paperDir 'pdf'
 New-Item -ItemType Directory -Force -Path $rawDir, $pdfDir | Out-Null
-$catalogPath = Join-Path $repo 'gongkao-app\题库\.build\national-catalog.json'
+$catalogPath = Join-Path $repo 'gongkao-app\历年试卷\题库\.build\national-catalog.json'
 if (-not (Test-Path $catalogPath)) { throw "catalog.json 不存在：$catalogPath" }
 $catalog = Get-Content -Raw -Encoding UTF8 $catalogPath | ConvertFrom-Json
 $papers = @($catalog.papers)

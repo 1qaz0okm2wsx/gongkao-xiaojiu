@@ -18,6 +18,13 @@ describe('gradeAnswer 判分', () => {
     expect(gradeAnswer('single_choice', 'A', [])).toBe(false);
   });
 
+  it('多选题历史字符串用户答案按字母集合判分', () => {
+    expect(gradeAnswer('multiple_choice', 'AB', ['A', 'B'])).toBe(true);
+    expect(gradeAnswer('multiple_choice', 'A,B', ['A', 'B'])).toBe(true);
+    expect(gradeAnswer('multiple_choice', 'A、B', ['A', 'B'])).toBe(true);
+    expect(gradeAnswer('multiple_choice', 'A', ['A', 'B'])).toBe(false);
+  });
+
   it('多选题：集合相等判正确（顺序无关）', () => {
     expect(gradeAnswer('multiple_choice', ['A', 'C', 'B'], ['A', 'B', 'C'])).toBe(true);
     expect(gradeAnswer('multiple_choice', ['A'], ['A', 'B'])).toBe(false);
@@ -79,6 +86,13 @@ describe('gradeAnswer 判分', () => {
     expect(describeTrueFalseAnswer('B', { A: '正确', B: '错误' })).toBe('B（错误）');
     expect(describeTrueFalseAnswer('错', { A: '正确', B: '错误' })).toBe('错');
     expect(describeTrueFalseAnswer(null, null)).toBe('—');
+  });
+
+  it('填空题：按「|」拆分多空后逐空比较', () => {
+    expect(gradeAnswer('fill_blank', '甲|乙', ['甲', '乙'])).toBe(true);
+    expect(gradeAnswer('fill_blank', ' 甲 | 乙 ', ['甲', '乙'])).toBe(true);
+    expect(gradeAnswer('fill_blank', '甲|丙', ['甲', '乙'])).toBe(false);
+    expect(gradeAnswer('fill_blank', '甲|乙', '甲|乙')).toBe(true);
   });
 
   it('填空题：空答判错（null 归一为空串）', () => {

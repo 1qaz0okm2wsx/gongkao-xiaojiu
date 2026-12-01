@@ -109,7 +109,8 @@ export const analyticsHandlers: Partial<{
         targetModule: payload.targetModule,
         subModules: payload.subModules,
         count: payload.count,
-        useAi: true
+        useAi: true,
+        answerScope: payload.answerScope
       });
       if (result.degraded) {
         console.warn(`[drill] AI 降级：${result.message ?? 'unknown'}`);
@@ -123,7 +124,8 @@ export const analyticsHandlers: Partial<{
       targetModule: payload.targetModule,
       subModules: payload.subModules,
       count: payload.count,
-      useAi: false
+      useAi: false,
+      answerScope: payload.answerScope
     });
     return { drill: rule.drill, warnings: rule.warnings };
   },
