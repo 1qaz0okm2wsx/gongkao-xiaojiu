@@ -6,6 +6,9 @@
 
 当前版本：**v0.7.1**。
 
+> GitHub Release：`https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.1`
+> 安装包资产：`gongkao-xiaojiu-0.7.1-x64-setup.exe`（591,205,888 字节）
+
 > **启动桌面应用**：双击根目录 **`启动公考小究.cmd`**（或 `gongkao-app\release\启动公考小究.cmd`）。
 > 也可直接双击 `release\win-unpacked\公考小究.exe`：应用会从 exe 所在目录逐级向上查找 `历年试卷/题库`，能读到全部 7,474 套行测源卷。
 > 若双击 exe 在 Chromium 沙箱初始化阶段直接退出，请改用启动器（已附加 `--no-sandbox`）。**本项目不需要也不启用 Chromium 沙箱**，该提示只是规避 Windows 直接双击时默认沙箱先于应用代码初始化的环境问题。

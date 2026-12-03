@@ -60,11 +60,11 @@
 - **验证**：`npm test` **302 通过**（44 文件通过 / 2 skipped）；`typecheck` / `lint` 0 错误；`verify:ui` 26/26 PASS；`verify:all-buttons` 本轮未完整跑完；`verify:live` 未重跑。
 - **数据口径**：行测 catalog **7,474 套 / 887,538 题位** = 768 真实卷 / 89,313 + 6,706 模拟卷 / 798,225；申论 1,652 / 5,987。旧文档中的 768 / 89,313 与 36 套 / 3,280 是历史快照，已在冲突清单列出，等待用户决定界面默认展示哪套口径。
 
-## 2026-12-03 构建 v0.7.1（GitHub 上传待授权）
+## 2026-12-03 发布 v0.7.1（上传 GitHub）
 
 - **版本**：`package.json` / `package-lock.json` 升到 **0.7.1**；安装包 `release/公考小究-0.7.1-x64-setup.exe`（563.8MB，2026-12-03 22:24）；`release/win-unpacked` 同步重建。
 - **内容**：错题训练弹窗与列表口径、catalog `jsonFile` 同步、`clean-cache` 空操作、`native-setup` EPERM、DDL/schema 漂移与迁移死代码、未使用/仅工具依赖整理、组卷预览题量、P2 批次（计数/关闭/回填/暂存/搜索/笔记引用/草稿纸/地区题库/死代码）。
-- **上传状态**：本地安装包与源码已就绪；GitHub 当前 git 凭据属于 `dfghjgf-cloud`，无权访问私有仓库 `1qaz0okm2wsx/gongkao-xiaojiu`（API 404），需该仓库账号重新授权后推送。
+- **上传**：`main` 已推送（`feb0108d`），标签 `v0.7.1` 已推送；Release `https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.1`，资产 `gongkao-xiaojiu-0.7.1-x64-setup.exe`（591,205,888 字节，SHA-256 `4bdfd99b…52b3a9`）。
 - **验证**：`npm test` 412 通过 / 59 文件（3 skipped）；`typecheck` / `lint` 0 错误；`verify:ui` 25/25；`verify:source` PASS；`verify:live` 44/44；`verify:recovery` 11/11；`verify:all-buttons` 15 页全过；`verify:package` 12/12；`verify:packaged-main` 21/21。
 
 ## 2026-12-03 发布 v0.7.0（上传 GitHub）

@@ -49,11 +49,11 @@
 - **验证**：`typecheck` / `lint` 0 错误；`npm test` 302 通过（44 文件通过 / 2 跳过）；`verify:ui` 26/26 PASS。
 - **冲突**：旧文档的 768 套 / 89,313 题位与 36 套 / 3,280 题内容包是历史快照；新的 7,474 套含 6,706 套模拟卷。已在冲突清单中列出，未替用户决定「界面默认宣传哪套口径」。
 
-## 2026-12-03 构建 v0.7.1（GitHub 上传待授权）
+## 2026-12-03 发布 v0.7.1（上传 GitHub）
 
 - **版本**：`package.json` / `package-lock.json` 升到 **0.7.1**；安装包 `release/公考小究-0.7.1-x64-setup.exe`（563.8MB，2026-12-03 22:24）；`release/win-unpacked` 同步重建。
 - **内容**：错题训练「答对后移出错题本」三处断链与列表口径（GK-33/GK-36）；catalog 用 `jsonFile` 替代悬空 `pdfFile`（GK-34）；`clean-cache` 真实生效（GK-35）；`native-setup` 在受限环境不再误判 ABI（GK-37）；DDL/schema 补漂移并删除过时 migrations（GK-38）；`turndown`/`marked` 移除、`sharp`/`pdfkit` 降为导出工具 devDependencies（GK-39）；组卷预览与开练同口径（GK-40）；P2 批次（个人数据计数、关闭双弹窗、溯源回填、暂存区估算、全局搜索、笔记引用、草稿纸、地区题库、死代码）（GK-41）。
-- **上传状态**：本地安装包与源码已就绪；GitHub 当前 git 凭据属于 `dfghjgf-cloud`，无权访问私有仓库 `1qaz0okm2wsx/gongkao-xiaojiu`（API 404），需该仓库账号重新授权后推送。
+- **上传**：`main` 已推送（`feb0108d`），标签 `v0.7.1` 已推送；Release `https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.1`，资产 `gongkao-xiaojiu-0.7.1-x64-setup.exe`（591,205,888 字节，SHA-256 `4bdfd99b…52b3a9`）。
 - **验证**：`typecheck` / `lint` 0 错误；`npm test` 412 通过 / 59 文件（3 skipped）；`verify:ui` 25/25；`verify:source` PASS；`verify:live` 44/44；`verify:recovery` 11/11；`verify:all-buttons` 15 页全过；`verify:package` 12/12；`verify:packaged-main` 21/21。
 
 ## 2026-12-03 发布 v0.7.0（上传 GitHub）
