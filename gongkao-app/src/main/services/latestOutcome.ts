@@ -44,6 +44,11 @@ export function refreshLatestOutcome(ctx: DbContext, questionId: string): void {
     return;
   }
 
+  // 又答错了：之前的「保留/移出」逐题覆盖失效，重新按最新作答进入错题本。
+  if (row.is_correct === 0) {
+    ctx.raw.prepare('DELETE FROM wrong_book_overrides WHERE question_id = ?').run(questionId);
+  }
+
   ctx.orm
     .insert(questionLatestOutcome)
     .values({
@@ -131,7 +136,7 @@ export function rebuildLatestOutcomes(ctx: DbContext): number {
              COUNT(*) OVER (PARTITION BY ar.question_id) AS cnt
       FROM answer_records ar
       WHERE ar.question_id IN (SELECT id FROM questions)
-        AND (ar.is_correct IS NOT NULL OR (ar.user_answer IS NOT NULL AND length(trim(ar.user_answer)) > 2))
+        AND ar.graded_at IS NOT NULL
     )
     WHERE rn = 1
   `);

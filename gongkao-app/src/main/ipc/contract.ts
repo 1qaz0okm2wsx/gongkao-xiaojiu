@@ -23,6 +23,7 @@ import type {
   DedupeGroup,
   ErrorDistScope,
   ErrorDistributionItem,
+  ErrorReasonTag,
   EssayDraft,
   EssayDraftMeta,
   ImportParseResult,
@@ -44,6 +45,7 @@ import type {
   SourceImportProgress,
   SourceImportResult,
   SourceLibraryOverview,
+  SourceLibraryStats,
   OverviewStats,
   PageReq,
   PageRes,
@@ -61,6 +63,7 @@ import type {
   SaveStudyGoalReq,
   ScoreDistribution,
   ScoreTrendPoint,
+  SessionScoreResult,
   ScopeOrder,
   SessionFinishRes,
   SessionMode,
@@ -111,6 +114,10 @@ export interface ListQuestionsReq extends PageReq {
     favoriteOnly?: boolean | undefined;
     wrongOnly?: boolean | undefined;
     keyword?: string | undefined;
+    /** 错题/收藏/笔记列表按「录入时间」过滤：按 kind 对应的最新事件时间 */
+    knowledgeKind?: 'wrong' | 'favorite' | 'note' | undefined;
+    activitySinceMs?: number | undefined;
+    activityUntilMs?: number | undefined;
   };
   sort?:
     | 'created_desc'
@@ -164,6 +171,8 @@ export interface SessionListReq extends PageReq {
   kind?: 'all' | 'practice' | 'paper' | 'drill' | 'study' | undefined;
   sinceMs?: number | undefined;
   untilMs?: number | undefined;
+  /** 只列出真正开始作答过的场次：组卷后未答一题就离开/交卷的空白场次不进练习历史 */
+  hideEmpty?: boolean | undefined;
 }
 
 export interface SessionStartReq {
@@ -172,8 +181,12 @@ export interface SessionStartReq {
   questionIds: string[];
   durationSeconds?: number | undefined;
   paperConfig?: ComposeConfig | undefined;
-  /** 背题模式：只浏览题目与答案，不判分、不写作答记录 */
+  /** 背题模式：旧数据兼容；新流程统一按做题处理 */
   studyMode?: boolean | undefined;
+  /** 判分模式：真题卷 deferred = 交卷后统一判分；缺省 immediate */
+  gradingMode?: 'immediate' | 'deferred' | undefined;
+  /** 集合开练来源（错题/收藏/笔记） */
+  collectionKind?: KnowledgeKind | undefined;
 }
 
 export interface SessionGetRes {
@@ -257,6 +270,8 @@ export interface OpenFileReq {
 export interface OpenFileRes {
   path: string | null;
   content: string | null;
+  /** 主进程签发的一次性文件读取凭证；import:parseFile 必须携带 */
+  fileToken: string | null;
 }
 
 export interface ImportExecuteReq {
@@ -289,15 +304,27 @@ export interface GenerateDrillReq {
 
 /* ============================== 事件契约（主 -> 渲染） ============================== */
 
+export interface AppDataReadyPayload {
+  action: 'none' | 'imported' | 'exported' | 'failed' | 'conflict';
+  detail?: string | undefined;
+}
+
 export interface IpcEventContract {
   'import:progress': ImportProgress;
   /** 内容包校验 / 下载 / 导入进度（恢复页与设置页共用） */
   'content:progress': ContentProgress;
   /** 地区源题库导入进度（题数 / 套数 / 实测速度） */
   'source:progress': SourceImportProgress;
+  /** 个人数据缓存初始化完成（启动后台任务；失败不阻塞界面） */
+  'app:dataReady': AppDataReadyPayload;
 }
 
-export const IPC_EVENT_CHANNELS = ['import:progress', 'content:progress', 'source:progress'] as const;
+export const IPC_EVENT_CHANNELS = [
+  'import:progress',
+  'content:progress',
+  'source:progress',
+  'app:dataReady'
+] as const;
 export type IpcEventChannel = (typeof IPC_EVENT_CHANNELS)[number];
 
 /* ============================== 契约总表 ============================== */
@@ -317,7 +344,7 @@ export interface IpcContract {
   'tag:create': { req: { name: string; category: string }; res: { tag: Tag } };
 
   /* 导入 */
-  'import:parseFile': { req: { path: string }; res: ImportParseResult };
+  'import:parseFile': { req: { path: string; fileToken: string }; res: ImportParseResult };
   'import:remapCsv': { req: ImportRemapCsvReq; res: ImportParseResult };
   'import:execute': { req: ImportExecuteReq; res: ImportSummary };
   /** 导入批次列表（可追溯/审计） */
@@ -328,6 +355,15 @@ export interface IpcContract {
   /* 练习会话 */
   'session:start': { req: SessionStartReq; res: { sessionId: string; startedAt: number } };
   'session:saveAnswer': { req: SaveAnswerReq; res: SaveAnswerRes };
+  /** 交卷/复盘后补写错因（只改标记，不修改答案/判分） */
+  'session:setErrorReason': {
+    req: {
+      sessionId: string;
+      questionId: string;
+      errorReasonTag: ErrorReasonTag | null;
+    };
+    res: OkRes;
+  };
   'session:finish': {
     req: {
       sessionId: string;
@@ -337,6 +373,8 @@ export interface IpcContract {
     res: SessionFinishRes;
   };
   'session:get': { req: { id: string }; res: SessionGetRes };
+  /** 持久化暂停/恢复状态（离开做题页/重开应用后仍能恢复） */
+  'session:setPaused': { req: { id: string; paused: boolean }; res: PracticeSession };
   'session:summary': { req: { id: string }; res: SessionSummaryRes };
   'session:list': { req: SessionListReq; res: PageRes<PracticeSessionSummary> };
   /** 批量删除练习场次（级联清理作答记录，并重算受影响题目的「最近一次作答」） */
@@ -345,7 +383,11 @@ export interface IpcContract {
   /* 组卷 */
   'paper:compose': { req: ComposeConfig; res: ComposeResult };
   'paper:composeAndStart': {
-    req: ComposeConfig & { durationSeconds?: number | undefined; studyMode?: boolean | undefined };
+    req: ComposeConfig & {
+      durationSeconds?: number | undefined;
+      studyMode?: boolean | undefined;
+      gradingMode?: 'immediate' | 'deferred' | undefined;
+    };
     /** warnings：题量不足/避重/软上限等组卷警告，开卷前由界面展示 */
     res: { sessionId: string; warnings: string[] };
   };
@@ -355,7 +397,12 @@ export interface IpcContract {
   'paper:listSources': { req: Record<string, never>; res: { papers: PaperSourceSummary[] } };
   /** 整卷开练：按模块顺序排列该 source 下的全部题目并创建会话 */
   'paper:startSource': {
-    req: { paperId?: string | undefined; source?: string | undefined; studyMode?: boolean | undefined };
+    req: {
+      paperId?: string | undefined;
+      source?: string | undefined;
+      studyMode?: boolean | undefined;
+      durationSeconds?: number | undefined;
+    };
     res: { sessionId: string };
   };
   /** 试卷详情：章节、卷内有序题目、完整性（缺题时自动回源补回） */
@@ -365,6 +412,8 @@ export interface IpcContract {
 
   /* 地区源题库（项目内 历年试卷/题库/ 源 JSON/PDF，未导入时不可练习） */
   'source:library': { req: Record<string, never>; res: SourceLibraryOverview };
+  /** 轻量统计：只返回数量，不传 7,474 套试卷明细（组卷/快速练习弹窗用） */
+  'source:stats': { req: Record<string, never>; res: SourceLibraryStats };
   'source:setRoot': { req: { root: string }; res: SourceLibraryOverview };
   'source:pickRoot': { req: Record<string, never>; res: SourceLibraryOverview };
   /** 重建「粉笔题目 id -> 源 JSON」索引（回源修复用） */
@@ -386,6 +435,14 @@ export interface IpcContract {
   'analytics:subModuleHeatmap': { req: { days?: number | undefined }; res: { rows: SubModuleHeatRow[] } };
   'analytics:subModuleCatalog': { req: Record<string, never>; res: { rows: SubModuleCatalogRow[] } };
   /** 错题 / 收藏 / 笔记按知识点计数（对标粉笔「我的错题」知识树；支持时间筛选与订正开关） */
+  /** 错题训练答对后的逐题保留/移出决定；state=null 清除覆盖。 */
+  'wrongbook:setOverride': {
+    req: {
+      questionId: string;
+      state: 'kept' | 'removed' | null;
+    };
+    res: OkRes;
+  };
   'analytics:knowledgeCounts': {
     req: {
       kind: KnowledgeKind;
@@ -414,6 +471,11 @@ export interface IpcContract {
   'analytics:scoreDistribution': {
     req: { sessionId?: string | undefined };
     res: ScoreDistribution;
+  };
+  /** 单场成绩明细：按卷面章节预设分 / 题干声明分 / 模块权重计算 */
+  'analytics:sessionScore': {
+    req: { sessionId: string };
+    res: SessionScoreResult;
   };
   'analytics:radar': { req: { days?: number | undefined }; res: { dimensions: Array<{ label: string; value: number }> } };
   'analytics:overview': { req: Record<string, never>; res: { stats: OverviewStats } };

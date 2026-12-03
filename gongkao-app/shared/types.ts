@@ -21,6 +21,15 @@ export const QUESTION_TYPES = [
 ] as const;
 export type QuestionType = (typeof QUESTION_TYPES)[number];
 
+/**
+ * 主观题：不做自动判分，不能进入客观题得分分母。
+ * 判分、成绩统计、会话恢复必须共用这一口径；此前只判断 essay，导致 subjective
+ * 被算进客观题满分（纯主观场次显示 0 分）。
+ */
+export function isSubjectiveQuestionType(type: QuestionType): boolean {
+  return type === 'subjective' || type === 'essay';
+}
+
 /** 行测模块 */
 export const XINGCE_MODULES = [
   'verbal',
@@ -264,6 +273,8 @@ export interface AnswerRecordView {
   markedFavorite: boolean;
   redoCount: number;
   answeredAt: number;
+  /** 判分定稿时间；null = 未判分（真题卷未交卷 / 主观题 / 仅浏览） */
+  gradedAt?: number | null;
 }
 
 export interface Tag {
@@ -391,6 +402,8 @@ export interface PaperConfigSnapshot {
   mode: ComposeMode;
   seed: number | null;
   config: Record<string, unknown>;
+  /** 集合开练来源：错题/收藏/笔记；用于错题训练答对后的移出确认。 */
+  collectionKind?: KnowledgeKind | undefined;
 }
 
 export interface PracticeSession {
@@ -407,6 +420,12 @@ export interface PracticeSession {
   durationSeconds: number | null; // 倒计时总时长（null = 正计时）
   /** 背题模式：只浏览题目与答案，不判分、不写作答记录（对标粉笔「做题 / 背题」出题模式） */
   studyMode: boolean;
+  /** 判分模式：真题卷 deferred = 交卷后统一判分；其余 immediate */
+  gradingMode?: 'immediate' | 'deferred';
+  /** 已累计的暂停时长（毫秒）；服务端持久化，离开做题页再回来不会丢 */
+  pausedTotalMs?: number;
+  /** 当前暂停开始时间；null = 未暂停。服务端持久化，用于恢复暂停界面 */
+  pausedAt?: number | null;
 }
 
 export interface PracticeSessionSummary {
@@ -439,6 +458,14 @@ export interface SaveAnswerReq {
   /** 收藏/存疑状态是否由用户显式切换；普通浏览或切题不携带，避免覆盖全局状态 */
   favoriteChanged?: boolean | undefined;
   uncertainChanged?: boolean | undefined;
+  /** 真题卷：先只保存原始答案，交卷时再统一判分（缺省 false） */
+  deferGrading?: boolean | undefined;
+  /**
+   * 明确清空本题答案（区别于“未传答案”）。
+   * 延期判分多选题取消全部选项后，userAnswer 会变成 []；主进程必须据此把旧答案清掉，
+   * 不能把 [] 当成“仅浏览”而保留数据库里的旧答案。
+   */
+  clearAnswer?: boolean | undefined;
 }
 
 export interface SaveAnswerRes {
@@ -471,6 +498,12 @@ export interface ModuleBalanceConfig {
   /** 出题年份下限（含）：只抽 year >= yearFrom 的题；缺省不限（对标粉笔「不限/近3年/近5年/近10年」） */
   yearFrom?: number | undefined;
   excludeRecentDays?: number | undefined;
+  /** 智能组卷：尽量避开所有做过的题（不是绝对；不足时由调用方决定放宽） */
+  avoidDone?: boolean | undefined;
+  /** 智能组卷：题量必须精确满足，不足时报错而不是静默少题 */
+  strictCount?: boolean | undefined;
+  /** 智能组卷：模块内子模块目标题量（如言语：选词填空/片段阅读/语句表达）。 */
+  subModuleCounts?: Record<string, Record<string, number>> | undefined;
   seed?: number | undefined;
 }
 
@@ -713,6 +746,46 @@ export interface ScoreDistribution {
   best: number | null;
   /** 本次成绩（传入 sessionId 且该会话已结束且有作答时给出） */
   current: number | null;
+}
+
+/** 单场成绩的模块拆分（分值与题量都按本场实际卷面计算） */
+export interface SessionScoreModule {
+  module: ExamModule;
+  total: number;
+  answered: number;
+  correct: number;
+  maxScore: number;
+  earnedScore: number;
+}
+
+export type SessionScoreMethod =
+  | 'paper_chapters'
+  | 'declared_points'
+  | 'shenlun_fixed'
+  | 'module_weights';
+
+/**
+ * 成绩计算明细：
+ * - paper_chapters：按试卷 chapters.presetScore ÷ 章节题量逐题分摊（行测 39 套真题）；
+ * - declared_points：按题干「（10分）」等声明分值（申论；可为 100/150 分制）；
+ * - module_weights：无固定卷面的练习，按模块权重对本次实际题量归一化。
+ */
+export interface SessionScoreResult {
+  sessionId: string;
+  method: SessionScoreMethod;
+  /** 百分制成绩（仅以客观题满分为分母；主观题不计入），无客观判分题为 null */
+  percent: number | null;
+  /** 卷面原始得分 / 满分（申论可能 150 分制；练习为权重和） */
+  rawEarned: number;
+  rawMax: number;
+  /** 客观题满分（百分制分母） */
+  objectiveMax: number;
+  totalQuestions: number;
+  answeredQuestions: number;
+  gradedQuestions: number;
+  subjectiveQuestions: number;
+  modules: SessionScoreModule[];
+  explanation: string;
 }
 
 export interface RadarDimension {
@@ -983,6 +1056,8 @@ export interface AppInfo {
   ftsAvailable: boolean;
   platform: string;
   userDataPath: string;
+  /** 个人数据 JSON 目录（桌面/gongkao-xiaojiu；不可写时回退文档/用户目录） */
+  personalDataPath: string;
 }
 
 export interface OkRes {
@@ -1016,6 +1091,13 @@ export interface ContentPackPaper {
   chapters: PaperChapter[];
   pdfFile?: string | null | undefined;
   questionIds: string[];
+  /** 粉笔筛选分类（国考 / 省考模拟题 / 安徽 …）；本地 JSON 目录直接给出 */
+  category?: string | undefined;
+  /** 省考模拟题的第二级分类（通用卷 / 江苏 …） */
+  subCategory?: string | undefined;
+  categories?: string[] | undefined;
+  subCategories?: string[] | undefined;
+  recommended?: boolean | undefined;
 }
 
 export interface ContentPackManifest {
@@ -1081,6 +1163,15 @@ export interface SourceLibraryPaper {
   /** 已关联到数据库的题位数（imported/partial 时有值） */
   linkedCount: number;
   status: SourcePaperStatus;
+  /** 粉笔筛选分类（国考 / 国考模拟题 / 省考模拟题 / 安徽 … / 选调） */
+  category?: string | undefined;
+  /** 省考模拟题的第二级分类（通用卷 / 江苏 …） */
+  subCategory?: string | undefined;
+  /** 同一套卷可能同时出现在多个分类（推荐/国考、省考模拟题/安徽） */
+  categories?: string[] | undefined;
+  subCategories?: string[] | undefined;
+  /** 是否属于粉笔「推荐」列表 */
+  recommended?: boolean | undefined;
 }
 
 export interface SourceLibraryGroup {
@@ -1106,6 +1197,16 @@ export interface SourceLibraryOverview {
   /** 源索引建立的题目数（0 表示尚未建立） */
   indexedQuestions: number;
   indexBuiltAt: number | null;
+}
+
+/** 轻量统计：对话框只显示题源数量，不传输 7,474 套试卷明细 */
+export interface SourceLibraryStats {
+  available: boolean;
+  totalPapers: number;
+  importedPapers: number;
+  optionalPapers: number;
+  totalQuestionSlots: number;
+  uniqueQuestions: number;
 }
 
 export interface SourceImportFailure {

@@ -26,11 +26,10 @@ import {
   isContentLockHeld,
   getLastPackState,
   importOrRecoverFromAllBundledPacks,
-  importPackPaperById,
-  listPackPapers,
   importOrRecoverFromPackDirectory,
   requestContentCancel
 } from '@main/services/contentPackService';
+import { importShenlunSourcePaper, listShenlunSourcePapers } from '@main/services/sourceLibraryService';
 import { probeDatabaseHealth } from '@main/services/recoveryService';
 import { diagnose, explainQuestion, getAiConfigView, saveAiConfig } from '@main/services/aiService';
 import { errorDistribution, moduleSummary } from '@main/services/analytics';
@@ -45,6 +44,11 @@ import {
   saveHighlights
 } from '@main/services/essayService';
 import { getQuestionDetail } from '@main/services/questionService';
+import {
+  schedulePersonalSync,
+  syncPersonalPaper
+} from '@main/services/personalDataService';
+import { scheduleUserDataExport } from '@main/services/userDataService';
 
 type Handler<K extends keyof IpcContract> = (
   payload: IpcContract[K]['req'],
@@ -61,6 +65,26 @@ function contentProgressSender(event: IpcMainInvokeEvent): (progress: ContentPro
       // 窗口关闭 / 无 renderer 时不影响导入
     }
   };
+}
+
+/**
+ * 题目笔记变化后立即镜像到桌面个人数据：
+ * - 所属历年试卷 JSON 内的 note 字段同步更新；
+ * - 错题/收藏/笔记三个集合 JSON 一起重建。
+ * 个人数据写入失败只记日志，绝不影响笔记本身保存。
+ */
+function syncPersonalAfterNote(targetId: string | undefined): void {
+  if (targetId === undefined || targetId === '') return;
+  const ctx = getDb();
+  try {
+    const paper = ctx.raw
+      .prepare('SELECT paper_id FROM paper_questions WHERE question_id = ? LIMIT 1')
+      .get(targetId) as { paper_id: string } | undefined;
+    if (paper !== undefined) syncPersonalPaper(ctx, paper.paper_id);
+  } catch (error) {
+    console.warn('[personal] note paper sync failed:', error);
+  }
+  schedulePersonalSync(ctx);
 }
 
 /**
@@ -116,7 +140,9 @@ export const contentHandlers: Partial<{
   },
 
   'ai:setConfig': (payload) => {
-    saveAiConfig(getDb(), payload);
+    const ctx = getDb();
+    saveAiConfig(ctx, payload);
+    scheduleUserDataExport(ctx, 1500, { collections: ['settings'] });
     return { ok: true };
   },
 
@@ -125,7 +151,9 @@ export const contentHandlers: Partial<{
     const summaries = moduleSummary(ctx, payload.days);
     const errors = errorDistribution(ctx, payload.days);
     const sessions = listSessions(ctx, 1, 10).items;
-    return diagnose(ctx, summaries, errors, sessions);
+    const result = await diagnose(ctx, summaries, errors, sessions);
+    scheduleUserDataExport(ctx, 1500, { collections: ['ai-analyses'] });
+    return result;
   },
 
   'ai:explainQuestion': async (payload) => {
@@ -147,7 +175,9 @@ export const contentHandlers: Partial<{
         : detail.records.find(isRealAttempt);
     const userAnswer = latest !== undefined ? latest.userAnswer : payload.userAnswer;
     const isCorrect = latest !== undefined ? latest.isCorrect : payload.isCorrect;
-    return explainQuestion(ctx, detail.question, userAnswer, isCorrect);
+    const result = await explainQuestion(ctx, detail.question, userAnswer, isCorrect);
+    scheduleUserDataExport(ctx, 1500, { collections: ['ai-analyses'] });
+    return result;
   },
 
   'ai:analysisHistory': (payload) => {
@@ -190,11 +220,27 @@ export const contentHandlers: Partial<{
   },
 
   'notes:save': (payload) => {
-    return { id: saveNote(getDb(), payload) };
+    const ctx = getDb();
+    const result = { id: saveNote(ctx, payload) };
+    if (payload.targetType === 'question') syncPersonalAfterNote(payload.targetId);
+    scheduleUserDataExport(ctx, 1500, { collections: ['notes'] });
+    return result;
   },
 
   'notes:delete': (payload) => {
-    return { deleted: deleteNotes(getDb(), payload.ids) };
+    const ctx = getDb();
+    const targetIds = ctx.raw
+      .prepare(
+        `SELECT DISTINCT target_id AS targetId FROM notes
+         WHERE target_type = 'question' AND id IN (${payload.ids.map(() => '?').join(',')})`
+      )
+      .all(...payload.ids) as Array<{ targetId: string | null }>;
+    const result = { deleted: deleteNotes(ctx, payload.ids) };
+    for (const row of targetIds) {
+      if (row.targetId !== null) syncPersonalAfterNote(row.targetId);
+    }
+    scheduleUserDataExport(ctx, 1500, { collections: ['notes'] });
+    return result;
   },
 
   'notes:export': async (payload) => {
@@ -232,14 +278,15 @@ export const contentHandlers: Partial<{
   /* ============================== 申论 ============================== */
 
   'essay:saveDraft': (payload) => {
-    return {
-      draftId: saveDraft(
-        getDb(),
-        payload.questionId,
-        payload.draftContent,
-        payload.selfAssessmentScore
-      )
-    };
+    const ctx = getDb();
+    const draftId = saveDraft(
+      ctx,
+      payload.questionId,
+      payload.draftContent,
+      payload.selfAssessmentScore
+    );
+    scheduleUserDataExport(ctx, 1500, { collections: ['essay-drafts'] });
+    return { draftId };
   },
 
   'essay:listDrafts': (payload) => {
@@ -261,7 +308,9 @@ export const contentHandlers: Partial<{
   },
 
   'essay:saveHighlights': (payload) => {
-    saveHighlights(getDb(), payload.questionId, payload.highlights);
+    const ctx = getDb();
+    saveHighlights(ctx, payload.questionId, payload.highlights);
+    scheduleUserDataExport(ctx, 1500, { collections: ['settings'] });
     return { ok: true };
   },
 
@@ -353,10 +402,9 @@ export const contentHandlers: Partial<{
     return { result, results };
   },
 
-  'shenlun:listPapers': () => ({ papers: listPackPapers('fenbi-shenlun') }),
+  'shenlun:listPapers': () => ({ papers: listShenlunSourcePapers(getDb()) }),
 
-  'shenlun:importPaper': (payload) =>
-    importPackPaperById(getDb(), 'fenbi-shenlun', payload.paperId),
+  'shenlun:importPaper': (payload) => importShenlunSourcePaper(getDb(), payload.paperId),
 
   'content:cancel': () => {
     requestContentCancel();

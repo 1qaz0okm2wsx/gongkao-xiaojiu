@@ -23,15 +23,14 @@ import type { ListQuestionsReq, QuestionDetailRes } from '@main/ipc/contract';
 import { QuestionEditor } from '@renderer/routes/QuestionEditor';
 import { ImportWizard } from '@renderer/routes/ImportWizard';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
-import { BankTabs } from '@renderer/components/bank/BankTabs';
 import { confirmDialog } from '@renderer/components/common/confirm';
 import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
 import { describeTrueFalseAnswer } from '@shared/text';
 import { FilePen, Pencil, Plus, Search, Trash2, TriangleAlert } from 'lucide-react';
 
 interface Filters {
-  /** topic=专题题库（排除历年试卷题）；paper=只看试卷题；all=全部 */
-  scope: 'topic' | 'paper' | 'all';
+  /** 题库管理只负责专项练习：始终排除历年试卷题 */
+  scope: 'topic';
   module: string;
   subModule: string;
   type: string;
@@ -83,7 +82,7 @@ function toListFilters(filters: Filters): ListQuestionsReq['filters'] {
   const difficulty =
     filters.difficulty !== '' ? Number.parseInt(filters.difficulty, 10) : undefined;
   return {
-    scope: filters.scope === 'all' ? undefined : filters.scope,
+    scope: 'topic',
     modules: filters.module !== '' ? [filters.module] : undefined,
     subModule: filters.subModule !== '' ? filters.subModule : undefined,
     types: filters.type !== '' ? [filters.type] : undefined,
@@ -97,7 +96,7 @@ function toListFilters(filters: Filters): ListQuestionsReq['filters'] {
   };
 }
 
-export function QuestionBankPage(): JSX.Element {
+export function QuestionBankPage({ embedded = false }: { embedded?: boolean } = {}): JSX.Element {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [page, setPage] = useState(1);
@@ -114,6 +113,8 @@ export function QuestionBankPage(): JSX.Element {
     return keyword !== null && keyword !== '' ? { ...EMPTY_FILTERS, keyword } : EMPTY_FILTERS;
   });
   const [tags, setTags] = useState<Tag[]>([]);
+  /** 专项题库各模块题量：只显示真正有题的模块，避免把申论等空模块堆在左侧 */
+  const [moduleTotals, setModuleTotals] = useState<Record<string, number>>({});
   const [tagError, setTagError] = useState<string | null>(null);
   const [detail, setDetail] = useState<QuestionDetailRes | null>(null);
   const [editing, setEditing] = useState<Question | null>(null);
@@ -190,6 +191,27 @@ export function QuestionBankPage(): JSX.Element {
         }
       } catch (e) {
         if (!cancelled) setTagError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 左侧模块列表只展示专项题库里真正有题的模块（按标准模块顺序）
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await invoke('analytics:subModuleCatalog', {});
+        if (cancelled) return;
+        const totals: Record<string, number> = {};
+        for (const row of res.rows) {
+          totals[row.module] = (totals[row.module] ?? 0) + Number(row.total ?? 0);
+        }
+        setModuleTotals(totals);
+      } catch {
+        if (!cancelled) setModuleTotals({});
       }
     })();
     return () => {
@@ -304,7 +326,6 @@ export function QuestionBankPage(): JSX.Element {
   };
 
   const hasFilters =
-    filters.scope !== 'topic' ||
     filters.module !== '' ||
     filters.subModule !== '' ||
     filters.type !== '' ||
@@ -327,8 +348,9 @@ export function QuestionBankPage(): JSX.Element {
     try {
       const res = await invoke('question:export', {
         format,
-        scope,
-        ...(scope === 'filtered' ? { filters: toListFilters(filters) } : {})
+        // 题库管理只负责专项练习：即使选「全部」也只导出非历年试卷题
+        scope: 'filtered',
+        filters: scope === 'all' ? { scope: 'topic' } : toListFilters(filters)
       });
       setExportNotice(
         res.savedPath === null ? '已取消导出' : `已导出 ${res.count} 题到 ${res.savedPath}`
@@ -341,9 +363,13 @@ export function QuestionBankPage(): JSX.Element {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {/* 「题库」一级页签：题目管理 / 地区题库 合并在一起 */}
-      <BankTabs active="questions" />
+    <div
+      className={
+        embedded
+          ? 'flex h-[560px] min-h-0 flex-col overflow-hidden rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800'
+          : 'flex h-full min-h-0 flex-col'
+      }
+    >
       <div className="flex min-h-0 flex-1">
       {/* 左侧模块树 */}
       <aside className="w-44 shrink-0 overflow-auto border-r border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-800">
@@ -359,20 +385,26 @@ export function QuestionBankPage(): JSX.Element {
         >
           全部模块
         </button>
-        {EXAM_MODULES.map((m) => (
+        {EXAM_MODULES.filter((m) => (moduleTotals[m] ?? 0) > 0).map((m) => (
           <button
             key={m}
             type="button"
             onClick={() => setFilters((f) => ({ ...f, module: m }))}
-            className={`w-full rounded px-2 py-1.5 text-left text-sm ${
+            className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-sm ${
               filters.module === m
                 ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
                 : 'hover:bg-slate-100 dark:hover:bg-slate-700'
             }`}
           >
-            {EXAM_MODULE_LABELS[m]}
+            <span>{EXAM_MODULE_LABELS[m]}</span>
+            <span className="text-[10px] text-slate-400">{moduleTotals[m]}</span>
           </button>
         ))}
+        {Object.keys(moduleTotals).length === 0 && (
+          <p className="px-2 py-1 text-[11px] leading-4 text-slate-400">
+            还没有专项题目。历年试卷的题目不在题库管理里，只按卷练习。
+          </p>
+        )}
         <div className="mt-3 border-t border-slate-200 px-2 pt-2 dark:border-slate-700">
           <button type="button" onClick={() => void scanDedupe()} className="btn-ghost w-full text-xs">
             <TriangleAlert size={14} /> 全库查重
@@ -384,40 +416,6 @@ export function QuestionBankPage(): JSX.Element {
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="space-y-2 border-b border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
           <div className="flex flex-wrap items-center gap-2">
-            <div
-              className="flex items-center gap-0.5 rounded-md bg-slate-100 p-0.5 dark:bg-slate-700"
-              role="group"
-              aria-label="题库范围"
-            >
-              {(
-                [
-                  ['topic', '专题题库'],
-                  ['all', '全部题目'],
-                  ['paper', '只看试卷题']
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={filters.scope === value}
-                  title={
-                    value === 'topic'
-                      ? '只显示不属于任何历年试卷的题目'
-                      : value === 'paper'
-                        ? '只显示属于历年试卷的题目'
-                        : '显示全部已入库题目（含历年试卷题）'
-                  }
-                  onClick={() => setFilters((f) => ({ ...f, scope: value }))}
-                  className={`rounded px-2.5 py-1 text-xs transition-colors ${
-                    filters.scope === value
-                      ? 'bg-white font-medium text-[#4775FE] shadow-sm dark:bg-slate-800 dark:text-blue-300'
-                      : 'text-slate-500 hover:text-slate-700 dark:text-slate-300 dark:hover:text-white'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
             <div className="relative">
               <Search size={14} className="absolute left-2 top-2.5 text-slate-400" />
               <input
@@ -502,11 +500,11 @@ export function QuestionBankPage(): JSX.Element {
                 }}
               >
                 <option value="">{exporting ? '导出中…' : '导出题库'}</option>
-                <option value="json:all">导出全库 JSON</option>
+                <option value="json:all">导出专项题库 JSON</option>
                 <option value="json:filtered" disabled={!hasFilters}>
                   导出当前筛选 JSON
                 </option>
-                <option value="csv:all">导出全库 CSV</option>
+                <option value="csv:all">导出专项题库 CSV</option>
                 <option value="csv:filtered" disabled={!hasFilters}>
                   导出当前筛选 CSV
                 </option>
@@ -534,12 +532,7 @@ export function QuestionBankPage(): JSX.Element {
           )}
           <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
             <span>
-              共 {total} 题
-              {filters.scope === 'topic'
-                ? '（专题题库，不含历年试卷）'
-                : filters.scope === 'paper'
-                  ? '（历年试卷题目）'
-                  : ''}
+              共 {total} 题（专项练习，不含历年试卷）
               {items.length < total ? ` · 已加载 ${items.length} 题，滚动到底自动加载` : ''}
             </span>
             <button
@@ -591,13 +584,9 @@ export function QuestionBankPage(): JSX.Element {
             <p className="py-10 text-center text-sm text-slate-500">
               {loadingMore
                 ? '加载中…'
-                : filters.scope === 'topic'
-                  ? '专题题库暂无题目。历年试卷的题目只在「历年试卷」中按卷练习，不计入专题题库。'
-                  : filters.scope === 'paper'
-                    ? '还没有历年试卷题目。到「历年试卷」打开一套卷后，题目会出现在这里。'
-                    : filters.tagId !== ''
-                      ? '当前标签下没有题目。试试切换标签或清空筛选。'
-                      : '没有符合条件的题目。试试「导入题目」批量导入 JSON / CSV 题库。'}
+                : filters.tagId !== ''
+                  ? '当前标签下没有专项题目。试试切换标签或清空筛选。'
+                  : '专项练习题库暂无题目。历年试卷的题目只在「历年试卷」中按卷练习，不计入这里。'}
             </p>
           ) : (
             <Virtuoso

@@ -46,6 +46,12 @@ interface KnowledgeTreeProps {
   rows?: SubModuleCatalogRow[] | undefined;
   /** 数量模式数据（与 rows 二选一）：只传入有题的考点 */
   counts?: KnowledgeCountRow[] | undefined;
+  /** 固定展示的模块与顺序：即使题库为 0 也显示这些模块（首页专项练习用） */
+  modules?: readonly ExamModule[] | undefined;
+  /** 每个模块顶部显示「全部」行（大模块/大考点练习入口） */
+  showModuleAll?: boolean;
+  /** 首页专用的模块显示名（申论去掉「申论·」前缀） */
+  labels?: Partial<Record<ExamModule, string>> | undefined;
   /** 默认全部收起 */
   defaultCollapsed?: boolean;
   /** 行尾是否显示掌握状态标签（仅进度模式） */
@@ -106,6 +112,9 @@ function toCountRows(counts: KnowledgeCountRow[]): TreeRow[] {
 export function KnowledgeTree({
   rows,
   counts,
+  modules: fixedModules,
+  showModuleAll = false,
+  labels,
   defaultCollapsed = false,
   showStatus = false,
   actionLabel = '去练习',
@@ -116,11 +125,25 @@ export function KnowledgeTree({
   const countMode = counts !== undefined;
   const source: TreeRow[] = countMode ? toCountRows(counts ?? []) : toTreeRows(rows ?? []);
 
-  // 按模块聚合（保持后端给出的模块顺序）
+  // 按模块聚合（保持后端给出的模块顺序；fixedModules 提供固定模块与顺序）
   const modules = useMemo<ModuleNode[]>(() => {
-    const order: ExamModule[] = [];
+    const order: ExamModule[] = fixedModules !== undefined ? [...fixedModules] : [];
     const map = new Map<ExamModule, ModuleNode>();
+    if (fixedModules !== undefined) {
+      for (const module of fixedModules) {
+        map.set(module, {
+          module,
+          rows: [],
+          total: 0,
+          answered: 0,
+          judged: 0,
+          correct: 0,
+          count: 0
+        });
+      }
+    }
     for (const r of source) {
+      if (fixedModules !== undefined && !fixedModules.includes(r.module)) continue;
       let node = map.get(r.module);
       if (node === undefined) {
         node = { module: r.module, rows: [], total: 0, answered: 0, judged: 0, correct: 0, count: 0 };
@@ -143,7 +166,7 @@ export function KnowledgeTree({
       });
     }
     return order.map((m) => map.get(m)).filter((n): n is ModuleNode => n !== undefined);
-  }, [source, countMode]);
+  }, [source, countMode, fixedModules]);
 
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
     () => new Set(defaultCollapsed ? modules.map((m) => m.module) : [])
@@ -190,21 +213,26 @@ export function KnowledgeTree({
                   <ChevronRight size={14} className="shrink-0 text-[#4775FE]" />
                 )}
                 <span className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
-                  {EXAM_MODULE_LABELS[m.module] ?? m.module}
+                  {labels?.[m.module] ?? EXAM_MODULE_LABELS[m.module] ?? m.module}
                 </span>
               </button>
-              <span className="w-28 shrink-0 text-center text-xs text-slate-500 tabular-nums">
-                {valueText(m)}
-                {!countMode && showStatus && <span className={`ml-2 font-medium ${acc.cls}`}>{acc.text}</span>}
-              </span>
-              <button
-                type="button"
-                className={actionCls}
-                onClick={() => onPractice({ module: m.module, subModule: null })}
-              >
-                {actionLabel}
-                {actionSuffix}
-              </button>
+              {!showModuleAll && (
+                <span className="w-28 shrink-0 text-center text-xs text-slate-500 tabular-nums">
+                  {valueText(m)}
+                  {!countMode && showStatus && <span className={`ml-2 font-medium ${acc.cls}`}>{acc.text}</span>}
+                </span>
+              )}
+              {!showModuleAll && (
+                <button
+                  type="button"
+                  className={actionCls}
+                  onClick={() => onPractice({ module: m.module, subModule: null })}
+                >
+                  {actionLabel}
+                  {actionSuffix}
+                </button>
+              )}
+              {showModuleAll && <span className="w-20 shrink-0" />}
             </div>
 
             {/* 二级：知识点行 */}
@@ -214,6 +242,26 @@ export function KnowledgeTree({
                   roomy ? 'divide-y divide-slate-100 dark:divide-slate-700/60' : ''
                 }`}
               >
+                {showModuleAll && (
+                  <li className={`flex items-center gap-2 ${roomy ? 'py-2.5' : 'py-1.5'}`}>
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-slate-700 dark:text-slate-200">
+                      全部
+                    </span>
+                    <span className="w-28 shrink-0 text-center text-xs text-slate-500 tabular-nums">
+                      {valueText(m)}
+                      {!countMode && showStatus && <span className={`ml-2 ${acc.cls}`}>{acc.text}</span>}
+                    </span>
+                    <button
+                      type="button"
+                      className={`${actionCls} disabled:cursor-not-allowed disabled:opacity-40`}
+                      disabled={countMode && m.count === 0}
+                      onClick={() => onPractice({ module: m.module, subModule: null })}
+                    >
+                      {actionLabel}
+                      {actionSuffix}
+                    </button>
+                  </li>
+                )}
                 {m.rows.map((r) => {
                   const status = STATUS_LABEL[r.status ?? 'unpracticed'];
                   const rowAcc = accuracyText(r);

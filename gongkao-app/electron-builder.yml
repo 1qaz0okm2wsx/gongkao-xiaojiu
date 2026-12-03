@@ -14,11 +14,11 @@ files:
   # better-sqlite3 的 Node ABI 副本只给 Vitest 用（见 scripts/native-setup.mjs），应用内不需要
   - "!node_modules/better-sqlite3/build/Release/node/**"
 
-# 题库内容包随安装包分发（安装后首次启动自动校验并导入）
+# 题库内容包随安装包分发（数据库损坏恢复时使用；普通启动不自动导入）
 extraResources:
   # 只分发真实题库内容包；starter 仅用于开发/测试，不进安装包。
   # 内容包由题库派生，存放于 历年试卷/题库/.build/发布包；安装包内仍叫 content-packs。
-  # 36 套国考行测真题（2008–2026，3280 道去重题 + 36 份原卷 PDF + 内嵌图片）。
+  # 39 套国考行测真题（2008–2027，3491 道去重题 + 39 份原卷 PDF + 内嵌图片）。
   - from: 历年试卷/题库/.build/发布包/fenbi-real-papers
     to: content-packs/fenbi-real-papers
   # 全部年份申论真题/小模考（1652 套，5968 道去重主观题 + 参考答案/解析 + 内嵌图片）。

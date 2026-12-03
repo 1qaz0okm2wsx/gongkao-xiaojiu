@@ -20,12 +20,12 @@ import {
   Settings as SettingsIcon
 } from 'lucide-react';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
-import { invoke } from '@renderer/lib/ipc';
-import { KV_KEY_AUTO_IMPORT_BUNDLED } from '@shared/constants';
+import { invoke, onEvent } from '@renderer/lib/ipc';
 import { useContentProgress } from '@renderer/lib/useContentProgress';
 import { ContentVersionContext } from '@renderer/lib/contentRefresh';
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary';
 import { ConfirmHost } from '@renderer/components/common/ConfirmHost';
+import { StartupStatus } from '@renderer/components/StartupStatus';
 import {
   BackgroundImportStatus,
   type BackgroundImportState
@@ -56,10 +56,11 @@ import type { RecoveryStatus } from '@shared/types';
  * - error：无法连接主进程（非数据库问题，可重试或仍要进入）
  */
 type Boot =
-  | { state: 'checking' }
   | { state: 'healthy' }
   | { state: 'unhealthy'; status: RecoveryStatus }
   | { state: 'error'; message: string };
+
+type StartupState = 'preparing' | 'ready' | 'failed';
 
 /** 把未知异常收窄成可展示的提示（只取 message，不展示原始堆栈）。 */
 function describeError(error: unknown): string {
@@ -183,7 +184,7 @@ function Layout(): JSX.Element {
   const submitSearch = (e: FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
     const kw = searchKw.trim();
-    navigate(kw === '' ? '/questions' : `/questions?keyword=${encodeURIComponent(kw)}`);
+    navigate(kw === '' ? '/papers' : `/papers?keyword=${encodeURIComponent(kw)}`);
   };
 
   return (
@@ -233,8 +234,8 @@ function Layout(): JSX.Element {
             />
             <input
               className="input h-9 w-56 pl-8"
-              placeholder="搜索试题关键字"
-              aria-label="搜索试题关键字"
+              placeholder="搜索试卷名称"
+              aria-label="搜索试卷名称"
               maxLength={200}
               value={searchKw}
               onChange={(e) => setSearchKw(e.target.value)}
@@ -272,7 +273,11 @@ function Layout(): JSX.Element {
 }
 
 export function App(): JSX.Element {
-  const [boot, setBoot] = useState<Boot>({ state: 'checking' });
+  // 乐观进入应用：数据库健康检查/个人数据缓存准备都在后台运行，不用整页挡住首页。
+  const [boot, setBoot] = useState<Boot>({ state: 'healthy' });
+  const [startup, setStartup] = useState<{ state: StartupState; detail?: string }>({
+    state: 'preparing'
+  });
   const [attempt, setAttempt] = useState(0);
   const [importState, setImportState] = useState<BackgroundImportState>({
     phase: 'idle',
@@ -283,6 +288,8 @@ export function App(): JSX.Element {
   const progress = useContentProgress();
   const importRunningRef = useRef(false);
   const lastStatusRef = useRef<RecoveryStatus | null>(null);
+  /** 用户在恢复页点“重新检测”时，允许续跑上次被取消/中断的内置题库导入。 */
+  const resumeBundledAfterRetryRef = useRef(false);
 
   /** 后台导入内置题库：不阻塞界面，右上角显示进度，完成后响铃并刷新当前页。 */
   const runBundledImport = useCallback(async (status: RecoveryStatus): Promise<void> => {
@@ -331,41 +338,47 @@ export function App(): JSX.Element {
     }
   }, []);
 
-  // 启动门禁：只检查数据库是否可用；内置内容包改为后台导入，不再整页挡住应用。
+  // 启动门禁：只检查数据库是否可用；个人数据缓存初始化在后台完成。
+  // 正常情况从不切换成全屏 loading；只有真的损坏才显示恢复页。
   useEffect(() => {
     let cancelled = false;
 
     const check = async (): Promise<void> => {
-      setBoot({ state: 'checking' });
-
       let status: RecoveryStatus;
       try {
+        // content:status 内部会等主进程的 dataReadyPromise；期间界面已可点击。
         const res = await invoke('content:status', {});
         if (cancelled) return;
         status = res.status;
       } catch (error) {
-        if (!cancelled) setBoot({ state: 'error', message: describeError(error) });
+        if (!cancelled) {
+          setStartup({ state: 'ready' });
+          setBoot({ state: 'error', message: describeError(error) });
+        }
         return;
       }
 
       if (!status.healthy) {
-        if (!cancelled) setBoot({ state: 'unhealthy', status });
+        if (!cancelled) {
+          setStartup({ state: 'ready' });
+          setBoot({ state: 'unhealthy', status });
+        }
         return;
       }
 
       lastStatusRef.current = status;
-      if (!cancelled) setBoot({ state: 'healthy' });
-      // 「启动时自动导入内置题库」缺省关闭：用户要求专题题库与历年试卷分开，
-      // 不再在启动时把整套试卷题目自动灌进题库。需要时可在设置 → 内容包手动开启/导入。
-      let autoImportBundled = false;
-      try {
-        const pref = await invoke('settings:get', { key: KV_KEY_AUTO_IMPORT_BUNDLED });
-        autoImportBundled = pref.value === '1';
-      } catch {
-        // 读取失败保持关闭，绝不因为偏好读取错误而自动写库
+      if (!cancelled) {
+        setBoot({ state: 'healthy' });
+        setStartup((prev) => (prev.state === 'failed' ? prev : { state: 'ready' }));
       }
-      if (!cancelled && autoImportBundled && needsBundledImport(status)) {
+      // 题库真源是源 JSON：数据库只是按需缓存。普通启动绝不自动导入内容包，
+      // 也不再读取旧版 ui.autoImportBundled 偏好（旧值 '1' 不应继续触发导入）。
+      // 只有恢复页“重新检测”这种显式恢复动作，才续跑被取消/中断的内置题库导入。
+      if (!cancelled && resumeBundledAfterRetryRef.current && needsBundledImport(status)) {
+        resumeBundledAfterRetryRef.current = false;
         void runBundledImport(status);
+      } else {
+        resumeBundledAfterRetryRef.current = false;
       }
     };
 
@@ -375,7 +388,23 @@ export function App(): JSX.Element {
     };
   }, [attempt, runBundledImport]);
 
-  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  // 主进程个人数据缓存初始化完成：右上角提示收起；失败时保留错误提示。
+  useEffect(() => {
+    const off = onEvent('app:dataReady', (payload) => {
+      if (payload.action === 'failed' || payload.action === 'conflict') {
+        setStartup({ state: 'failed', detail: payload.detail ?? '个人数据同步失败' });
+      } else {
+        setStartup({ state: 'ready' });
+      }
+      setContentVersion((v) => v + 1);
+    });
+    return off;
+  }, []);
+
+  const retry = useCallback(() => {
+    resumeBundledAfterRetryRef.current = true;
+    setAttempt((n) => n + 1);
+  }, []);
   // 非数据库问题或内置题库导入失败时，允许用户跳过门禁继续使用，避免被锁死。
   const enterAnyway = useCallback(() => setBoot({ state: 'healthy' }), []);
   const retryImport = useCallback(() => {
@@ -386,19 +415,6 @@ export function App(): JSX.Element {
     () => setImportState({ phase: 'idle', status: null }),
     []
   );
-
-  if (boot.state === 'checking') {
-    return (
-      <BootShell
-        title="正在检查数据库…"
-        description="请稍候，应用正在校验本地数据库是否可用。"
-      >
-        <div className="mx-auto h-1.5 w-40 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
-          <div className="h-full w-1/2 animate-pulse rounded-full bg-[#4775FE]" />
-        </div>
-      </BootShell>
-    );
-  }
 
   if (boot.state === 'error') {
     return (
@@ -460,6 +476,11 @@ export function App(): JSX.Element {
             }
           />
         </Routes>
+        <StartupStatus
+          state={startup.state}
+          detail={startup.detail}
+          onDismiss={() => setStartup({ state: 'ready' })}
+        />
         <BackgroundImportStatus
           state={importState}
           progress={progress}

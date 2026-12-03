@@ -20,7 +20,6 @@ import { invoke } from '@renderer/lib/ipc';
 import { useSourceProgress } from '@renderer/lib/useSourceProgress';
 import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
 import { confirmDialog } from '@renderer/components/common/confirm';
-import { BankTabs } from '@renderer/components/bank/BankTabs';
 import type {
   SourceAuditResult,
   SourceImportResult,
@@ -285,7 +284,6 @@ export function SourceLibraryPage(): JSX.Element {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <BankTabs active="source" />
       <div className="min-h-0 flex-1 overflow-auto">
       <div className="mx-auto max-w-6xl space-y-4 p-6">
       <header className="flex flex-wrap items-start justify-between gap-3">

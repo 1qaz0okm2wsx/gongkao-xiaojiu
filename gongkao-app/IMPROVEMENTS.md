@@ -38,6 +38,12 @@
 - [ ] `moduleSummary` 的 module 聚合仍走 answer_records 全量 JOIN（`GROUP BY` 已在 SQL 侧，但扫描量随作答数线性增长）；10 万+ 可考虑日粒度汇总表。
 ## 已修复（保留记录）
 
+- [x] **2026-12-02 最终交付：UI 去重 + 按卷成绩计算 + 桌面安装包**：移除首页重复的练习历史 / 预测分 / 错题 / 笔记 / 收藏栏；「地区题库 / 题目管理」从导航移除（仅保留隐藏兼容路由），设置页移除内容包 / 仓库导入面板，试卷页与空状态不再出现导入文案；新增 `scoring.ts` + `analytics:sessionScore`，行测按章节 `presetScore ÷ 章节题量`、申论按题干声明分值折算 100 分制、无卷面按模块权重折算 100 分制（行测/申论统一 100 分卷），结果页与分析页共用；直接双击 `win-unpacked` exe 也能从 exe 目录逐级向上找到源题库；清理默认配置中的 E2E 假数据（备份在 `.cache/fake-data-backup-20261202-154624`）；`GONGKAO_USER_DATA_DIR` 创建失败不再弹崩溃框。最终验证：`npm test` 315 通过 / 46 文件（2 skipped）、`verify:package` 12/12、`verify:packaged-main` 21/21、`verify:live` **44/44**（对打包 exe，cwd=win-unpacked，等价直接双击）、`verify:ui` 26/26、`verify:all-buttons` 15 页全过、pageerror 0。
+
+- [x] **2026-12-02 方案 A：JSON 真源 + SQLite 可重建缓存 + 关闭保存**：`user-data/` 保存 sessions/answers/notes/flags/settings/goals/drills/essays/stats/ai/manual-questions/tags + manifest；SQLite 只做缓存；删除 DB 可重建。答题不再每题重写 JSON；真题卷延期判分（未交卷不显示对错/不进错题）；关闭 X 先最小化、导出+sha256 校验、弹「保存完成」才允许退出。验证：`npm test` 302 通过、`verify:ui` 26/26，删库重建 6 场/13 条作答实测通过。
+
+- [x] **2026-12-02 个人数据 JSON + 一题一笔记 + 首页专题树**：启动即在 Windows 桌面创建 `gongkao-xiaojiu`（行测/申论/错题/收藏/笔记/练习历史），试卷、错题、收藏、笔记、练习历史全部镜像为 JSON；schema v9 清理重复笔记并加 `notes_question_target_uq` 唯一索引，`saveNote` 无 id 也 upsert；练习历史只显示真正作答的场次；首页专题树固定行测 6/申论 5 模块、多级考点可点（0 题提示「暂无专项题目」）、展开状态持久化；快速练习固定历年试卷 + 单模块。验证：`npm test` 301 通过。
+
 - [x] **2026-11-27 0.3.0-test.1 发布前验证**：`tests/contentPack.test.ts` 用 `cpSync(recursive)` 复制 starter 内容包时，本机 Vitest worker 直接退出，导致 8 个用例整体未执行；改为逐文件 `copyFileSync` 的 `copyDirSync` 后 33/33 文件、242/242 用例全通过，typecheck / lint / build 同时全绿。
 - [x] **2026-11-27 晚 真实题库内容包 + 损坏恢复 + GitHub 私有仓库**：内置 36 套国考行测真题（3,280 道去重题；省考 765 套源数据另存）
   （粉笔报告页 UIA 导出，答案与解析交叉校验，缺图题跳过，绝不猜题）；首启幂等导入、损坏库隔离恢复页

@@ -34,6 +34,7 @@ import {
 import type { DbContext } from '@main/db/client';
 import { ATTEMPTED_SQL, queryAll, queryOne } from '@main/db/sql';
 import { mulberry32, seededShuffle } from './random';
+import { scoreSession } from './scoring';
 
 /* ============================== 纯函数（可单测） ============================== */
 
@@ -358,10 +359,10 @@ export function overviewStats(ctx: DbContext): OverviewStats {
     ctx.raw,
     `SELECT COUNT(*) AS c FROM questions q WHERE ${TOPIC_QUESTION_SQL}`
   );
-  // 背题会话不参与「练习场次」统计（背题只浏览、不判分，计入会让首页/趋势失真）
+  // 背题会话不参与「练习场次」统计；组卷后一题未答的空白场次也不计入。
   const sCount = queryOne<CountRow>(
     ctx.raw,
-    'SELECT COUNT(*) AS c FROM practice_sessions WHERE study_mode = 0'
+    'SELECT COUNT(*) AS c FROM practice_sessions WHERE study_mode = 0 AND answered_count > 0'
   );
   // 总作答包含主观题；正确率只以有客观判分的记录为分母，避免申论把分数拉低。
   const aAgg = queryOne<SumRow>(
@@ -458,6 +459,9 @@ interface SourceSessionRow {
   judged: number;
   finished: number | null;
   started: number;
+  totalQuestions: number;
+  byType: string | null;
+  byModule: string | null;
 }
 
 /**
@@ -470,6 +474,9 @@ export function paperSources(ctx: DbContext): PaperSourceSummary[] {
     ctx.raw,
     `SELECT id, json_extract(paper_config, '$.config.source') AS source,
             answered_count AS answered, correct_count AS correct,
+            total_questions AS totalQuestions,
+            json_extract(paper_config, '$.config.byType') AS byType,
+            json_extract(paper_config, '$.config.byModule') AS byModule,
             (SELECT COUNT(*) FROM answer_records ar
               WHERE ar.session_id = practice_sessions.id AND ar.is_correct IS NOT NULL) AS judged,
             finished_at AS finished, started_at AS started
@@ -485,23 +492,33 @@ export function paperSources(ctx: DbContext): PaperSourceSummary[] {
     sessionsBySource.set(row.source, list);
   }
 
-  function sessionStats(source: string): {
+  function sessionStats(source: string, paperQuestionCount: number): {
     attempts: number;
     finishedAttempts: number;
     bestScore: number | null;
     lastSessionId: string | null;
     lastFinished: boolean;
   } {
-    const sessions = (sessionsBySource.get(source) ?? []).sort((a, b) => b.started - a.started);
+    // 空白会话不算一次练习；局部抽取（按题型/按模块）也不冒充整套试卷完成。
+    const sessions = (sessionsBySource.get(source) ?? [])
+      .filter((session) => session.answered > 0)
+      .sort((a, b) => b.started - a.started);
     const latest = sessions[0];
     let best: number | null = null;
     let finishedAttempts = 0;
     for (const session of sessions) {
       if (session.finished === null) continue;
+      const fullPaper =
+        session.byType === null &&
+        session.byModule === null &&
+        (paperQuestionCount <= 0 || session.totalQuestions >= paperQuestionCount);
+      if (!fullPaper) continue;
       finishedAttempts += 1;
-      // 得分只按客观判分题计算；纯主观（申论）场次不产生 0 分拉低最高分
+      // 得分只按客观判分题计算；纯主观（申论）场次不产生 0 分拉低最高分。
+      // 优先使用按卷面章节/题干声明分计算的成绩，避免不同题量/模块被统一成正确率。
       if (session.judged <= 0) continue;
-      const score = sessionScore(session.correct, session.judged);
+      const detailed = scoreSession(ctx, session.id);
+      const score = detailed?.percent ?? sessionScore(session.correct, session.judged);
       best = best === null ? score : Math.max(best, score);
     }
     return {
@@ -530,6 +547,7 @@ export function paperSources(ctx: DbContext): PaperSourceSummary[] {
     `SELECT id, source, year, region, exam_type, variant, difficulty, question_count,
             image_question_count, chapters, pdf_file
      FROM papers
+     WHERE id NOT LIKE 'fenbi-compose-%'
      ORDER BY year DESC, source ASC`
   );
 
@@ -584,7 +602,7 @@ export function paperSources(ctx: DbContext): PaperSourceSummary[] {
         pdfFile: row.pdf_file,
         avgDifficulty: row.difficulty,
         moduleCounts: modulesByPaper.get(row.id) ?? {},
-        ...sessionStats(row.source)
+        ...sessionStats(row.source, row.question_count)
       });
     }
   }
@@ -628,7 +646,7 @@ export function paperSources(ctx: DbContext): PaperSourceSummary[] {
       pdfFile: null,
       avgDifficulty: difficulty,
       moduleCounts: modulesBySource.get(row.source) ?? {},
-      ...sessionStats(row.source)
+      ...sessionStats(row.source, row.question_count)
     });
   }
   // 新包试卷与用户手工导入的 source 统一按年份倒序排列，避免自定义试卷被挤到最后一页。
@@ -671,20 +689,29 @@ export function knowledgeWhereSql(kind: KnowledgeKind, alias: string, filter?: K
 
   if (kind === 'wrong') {
     const autoRemove = filter?.wrongAutoRemove !== false; // 默认 true
-    if (!autoRemove) {
-      // 关闭自动移除：曾经错过即算错题（任何一条 is_correct=0 记录，按时间过滤）
-      return `EXISTS (
-        SELECT 1 FROM answer_records ar
-        WHERE ar.question_id = ${alias}.id AND ar.is_correct = 0${timeCond('ar.answered_at')}
-      )`;
-    }
-    // 开启自动移除（默认）：每题最近一次作答仍错；时间过滤作用于最近一次记录。
-    // 走 question_latest_outcome 物化表（PK 查找 + (is_correct, answered_at) 索引），
-    // 不再对 answer_records 做 ROW_NUMBER 全表扫描。
-    return `${alias}.id IN (
-      SELECT qlo.question_id FROM question_latest_outcome qlo
-      WHERE qlo.is_correct = 0${timeCond('qlo.answered_at')}
+    const base = !autoRemove
+      ? // 关闭自动移除：曾经错过即算错题（任何一条 is_correct=0 记录，按时间过滤）
+        `EXISTS (
+          SELECT 1 FROM answer_records ar
+          WHERE ar.question_id = ${alias}.id AND ar.is_correct = 0${timeCond('ar.answered_at')}
+        )`
+      : // 开启自动移除（默认）：每题最近一次作答仍错；时间过滤作用于最近一次记录。
+        // 走 question_latest_outcome 物化表（PK 查找 + (is_correct, answered_at) 索引），
+        // 不再对 answer_records 做 ROW_NUMBER 全表扫描。
+        `${alias}.id IN (
+          SELECT qlo.question_id FROM question_latest_outcome qlo
+          WHERE qlo.is_correct = 0${timeCond('qlo.answered_at')}
+        )`;
+    // 逐题覆盖：错题训练答对后用户选择「保留」→ kept；选择「移出」→ removed。
+    const kept = `EXISTS (
+      SELECT 1 FROM wrong_book_overrides wbo
+      WHERE wbo.question_id = ${alias}.id AND wbo.state = 'kept'${timeCond('wbo.updated_at')}
     )`;
+    const removed = `EXISTS (
+      SELECT 1 FROM wrong_book_overrides wbo
+      WHERE wbo.question_id = ${alias}.id AND wbo.state = 'removed'
+    )`;
+    return `((${base}) OR ${kept}) AND NOT ${removed}`;
   }
   if (kind === 'favorite') {
     return `${alias}.id IN (
@@ -881,7 +908,8 @@ export function scoreDistribution(ctx: DbContext, sessionId?: string): ScoreDist
   let best: number | null = null;
   let current: number | null = null;
   for (const r of rows) {
-    const score = sessionScore(r.correct, r.judged);
+    const detailed = scoreSession(ctx, r.id);
+    const score = detailed?.percent ?? sessionScore(r.correct, r.judged);
     const idx = Math.min(9, Math.floor(score / 10));
     const bucket = buckets[idx];
     if (bucket !== undefined) bucket.count += 1;

@@ -22,7 +22,7 @@ const APP_ROOT = join(REPO_ROOT, 'gongkao-app');
 const WEB = join(APP_ROOT, 'out', 'renderer');
 const OUT = join(REPO_ROOT, 'tools', 'shots', 'all-buttons');
 mkdirSync(OUT, { recursive: true });
-const PORT = 9129;
+const PORT = 0;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -47,6 +47,7 @@ const server = http.createServer((req, res) => {
   createReadStream(file).pipe(res);
 });
 await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
+const ACTUAL_PORT = server.address().port;
 
 /* ============================== 全契约模拟数据 ============================== */
 
@@ -302,8 +303,8 @@ const MOCK = `
         case 'db:backup': return { savedPath: 'C:/tmp/gongkao-backup.db' };
         case 'db:restore': return { restored: false, dbPath: null };
         case 'app:openDataDir': return { ok: true };
-        case 'app:info': return { info: { version: '0.6.0', dbPath: 'C:/Users/me/AppData/Roaming/公考小究/gongkao.db', ftsAvailable: true, platform: 'win32', userDataPath: 'C:/Users/me/AppData/Roaming/公考小究' } };
-        case 'dialog:openFile': return { path: 'C:/tmp/questions.json', content: null };
+        case 'app:info': return { info: { version: '0.7.0', dbPath: 'C:/Users/me/AppData/Roaming/公考小究/gongkao.db', ftsAvailable: true, platform: 'win32', userDataPath: 'C:/Users/me/AppData/Roaming/公考小究', personalDataPath: 'C:/Users/me/Desktop/gongkao-xiaojiu' } };
+        case 'dialog:openFile': return { path: 'C:/tmp/questions.json', content: null, fileToken: 'e2e-fixture' };
         case 'import:parseFile': return { format: 'json', rows: questionList.slice(0, 2).map((x) => ({ type: x.type, stem: x.stem, module: x.module })), totalCount: 5, stagingToken: 'stage-1', csvColumns: [], suggestedMapping: null, parseErrors: [] };
         case 'import:remapCsv': return { format: 'csv', rows: [], totalCount: 5, stagingToken: 'stage-1', csvColumns: ['题干', '答案'], suggestedMapping: { '题干': 'stem', '答案': 'correct_answer' }, parseErrors: [] };
         case 'import:execute': return { imported: 5, skipped: 0, overwritten: 0, kept: 0, failed: [] };
@@ -365,7 +366,7 @@ page.on('dialog', (dialog) => {
   void dialog.accept().catch(() => undefined);
 });
 
-const BASE = `http://127.0.0.1:${PORT}/index.html`;
+const BASE = `http://127.0.0.1:${ACTUAL_PORT}/index.html`;
 
 /**
  * 展开页面里所有可折叠节点（aria-expanded=false）。
@@ -387,8 +388,8 @@ async function expandCollapsed() {
 }
 
 async function goto(hash) {
-  await page.goto(BASE, { waitUntil: 'domcontentloaded' });
-  await page.goto(`${BASE}${hash}`, { waitUntil: 'networkidle' });
+  await page.goto(BASE, { waitUntil: 'load' });
+  await page.goto(`${BASE}${hash}`, { waitUntil: 'load' });
   await page.waitForSelector('#root > *', { timeout: 10000 }).catch(() => undefined);
   const actual = await page.evaluate(() => location.hash);
   if (!actual.startsWith(hash)) {
@@ -438,7 +439,7 @@ async function clickControl(seq) {
   const beforeExpanded = await locator.getAttribute('aria-expanded').catch(() => null);
   let method = 'mouse';
   try {
-    await locator.click({ timeout: 2500 });
+    await locator.click({ timeout: 800 });
   } catch {
     try {
       await locator.evaluate((el) => el.click());
@@ -489,6 +490,7 @@ const routeReports = [];
 
 for (const [hash, label] of ROUTES) {
   currentRoute = label;
+  console.log(`[all-buttons] 开始 ${label}`);
   await goto(hash);
   await page.screenshot({ path: join(OUT, `${label}-start.png`) });
 
@@ -496,7 +498,9 @@ for (const [hash, label] of ROUTES) {
   const clickLog = [];
   let steps = 0;
   let navigations = 0;
-  const MAX_STEPS = 220;
+  // 首页的多级考点树有 600+ 个节点（每个模块/考点都有展开与「去练习」），
+  // 固定 220 步会漏掉后半棵树的控件；首页给更高预算，其它页面保持 220。
+  const MAX_STEPS = label === 'home' ? 1200 : 220;
 
   /** 状态式探索：每次只点一个「还没点过」的可见控件，直到本状态没有新控件。 */
   async function sweep(budget) {
@@ -520,7 +524,7 @@ for (const [hash, label] of ROUTES) {
       const beforeHash = await page.evaluate(() => location.hash);
       const beforeText = await page.evaluate(() => document.body.innerText.length);
       const method = await clickControl(target.seq);
-      await page.waitForTimeout(260);
+      await page.waitForTimeout(120);
       const afterHash = await page.evaluate(() => location.hash);
       const afterText = await page.evaluate(() => document.body.innerText.length);
       clickLog.push({
@@ -531,6 +535,9 @@ for (const [hash, label] of ROUTES) {
       });
       localSteps += 1;
       steps += 1;
+      if (steps % 25 === 0) {
+        console.log(`[all-buttons] ${label} 已点击 ${steps} 次，当前：${target.key.slice(0, 60)}`);
+      }
 
       // 点击导致离开本页（如「开始练习」「返回首页」「结束背题」）：回到基准页继续审计
       if (!afterHash.startsWith(hash)) {

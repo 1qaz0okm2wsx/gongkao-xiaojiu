@@ -115,6 +115,7 @@ writeFileSync(
 const path = require('node:path');
 const fs = require('node:fs');
 const Module = require('node:module');
+const { pathToFileURL } = require('node:url');
 
 // ---- 最小 electron 桩：只实现 main bundle 真正用到的 API ----
 const handlers = new Map();
@@ -137,6 +138,12 @@ const fakeIpcMain = {
   removeHandler(channel) { handlers.delete(channel); }
 };
 const fakeWebContents = { send() {}, isDestroyed() { return false; }, setWindowOpenHandler() {} };
+// 主进程会对 IPC 来源做白名单校验（必须是主窗口主 frame 且来自 out/renderer）。
+// 这里的桩要模拟同样的 senderFrame，否则所有 handler 都会以「来源不受信任」拒绝。
+const fakeFrame = {
+  url: pathToFileURL(path.join(path.dirname(process.env.PKG_MAIN), '..', 'renderer', 'index.html')).href
+};
+fakeWebContents.mainFrame = fakeFrame;
 class FakeBrowserWindow {
   constructor() {
     // main bundle 在 createWindow 里会访问 win.webContents.setWindowOpenHandler(...)
@@ -194,10 +201,12 @@ Module._load = function (request, parent, isMain) {
   console.log('CHANNELS ' + channels.join(','));
 
   // ---- 端到端：直接调用 handler，等价于渲染层 invoke ----
+  let lastCall = '(none)';
   const call = async (ch, payload) => {
     const fn = handlers.get(ch);
     if (!fn) throw new Error('missing handler: ' + ch);
-    return await fn({ sender: fakeWebContents }, payload);
+    lastCall = ch;
+    return await fn({ sender: fakeWebContents, senderFrame: fakeFrame }, payload);
   };
 
   const out = {};
@@ -206,6 +215,11 @@ Module._load = function (request, parent, isMain) {
     const status = await call('content:status', {});
     out.bundledPackId = status.status.bundledPack?.packId ?? null;
     out.bundledQuestionCount = status.status.bundledPack?.questionCount ?? 0;
+    out.bundledPacks = (status.status.bundledPacks ?? []).map((pack) => ({
+      packId: pack.packId,
+      questionCount: pack.questionCount
+    }));
+    out.bundledPackTotal = out.bundledPacks.reduce((sum, pack) => sum + pack.questionCount, 0);
     out.dbHealthy = status.status.healthy === true;
 
     const ensure = await call('content:ensureBundled', {});
@@ -270,21 +284,25 @@ Module._load = function (request, parent, isMain) {
     out.isCorrect = ans.isCorrect;
     const fin = await call('session:finish', { sessionId: sess.sessionId });
     out.answered = fin.answeredCount;
+    const sessionScore = await call('analytics:sessionScore', { sessionId: sess.sessionId });
+    out.scorePercent = sessionScore.percent;
+    out.scoreMethod = sessionScore.method;
+    out.scoreRaw = [sessionScore.rawEarned, sessionScore.rawMax];
 
-    // 背题模式：saveAnswer 必须是 no-op（不产生作答记录），finish 不写统计快照
-    const study = await call('session:start', {
-      mode: 'paper', title: '打包背题验证', questionIds: [saved.id], studyMode: true
+    // 旧 studyMode 字段必须被忽略：新版本统一按做题处理，不再有背题 no-op。
+    const legacy = await call('session:start', {
+      mode: 'paper', title: '旧背题字段忽略验证', questionIds: [saved.id], studyMode: true
     });
-    const studyAns = await call('session:saveAnswer', {
-      sessionId: study.sessionId, questionId: saved.id, userAnswer: 'A',
+    const legacyAns = await call('session:saveAnswer', {
+      sessionId: legacy.sessionId, questionId: saved.id, userAnswer: 'A',
       timeSpentSeconds: 3, markedUncertain: true, markedFavorite: true
     });
-    const studySession = await call('session:get', { id: study.sessionId });
-    out.studyModeFlag = studySession.session.studyMode === true;
-    out.studyGuard = studyAns.isCorrect === null;
-    out.studyRecords = studySession.records.length;
-    await call('session:finish', { sessionId: study.sessionId });
-    const del = await call('session:delete', { ids: [study.sessionId] });
+    const legacySession = await call('session:get', { id: legacy.sessionId });
+    out.studyModeFlag = legacySession.session.studyMode === false;
+    out.studyGuard = legacyAns.isCorrect === true;
+    out.studyRecords = legacySession.records.length;
+    await call('session:finish', { sessionId: legacy.sessionId });
+    const del = await call('session:delete', { ids: [legacy.sessionId] });
     out.deletedSessions = del.deleted;
 
     // 题库导出：保存对话框被桩为「取消」，返回 savedPath=null 且 count 正确
@@ -314,7 +332,13 @@ Module._load = function (request, parent, isMain) {
 
     console.log('E2E_OK ' + JSON.stringify(out));
   } catch (e) {
-    console.log('E2E_ERROR ' + (e && e.message ? e.message : String(e)));
+    console.log(
+      'E2E_ERROR ' +
+        (e && e.message ? e.message : String(e)) +
+        ' @ ' +
+        lastCall +
+        (e && e.stack ? ' | ' + e.stack.split('\\n').slice(0, 5).join(' | ') : '')
+    );
     process.exit(3);
   }
   process.exit(0);
@@ -334,21 +358,28 @@ env['TEMP'] = join(APP, '.cache', 'tmp');
 env['TMP'] = join(APP, '.cache', 'tmp');
 
 let stdout = '';
+let childNote = '';
 try {
   stdout = execFileSync(electronExe, [runnerPath], {
     env,
     encoding: 'utf-8',
-    timeout: 300000,
+    timeout: 900000,
     stdio: ['ignore', 'pipe', 'pipe']
   });
 } catch (e) {
   stdout = `${e.stdout ?? ''}${e.stderr ?? ''}`;
+  childNote = `status=${e.status ?? '?'} signal=${e.signal ?? '-'} killed=${e.killed === true}`;
 }
 const lines = stdout.split('\n').map((l) => l.trim()).filter(Boolean);
 const find = (prefix) => lines.find((l) => l.startsWith(prefix)) ?? '';
 
 const loadErr = find('MAIN_LOAD_ERROR');
 check('2. 打包的 main bundle 可被加载', loadErr === '', loadErr.slice(0, 220));
+
+if (loadErr === '' && !lines.some((l) => l.startsWith('HANDLER_COUNT'))) {
+  // runner 自身语法错/启动崩溃时，真正的错误只在子进程输出里；不能只报「0 条」。
+  console.log('RUNNER_OUTPUT_TAIL\n' + lines.slice(-25).join('\n'));
+}
 
 const handlerCount = Number((find('HANDLER_COUNT') || 'HANDLER_COUNT 0').split(' ')[1]);
 check('3. IPC handler 已注册（>50 条）', handlerCount > 50, `${handlerCount} 条`);
@@ -362,6 +393,7 @@ const required = [
   'ai:diagnose', 'ai:explainQuestion', 'draft:get',
   'content:status', 'content:ensureBundled', 'content:pickPack', 'content:restoreFromBundle',
   'content:repoConfigGet', 'content:repoConfigSet', 'content:repoImport', 'content:cancel',
+  'source:library', 'source:stats',
   'recovery:restoreBackup'
 ];
 const missingCh = required.filter((c) => !channels.includes(c));
@@ -369,6 +401,11 @@ check('4. 关键通道齐全', missingCh.length === 0, missingCh.length ? `缺: 
 
 const e2e = find('E2E_OK');
 check('5. 端到端调用成功（存题→列表→答题→交卷→分析→目标→对齐）', e2e !== '', e2e || find('E2E_ERROR'));
+if (e2e === '' && !find('E2E_ERROR')) {
+  // 进程超时/崩溃时不会有 E2E_ERROR；把最后几行子进程输出带出来
+  console.log(`RUNNER_ABORTED ${childNote}`);
+  console.log('RUNNER_OUTPUT_TAIL\n' + lines.slice(-25).join('\n'));
+}
 
 if (e2e !== '') {
   const payload = JSON.parse(e2e.slice('E2E_OK '.length));
@@ -380,36 +417,39 @@ if (e2e !== '') {
     `modules=${payload.moduleCount} gaps=${payload.gapCount} trend=${payload.trendPoints}`);
   check('10. 学习目标写入生效', payload.goalScore === 80, `targetScore=${payload.goalScore}`);
   check('11. 考点对齐扫描可用', payload.alignCount >= 0, `suggestions=${payload.alignCount}`);
-  check('12. 背题模式：saveAnswer no-op 且不产生记录',
-    payload.studyModeFlag === true && payload.studyGuard === true && payload.studyRecords === 0,
-    `studyMode=${payload.studyModeFlag} guard=${payload.studyGuard} records=${payload.studyRecords}`);
+  check('12. 旧 studyMode 字段被忽略（统一按做题记录）',
+    payload.studyModeFlag === true && payload.studyGuard === true && payload.studyRecords === 1,
+    `studyModeOff=${payload.studyModeFlag} judged=${payload.studyGuard} records=${payload.studyRecords}`);
   check('13. 练习场次删除可用', payload.deletedSessions === 1, `deleted=${payload.deletedSessions}`);
   check('14. 题库导出通道可用（取消时 savedPath=null）',
     payload.exportCanceled === true && payload.exportCount >= 1,
     `count=${payload.exportCount} canceled=${payload.exportCanceled}`);
+  const expectedPackTotal = payload.bundledPackTotal;
   check(
-    '16. 安装包内真实内容包可见（39 套卷 / 3491 题，含图）',
+    '16. 安装包内两个真实内容包可见（行测 39 套 3491 题 / 申论 1652 套 5968 题）',
     packagedPackPresent &&
       payload.dbHealthy === true &&
-      payload.bundledPackId === 'fenbi-real-papers' &&
-      payload.bundledQuestionCount === 3491,
-    `present=${packagedPackPresent} pack=${payload.bundledPackId} count=${payload.bundledQuestionCount}`
+      Array.isArray(payload.bundledPacks) &&
+      payload.bundledPacks.some((p) => p.packId === 'fenbi-real-papers' && p.questionCount === 3491) &&
+      payload.bundledPacks.some((p) => p.packId === 'fenbi-shenlun' && p.questionCount === 5968) &&
+      expectedPackTotal === 9459,
+    `present=${packagedPackPresent} packs=${JSON.stringify(payload.bundledPacks)} total=${expectedPackTotal}`
   );
   check(
-    '17. 首次导入 3491 题；重复 ensureBundled 幂等',
-    payload.ensureImported === 3491 &&
-      payload.ensureTotal === 3491 &&
-      payload.afterEnsureTotal === 3491 &&
+    '17. 首次导入 9459 题（两包）；重复 ensureBundled 幂等',
+    payload.ensureImported === expectedPackTotal &&
+      payload.ensureTotal === expectedPackTotal &&
+      payload.afterEnsureTotal === expectedPackTotal &&
       payload.ensureAgainImported === 0 &&
-      payload.ensureAgainSkipped === 3491,
+      payload.ensureAgainSkipped === expectedPackTotal,
     `ensure=${payload.ensureImported}/${payload.ensureTotal} list=${payload.afterEnsureTotal} again=${payload.ensureAgainImported}/${payload.ensureAgainSkipped}`
   );
   check(
     '18. 内容包恢复 skip，不覆盖用户新增题目',
     payload.restoreImported === 0 &&
-      payload.restoreSkipped === 3491 &&
-      payload.restoreTotal === 3491 &&
-      payload.afterRestoreTotal === 3281,
+      payload.restoreSkipped === expectedPackTotal &&
+      payload.restoreTotal === expectedPackTotal &&
+      payload.afterRestoreTotal === expectedPackTotal + 1,
     `imported=${payload.restoreImported} skipped=${payload.restoreSkipped} total=${payload.restoreTotal} db=${payload.afterRestoreTotal}`
   );
   check(
@@ -424,6 +464,14 @@ if (e2e !== '') {
       payload.repoViewLeaksToken === false &&
       payload.repoFilePlaintext === false,
     `init=${payload.repoInitiallyEmpty} configured=${payload.repoConfigured} viewLeak=${payload.repoViewLeaksToken} filePlaintext=${payload.repoFilePlaintext}`
+  );
+  check(
+    '21. 成绩计算通道可用（单题全对按模块权重 100 分）',
+    payload.scorePercent === 100 &&
+      payload.scoreMethod === 'module_weights' &&
+      Array.isArray(payload.scoreRaw) &&
+      payload.scoreRaw[0] === payload.scoreRaw[1],
+    `percent=${payload.scorePercent} method=${payload.scoreMethod} raw=${JSON.stringify(payload.scoreRaw)}`
   );
 }
 

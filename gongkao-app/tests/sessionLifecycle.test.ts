@@ -1,6 +1,6 @@
 /**
  * tests/sessionLifecycle.test.ts — 练习会话生命周期（真实 SQLite）：
- * - 背题模式：标记持久化 / 交卷不写统计快照 / 不产生作答记录
+ * - 旧 studyMode 字段已移除：启动时忽略并统一按做题处理
  * - 练习历史批量删除：级联清作答记录 / 重算「最近一次作答」/ 清理统计快照
  * - 集合开练的四种排序（按模块 / 最近答错 / 错误次数 / 随机）
  */
@@ -24,7 +24,7 @@ import {
   startSession,
   wrongQuestionPool
 } from '@main/services/sessionService';
-import { orderScopedQuestions, overviewStats, paperSources } from '@main/services/analytics';
+import { orderScopedQuestions } from '@main/services/analytics';
 
 let tmpDir: string;
 let seq = 0;
@@ -105,95 +105,40 @@ describe('交卷用时（暂停扣除）', () => {
   });
 });
 
-describe('背题模式（真实 SQLite）', () => {
-  it('标记持久化；交卷不写统计快照；不产生作答记录', () => {
+describe('旧 studyMode 字段（已移除）', () => {
+  it('启动时忽略 studyMode，按普通做题记录', () => {
     const ctx = getDb();
-    const q = mustSave(saveQuestion(ctx, choiceReq('verbal', '背题模式题')));
+    const q = mustSave(saveQuestion(ctx, choiceReq('verbal', '旧背题字段题')));
 
-    const study = startSession(ctx, {
+    const legacy = startSession(ctx, {
       mode: 'paper',
-      title: '背题测试',
+      title: '旧背题字段',
       questionIds: [q],
       studyMode: true
     });
-    expect(getSession(ctx, study.sessionId)?.session.studyMode).toBe(true);
+    expect(getSession(ctx, legacy.sessionId)?.session.studyMode).toBe(false);
 
-    const listed = listSessions(ctx, 1, 50).items.find((s) => s.id === study.sessionId);
-    expect(listed?.studyMode).toBe(true);
-
-    const snapshotsBefore = queryOne<{ c: number }>(
-      ctx.raw,
-      'SELECT COUNT(*) AS c FROM stats_snapshots WHERE session_id = ?',
-      [study.sessionId]
-    );
-    expect(snapshotsBefore?.c).toBe(0);
-
-    const finished = finishSession(ctx, study.sessionId);
-    expect(finished.answeredCount).toBe(0);
-    // 背题不计时：不能把浏览墙钟时间写进用时（历史页会对背题显示「—」）
-    expect(finished.totalTimeSeconds).toBe(0);
-    // 幂等：重复交卷不写第二条快照
-    finishSession(ctx, study.sessionId);
-    const snapshotAfter = queryOne<{ c: number }>(
-      ctx.raw,
-      'SELECT COUNT(*) AS c FROM stats_snapshots WHERE session_id = ?',
-      [study.sessionId]
-    );
-    expect(snapshotAfter?.c).toBe(0);
-    const recordCount = queryOne<{ c: number }>(
-      ctx.raw,
-      'SELECT COUNT(*) AS c FROM answer_records WHERE session_id = ?',
-      [study.sessionId]
-    );
-    expect(recordCount?.c).toBe(0);
-
-    // 后端硬防线：背题会话即使被误调 saveAnswer，也不写记录、不判分
-    const guarded = saveAnswer(ctx, {
-      sessionId: study.sessionId,
+    const ans = saveAnswer(ctx, {
+      sessionId: legacy.sessionId,
       questionId: q,
       userAnswer: 'A',
       timeSpentSeconds: 5,
       markedUncertain: true,
       markedFavorite: true
     });
-    expect(guarded.isCorrect).toBeNull();
-    const recordAfterGuard = queryOne<{ c: number }>(
-      ctx.raw,
-      'SELECT COUNT(*) AS c FROM answer_records WHERE session_id = ?',
-      [study.sessionId]
-    );
-    expect(recordAfterGuard?.c).toBe(0);
+    expect(ans.isCorrect).toBe(true);
 
-    // 对照：普通会话交卷会写一条 session_end 快照
-    const normal = startSession(ctx, {
-      mode: 'paper',
-      title: '普通测试',
-      questionIds: [q]
-    });
-    expect(getSession(ctx, normal.sessionId)?.session.studyMode).toBe(false);
-    answer(ctx, normal.sessionId, q, 'A');
-    finishSession(ctx, normal.sessionId);
-    // 重复交卷幂等：第二次不新增快照
-    finishSession(ctx, normal.sessionId);
-    const normalSnapshot = queryOne<{ c: number }>(
+    const finished = finishSession(ctx, legacy.sessionId);
+    expect(finished.answeredCount).toBe(1);
+    expect(finished.correctCount).toBe(1);
+    const snapshot = queryOne<{ c: number }>(
       ctx.raw,
       'SELECT COUNT(*) AS c FROM stats_snapshots WHERE session_id = ?',
-      [normal.sessionId]
+      [legacy.sessionId]
     );
-    expect(normalSnapshot?.c).toBe(1);
+    expect(snapshot?.c).toBe(1);
 
-    // 空会话（一题未答）交卷不写 0 分快照
-    const empty = startSession(ctx, { mode: 'paper', title: '空会话', questionIds: [q] });
-    const emptyFinished = finishSession(ctx, empty.sessionId);
-    expect(emptyFinished.answeredCount).toBe(0);
-    const emptySnapshot = queryOne<{ c: number }>(
-      ctx.raw,
-      'SELECT COUNT(*) AS c FROM stats_snapshots WHERE session_id = ?',
-      [empty.sessionId]
-    );
-    expect(emptySnapshot?.c).toBe(0);
-
-    deleteSessions(ctx, [study.sessionId, normal.sessionId, empty.sessionId]);
+    deleteSessions(ctx, [legacy.sessionId]);
     deleteQuestions(ctx, [q]);
   });
 });
@@ -393,70 +338,13 @@ describe('集合开练排序（真实 SQLite）', () => {
     deleteQuestions(ctx, [ids.verbal, ids.quantitative, ids.judgment, corrected]);
   });
 });
-describe('背题会话与练习统计隔离（真实 SQLite）', () => {
-  it('背题会话不计入首页练习场次与历年试卷「做过几次」', () => {
-    const ctx = getDb();
-    const q = mustSave(saveQuestion(ctx, choiceReq('verbal', '背题统计隔离题')));
-    const source = `背题隔离卷-${Date.now()}`;
-    const overviewBefore = overviewStats(ctx).totalSessions;
-
-    // 背题场：带 paper_config.source，但它不是正式练习
-    const study = startSession(ctx, {
-      mode: 'paper',
-      title: '背题统计隔离',
-      questionIds: [q],
-      studyMode: true,
-      paperConfig: { mode: 'real_paper', source }
-    });
-    finishSession(ctx, study.sessionId);
-
-    let paper = paperSources(ctx).find((p) => p.source === source);
-    expect(paper).toBeUndefined(); // 题库里没有该 source 的题 → 不在试卷列表；关键看下面的正常场
-    expect(overviewStats(ctx).totalSessions).toBe(overviewBefore);
-
-    // 正式练习场：计入统计
-    const normal = startSession(ctx, {
-      mode: 'paper',
-      title: '正式练习',
-      questionIds: [q],
-      paperConfig: { mode: 'real_paper', source }
-    });
-    answer(ctx, normal.sessionId, q, 'A');
-    finishSession(ctx, normal.sessionId);
-    expect(overviewStats(ctx).totalSessions).toBe(overviewBefore + 1);
-
-    // 让 source 出现在题库中（试卷聚合只统计题库里存在的 source）
-    saveQuestion(ctx, {
-      ...choiceReq('verbal', '背题统计隔离题2'),
-      source
-    });
-    paper = paperSources(ctx).find((p) => p.source === source);
-    expect(paper?.attempts).toBe(1);
-    expect(paper?.lastSessionId).toBe(normal.sessionId);
-    expect(paper?.lastFinished).toBe(true);
-    expect(paper?.bestScore).not.toBeNull();
-
-    deleteSessions(ctx, [study.sessionId, normal.sessionId]);
-    deleteQuestions(ctx, [q]);
-    // 清理第二道题（题干自动加了序号，按 source 查回）
-    const extra = queryAll<{ id: string }>(ctx.raw, 'SELECT id FROM questions WHERE source = ?', [source]);
-    for (const row of extra) deleteQuestions(ctx, [row.id]);
-  });
-});
-
 describe('练习历史筛选（session:list kind / 时间）', () => {
-  it('按全部/练习/试卷/背题与开始时间过滤', () => {
+  it('按全部/练习/试卷与开始时间过滤', () => {
     const ctx = getDb();
     const q = mustSave(saveQuestion(ctx, choiceReq('verbal', '历史筛选题')));
     const sequential = startSession(ctx, { mode: 'sequential', title: '筛选-练习', questionIds: [q] });
     const paper = startSession(ctx, { mode: 'paper', title: '筛选-试卷', questionIds: [q] });
-    const study = startSession(ctx, {
-      mode: 'paper',
-      title: '筛选-背题',
-      questionIds: [q],
-      studyMode: true
-    });
-    const ids = new Set([sequential.sessionId, paper.sessionId, study.sessionId]);
+    const ids = new Set([sequential.sessionId, paper.sessionId]);
 
     const listIds = (filter: Parameters<typeof listSessions>[3]): Set<string> =>
       new Set(
@@ -468,14 +356,13 @@ describe('练习历史筛选（session:list kind / 时间）', () => {
     expect(listIds({ kind: 'all' })).toEqual(ids);
     expect(listIds({ kind: 'practice' })).toEqual(new Set([sequential.sessionId]));
     expect(listIds({ kind: 'paper' })).toEqual(new Set([paper.sessionId]));
-    expect(listIds({ kind: 'study' })).toEqual(new Set([study.sessionId]));
     // 时间过滤：未来起点 / 过去终点都不应命中
     expect(listIds({ kind: 'all', sinceMs: Date.now() + 60_000 }).size).toBe(0);
     expect(listIds({ kind: 'all', untilMs: Date.now() - 60_000 }).size).toBe(0);
     // 合法的过去起点应命中
     expect(listIds({ kind: 'all', sinceMs: Date.now() - 60_000 })).toEqual(ids);
 
-    deleteSessions(ctx, [sequential.sessionId, paper.sessionId, study.sessionId]);
+    deleteSessions(ctx, [sequential.sessionId, paper.sessionId]);
     deleteQuestions(ctx, [q]);
   });
 });

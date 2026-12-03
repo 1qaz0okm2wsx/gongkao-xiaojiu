@@ -50,7 +50,7 @@ check(
 );
 if (existsSync(setupPath)) {
   const sizeMB = statSync(setupPath).size / 1024 / 1024;
-  check('2. 安装包体积合理（50–200MB）', sizeMB > 50 && sizeMB < 200, `${sizeMB.toFixed(1)}MB`);
+  check('2. 安装包体积合理（50–1500MB，含行测+申论内容包）', sizeMB > 50 && sizeMB < 1500, `${sizeMB.toFixed(1)}MB`);
 }
 
 // ---------- 2. 从安装包内解出真实应用（比 win-unpacked 更权威） ----------
@@ -138,7 +138,11 @@ if (existsSync(asarPath)) {
         ['orderScopedQuestions', '错题排序'],
         ['PAPER_MODULE_ORDER', '真题卷模块分节'],
         ['content:restoreFromBundle', '内容包恢复'],
-        ['content:repoImport', '私有仓库内容包']
+        ['content:repoImport', '私有仓库内容包'],
+        ['analytics:sessionScore', '按卷成绩计算通道'],
+        ['按试卷章节预设分值逐题分摊', '成绩计算说明'],
+        ['GONGKAO_SOURCE_LIBRARY_ROOT', '源题库目录覆盖'],
+        ['source:stats', '轻量源题库统计']
       ];
       const missing = markers.filter(([m]) => !main.includes(m)).map(([m, label]) => `${label}(${m})`);
       check(
@@ -185,6 +189,31 @@ if (existsSync(asarPath)) {
       '11. 内置题库内容包已随安装包分发',
       packManifests.length > 0,
       packManifests.length > 0 ? `${packManifests.length} 个内容包` : `未找到 ${packRoot}`
+    );
+
+    // ---------- 7. Electron 运行时文件齐全 ----------
+    // 缺 ffmpeg.dll 时双击 exe 会弹「由于找不到 ffmpeg.dll，无法继续执行代码」。
+    // 安装包内必须齐全；win-unpacked 可能是中断打包留下的半成品，不能作为交付物。
+    const runtimeFiles = [
+      'ffmpeg.dll',
+      'libEGL.dll',
+      'libGLESv2.dll',
+      'icudtl.dat',
+      'resources.pak',
+      'v8_context_snapshot.bin',
+      'vk_swiftshader.dll',
+      '公考小究.exe'
+    ];
+    const missingRuntime = runtimeFiles.filter((file) => !existsSync(join(unpacked, file)));
+    const localesOk =
+      existsSync(join(unpacked, 'locales')) &&
+      readdirSync(join(unpacked, 'locales')).some((file) => file.endsWith('.pak'));
+    check(
+      '12. Electron 运行时齐全（含 ffmpeg.dll / locales）',
+      missingRuntime.length === 0 && localesOk,
+      missingRuntime.length === 0 && localesOk
+        ? `${runtimeFiles.length} 个文件 + locales 全部存在`
+        : `缺少: ${missingRuntime.join(', ')}${localesOk ? '' : ', locales/*.pak'}`
     );
   } finally {
     rmSync(tmp, { recursive: true, force: true });

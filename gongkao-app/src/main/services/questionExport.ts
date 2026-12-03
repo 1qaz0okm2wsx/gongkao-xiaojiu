@@ -30,6 +30,9 @@ import { buildListFilters } from './questionService';
 /** 单次导出的题目上限（防止一次 IPC / 一次文件写入长时间阻塞主进程） */
 export const MAX_EXPORT_QUESTIONS = 50_000;
 
+/** UTF-8 BOM：Windows 记事本识别 UTF-8 所需的文件头（不要用可见字符） */
+const UTF8_BOM = String.fromCharCode(0xfeff);
+
 /**
  * 导出 DTO：结构与 QuestionImportDto 一致，仅把 material / groupId 明确为 null（缺省题库字段），
  * tags 保证为数组。运行时可直接交给 import:parseFile 的 jsonValueToDto。
@@ -283,33 +286,169 @@ export function questionsToExportDtos(
   rows: readonly ExportQuestionRow[],
   tagsByQuestion: ReadonlyMap<string, readonly string[]>
 ): QuestionExportDto[] {
-  return rows.map((row) => {
-    const choice = isChoiceType(row.type);
-    const tags = tagsByQuestion.get(row.id) ?? [];
-    return {
-      type: row.type,
-      stem: row.stem,
-      options: choice && row.options !== null ? { ...row.options } : undefined,
-      correctAnswer: choice ? choiceAnswerArray(row.correctAnswer) : row.correctAnswer,
-      explanation: row.explanation,
-      module: row.module,
-      subModule: row.subModule,
-      difficulty: row.difficulty,
-      source: row.source,
-      year: row.year,
-      cognitiveLevel: row.cognitiveLevel ?? undefined,
-      material: row.material,
-      groupId: row.groupId,
-      // 保留溯源：内容包/源题库题目的指纹依赖 externalId（fingerprintKey），
-      // 丢失后重新导入会按普通指纹插入，产生整批同题干重复题。
-      externalId: row.externalId ?? undefined,
-      fingerprintKey: row.externalId ?? undefined,
-      // keep 副本没有 externalId，但库内 fingerprint 是稳定的去重身份；
-      // 导出后重新导入必须命中同一条记录，否则每轮导出/导入都会多一批副本。
-      dedupeKey: row.fingerprint,
-      region: row.region,
-      tags: [...tags]
-    };
+  return rows.map((row) => rowToExportDto(row, tagsByQuestion.get(row.id) ?? []));
+}
+
+function rowToExportDto(
+  row: ExportQuestionRow,
+  tags: readonly string[]
+): QuestionExportDto {
+  const choice = isChoiceType(row.type);
+  return {
+    type: row.type,
+    stem: row.stem,
+    options: choice && row.options !== null ? { ...row.options } : undefined,
+    correctAnswer: choice ? choiceAnswerArray(row.correctAnswer) : row.correctAnswer,
+    explanation: row.explanation,
+    module: row.module,
+    subModule: row.subModule,
+    difficulty: row.difficulty,
+    source: row.source,
+    year: row.year,
+    cognitiveLevel: row.cognitiveLevel ?? undefined,
+    material: row.material,
+    groupId: row.groupId,
+    // 保留溯源：内容包/源题库题目的指纹依赖 externalId（fingerprintKey），
+    // 丢失后重新导入会按普通指纹插入，产生整批同题干重复题。
+    externalId: row.externalId ?? undefined,
+    fingerprintKey: row.externalId ?? undefined,
+    // keep 副本没有 externalId，但库内 fingerprint 是稳定的去重身份；
+    // 导出后重新导入必须命中同一条记录，否则每轮导出/导入都会多一批副本。
+    dedupeKey: row.fingerprint,
+    region: row.region,
+    tags: [...tags]
+  };
+}
+
+/* ============================== 流式导出（内存有界） ============================== */
+
+/**
+ * 计算待导出题量（只做 COUNT，不读取题目内容）。
+ * 保存对话框必须先用它拿到 count：用户取消时不能为了返回 count 把整库图片题读进内存。
+ */
+export function countQuestionsForExport(
+  ctx: DbContext,
+  filters?: ListQuestionsReq['filters'] | undefined
+): number {
+  const { whereSql, params } =
+    filters !== undefined ? buildListFilters(filters) : { whereSql: '', params: [] };
+  const countRow = queryOne<{ c: number }>(
+    ctx.raw,
+    `SELECT COUNT(*) AS c FROM questions q ${whereSql}`,
+    params
+  );
+  const total = countRow?.c ?? 0;
+  if (total > MAX_EXPORT_QUESTIONS) {
+    throw new Error(
+      `本次导出共 ${total} 题，超过单次上限 ${MAX_EXPORT_QUESTIONS} 题，请缩小筛选范围后再导出`
+    );
+  }
+  return total;
+}
+
+/**
+ * 逐题产出导出 DTO，内存只保留当前一题。
+ *
+ * 题库含大量 base64 图片（整库可达 700MB+），旧实现 listQuestionsForExport 会把
+ * 全部题干/材料/解析同时装进内存再由 JSON.stringify 再复制一份，9,000 题就会
+ * 超过 Electron 主进程 2GB 堆上限（实测 OOM 崩溃）。这里用 SQLite iterate +
+ * 单题查标签，峰值内存由「最大的一道题」决定，而不是整库。
+ */
+export function forEachQuestionForExport(
+  ctx: DbContext,
+  filters: ListQuestionsReq['filters'] | undefined,
+  onDto: (dto: QuestionExportDto) => void
+): number {
+  const total = countQuestionsForExport(ctx, filters);
+  if (total === 0) return 0;
+
+  const { whereSql, params } =
+    filters !== undefined ? buildListFilters(filters) : { whereSql: '', params: [] };
+  const questionStmt = ctx.raw.prepare(
+    `SELECT q.id, q.type, q.stem, q.options, q.correct_answer AS correctAnswer,
+            q.explanation, q.module, q.sub_module AS subModule, q.difficulty, q.source,
+            q.year, q.cognitive_level AS cognitiveLevel, q.material, q.group_id AS groupId,
+            q.external_id AS externalId, q.region, q.fingerprint
+     FROM questions q
+     ${whereSql}
+     ORDER BY q.created_at ASC, q.id ASC
+     LIMIT ?`
+  );
+  // question_tags 主键 (question_id, tag_id)，按题查标签是索引命中；比一次把
+  // 全库标签读进 Map 更省内存，也避免 9,000 题再复制一份字符串键。
+  const tagStmt = ctx.raw.prepare(
+    `SELECT t.name AS name
+     FROM question_tags qt
+     JOIN tags t ON t.id = qt.tag_id
+     WHERE qt.question_id = ?
+     ORDER BY t.name ASC`
+  );
+
+  let written = 0;
+  for (const raw of questionStmt.iterate(...params, MAX_EXPORT_QUESTIONS)) {
+    const row = raw as ExportDbRow;
+    const tagRows = tagStmt.all(row.id) as Array<{ name: string }>;
+    onDto(
+      rowToExportDto(
+        {
+          id: row.id,
+          type: row.type,
+          stem: row.stem,
+          options: parseOptions(row.options),
+          correctAnswer: parseCorrectAnswer(row.correctAnswer),
+          explanation: row.explanation,
+          module: row.module,
+          subModule: row.subModule,
+          difficulty: row.difficulty,
+          source: row.source,
+          year: row.year,
+          cognitiveLevel: row.cognitiveLevel,
+          material: row.material,
+          groupId: row.groupId,
+          externalId: row.externalId,
+          region: row.region,
+          fingerprint: row.fingerprint
+        },
+        tagRows.map((tag) => tag.name)
+      )
+    );
+    written += 1;
+  }
+  return written;
+}
+
+/**
+ * 流式生成与 buildExportJson 等价（BOM + 缩进数组）的 JSON 文本，每道题回调一次。
+ * 文本格式与 JSON.stringify(dtos, null, 2) 一致，导入端无需任何改动。
+ */
+export function streamExportJson(
+  ctx: DbContext,
+  filters: ListQuestionsReq['filters'] | undefined,
+  write: (chunk: string) => void
+): number {
+  write(`${UTF8_BOM}[\n`);
+  let first = true;
+  const written = forEachQuestionForExport(ctx, filters, (dto) => {
+    const body = JSON.stringify(dto, null, 2)
+      .split('\n')
+      .map((line) => `  ${line}`)
+      .join('\n');
+    write(`${first ? '' : ',\n'}${body}`);
+    first = false;
+  });
+  write(first ? ']\n' : '\n]\n');
+  return written;
+}
+
+/** 流式生成与 buildExportCsv 等价（BOM + CRLF + 固定表头）的 CSV 文本，每道题回调一次。 */
+export function streamExportCsv(
+  ctx: DbContext,
+  filters: ListQuestionsReq['filters'] | undefined,
+  write: (chunk: string) => void
+): number {
+  write(`${UTF8_BOM}${EXPORT_CSV_HEADERS.join(',')}\r\n`);
+  return forEachQuestionForExport(ctx, filters, (dto) => {
+    write(`${csvValues(dto).map(csvEscape).join(',')}\r\n`);
   });
 }
 

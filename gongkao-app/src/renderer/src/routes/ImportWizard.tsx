@@ -67,8 +67,14 @@ export function ImportWizard({ onClose, onDone }: { onClose: () => void; onDone:
         extensions: [kind]
       });
       if (res.path === null) return;
+      if (res.fileToken === null || res.fileToken === undefined) {
+        throw new Error('文件选择凭证缺失，请重新选择文件');
+      }
       // 文件内容由主进程读取并暂存（stagingToken），渲染层只接收预览
-      const result = await invoke('import:parseFile', { path: res.path });
+      const result = await invoke('import:parseFile', {
+        path: res.path,
+        fileToken: res.fileToken
+      });
       setParsed(result);
       if (result.suggestedMapping !== null) setMapping(result.suggestedMapping);
       setStep('review');

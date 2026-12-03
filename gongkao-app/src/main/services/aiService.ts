@@ -15,7 +15,8 @@ import {
   AI_MAX_RETRIES,
   AI_TIMEOUT_MS,
   KV_KEY_AI_CONFIG,
-  KV_KEY_AI_KEY_ENC
+  KV_KEY_AI_KEY_ENC,
+  KV_KEY_AI_KEYS
 } from '@shared/constants';
 import type {
   AiConfigView,
@@ -57,29 +58,113 @@ const AI_CONFIG_SCHEMA_GUARD = (value: unknown): AiConfigStore | null => {
   return null;
 };
 
+interface AiConfigRow {
+  store: AiConfigStore;
+  updatedAt: number;
+}
+
 /** 读取 AI 配置：app_kv 是用户可编辑的持久化数据，损坏时按「未配置」降级而不是让调用失败。 */
-function readAiConfig(ctx: DbContext): AiConfigStore | null {
+function readAiConfigRow(ctx: DbContext): AiConfigRow | null {
   const row = ctx.orm.select().from(appKv).where(eq(appKv.key, KV_KEY_AI_CONFIG)).all()[0];
   if (row === undefined) return null;
   try {
-    return AI_CONFIG_SCHEMA_GUARD(JSON.parse(row.value));
+    const store = AI_CONFIG_SCHEMA_GUARD(JSON.parse(row.value));
+    return store === null ? null : { store, updatedAt: row.updatedAt };
   } catch (error) {
     console.warn('[ai] config parse failed:', error);
     return null;
   }
 }
 
+/** 密钥按 provider + Base URL 的 origin 隔离，避免切换端点后把旧 Key 发给新端点。 */
+function aiKeyTarget(provider: AiProvider, baseUrl: string): string | null {
+  try {
+    return `${provider}|${new URL(baseUrl).origin}`;
+  } catch {
+    return null;
+  }
+}
+
+function readAiKeyMap(ctx: DbContext): Record<string, string> {
+  const row = ctx.orm.select().from(appKv).where(eq(appKv.key, KV_KEY_AI_KEYS)).all()[0];
+  if (row === undefined) return {};
+  try {
+    const parsed: unknown = JSON.parse(row.value);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === 'string' && value.length > 0) out[key] = value;
+    }
+    return out;
+  } catch (error) {
+    console.warn('[ai] key map parse failed:', error);
+    return {};
+  }
+}
+
+function writeAiKeyMap(ctx: DbContext, map: Record<string, string>): void {
+  if (Object.keys(map).length === 0) {
+    ctx.orm.delete(appKv).where(eq(appKv.key, KV_KEY_AI_KEYS)).run();
+    return;
+  }
+  const value = JSON.stringify(map);
+  ctx.orm
+    .insert(appKv)
+    .values({ key: KV_KEY_AI_KEYS, value, updatedAt: Date.now() })
+    .onConflictDoUpdate({
+      set: { value, updatedAt: Date.now() },
+      target: appKv.key
+    })
+    .run();
+}
+
+function deleteLegacyKey(ctx: DbContext): void {
+  ctx.orm.delete(appKv).where(eq(appKv.key, KV_KEY_AI_KEY_ENC)).run();
+}
+
+/**
+ * 旧版本只有一个全局密钥，无法知道它属于哪个 provider / origin。
+ * - 新密钥表已有内容：旧键是不再使用的残留，直接删除；
+ * - 密钥保存时间不早于当前配置：按当前配置的 target 迁移；
+ * - 配置比密钥新（很可能切过服务商/端点却没保存新 Key）：拒绝使用并删除旧键，
+ *   宁可让用户重新输入，也不把旧 Key 发往新端点。
+ */
+function migrateLegacyKey(ctx: DbContext, config: AiConfigRow | null): Record<string, string> {
+  const map = readAiKeyMap(ctx);
+  const legacy = ctx.orm.select().from(appKv).where(eq(appKv.key, KV_KEY_AI_KEY_ENC)).all()[0];
+  if (legacy === undefined) return map;
+  if (Object.keys(map).length > 0 || config === null) {
+    deleteLegacyKey(ctx);
+    return map;
+  }
+  if (legacy.updatedAt < config.updatedAt) {
+    console.warn('[ai] 旧密钥早于当前配置，无法确认所属端点，已删除并要求重新输入');
+    deleteLegacyKey(ctx);
+    return map;
+  }
+  const target = aiKeyTarget(config.store.provider, config.store.baseUrl);
+  if (target === null) {
+    deleteLegacyKey(ctx);
+    return map;
+  }
+  const next = { ...map, [target]: legacy.value };
+  writeAiKeyMap(ctx, next);
+  deleteLegacyKey(ctx);
+  return next;
+}
+
 export function getAiConfigView(ctx: DbContext): AiConfigView {
-  const cfg = readAiConfig(ctx);
-  const keyRow = ctx.orm.select().from(appKv).where(eq(appKv.key, KV_KEY_AI_KEY_ENC)).all();
+  const configRow = readAiConfigRow(ctx);
+  const cfg = configRow?.store ?? null;
+  const keyMap = migrateLegacyKey(ctx, configRow);
+  const target = cfg === null ? null : aiKeyTarget(cfg.provider, cfg.baseUrl);
   return {
     provider: cfg?.provider ?? 'openai_compatible',
     baseUrl: cfg?.baseUrl ?? AI_DEFAULT_BASE_URLS['openai_compatible'] ?? '',
     model: cfg?.model ?? '',
-    hasKey: keyRow.length > 0
+    hasKey: target !== null && keyMap[target] !== undefined
   };
 }
-
 
 export function saveAiConfig(ctx: DbContext, input: SaveAiConfigReq): void {
   const store: AiConfigStore = {
@@ -87,6 +172,19 @@ export function saveAiConfig(ctx: DbContext, input: SaveAiConfigReq): void {
     baseUrl: input.baseUrl,
     model: input.model
   };
+  assertAllowedAiBaseUrl(store);
+  const oldConfigRow = readAiConfigRow(ctx);
+  const keyMap = migrateLegacyKey(ctx, oldConfigRow);
+  const target = aiKeyTarget(input.provider, input.baseUrl);
+  if (target === null) throw new AiUnavailableError('AI Base URL 无效');
+
+  if (input.clearApiKey === true) {
+    delete keyMap[target];
+  } else if (input.apiKey.length > 0) {
+    keyMap[target] = encryptApiKey(input.apiKey);
+  }
+  writeAiKeyMap(ctx, keyMap);
+
   ctx.orm
     .insert(appKv)
     .values({ key: KV_KEY_AI_CONFIG, value: JSON.stringify(store), updatedAt: Date.now() })
@@ -95,20 +193,6 @@ export function saveAiConfig(ctx: DbContext, input: SaveAiConfigReq): void {
       target: appKv.key
     })
     .run();
-
-  if (input.clearApiKey === true) {
-    ctx.orm.delete(appKv).where(eq(appKv.key, KV_KEY_AI_KEY_ENC)).run();
-  } else if (input.apiKey.length > 0) {
-    const encrypted = encryptApiKey(input.apiKey);
-    ctx.orm
-      .insert(appKv)
-      .values({ key: KV_KEY_AI_KEY_ENC, value: encrypted, updatedAt: Date.now() })
-      .onConflictDoUpdate({
-        set: { value: encrypted, updatedAt: Date.now() },
-        target: appKv.key
-      })
-      .run();
-  }
 }
 
 function encryptApiKey(plain: string): string {
@@ -159,14 +243,53 @@ export class AiUnavailableError extends Error {
   }
 }
 
+/** 只有本机/局域网地址允许走非 HTTPS；公网 AI 端点必须 HTTPS。 */
+function isLocalServiceHost(host: string): boolean {
+  const value = host.toLowerCase();
+  return (
+    value === 'localhost' ||
+    value === '::1' ||
+    value === '[::1]' ||
+    value === '0.0.0.0' ||
+    value.endsWith('.local') ||
+    value.startsWith('127.') ||
+    value.startsWith('10.') ||
+    value.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(value) ||
+    value.startsWith('169.254.') ||
+    value.startsWith('fc') ||
+    value.startsWith('fd') ||
+    value.startsWith('fe80:')
+  );
+}
+
+function assertAllowedAiBaseUrl(config: AiConfigStore): void {
+  let url: URL;
+  try {
+    url = new URL(config.baseUrl);
+  } catch {
+    throw new AiUnavailableError('AI Base URL 无效，请填写完整地址（如 https://api.example.com/v1）');
+  }
+  if (url.protocol === 'https:') return;
+  if (url.protocol === 'http:' && isLocalServiceHost(url.hostname)) return;
+  throw new AiUnavailableError(
+    '非 HTTPS 的 AI 地址只允许本机 / 局域网服务；公网端点请使用 https://'
+  );
+}
+
 function requireConfig(ctx: DbContext): { config: AiConfigStore; apiKey: string | null } {
-  const cfg = readAiConfig(ctx);
-  if (cfg === null || cfg.model.trim().length === 0) {
+  const configRow = readAiConfigRow(ctx);
+  if (configRow === null || configRow.store.model.trim().length === 0) {
     throw new AiUnavailableError('尚未配置 AI 模型，请到“设置 → AI 配置”完成配置');
   }
-  const keyRow = ctx.orm.select().from(appKv).where(eq(appKv.key, KV_KEY_AI_KEY_ENC)).all();
-  const keyStored = keyRow[0]?.value;
-  return { config: cfg, apiKey: keyStored !== undefined ? decryptApiKey(keyStored) : null };
+  assertAllowedAiBaseUrl(configRow.store);
+  const keyMap = migrateLegacyKey(ctx, configRow);
+  const target = aiKeyTarget(configRow.store.provider, configRow.store.baseUrl);
+  const stored = target === null ? undefined : keyMap[target];
+  return {
+    config: configRow.store,
+    apiKey: stored !== undefined ? decryptApiKey(stored) : null
+  };
 }
 
 /** OpenAI 兼容响应的最小类型守卫 */

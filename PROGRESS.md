@@ -1,8 +1,8 @@
 # PROGRESS — 公考小究开发进度
 
-> **📦 当前交付物（唯一）**：`gongkao-app/release/公考小究-0.4.0-x64-setup.exe`（181MB）
-> 打包输出目录已固定为 `release`，**不再新建 release-v2/v3/… 历史目录**；历史重复目录已清理，
-> 仅 `release/win-unpacked` 里残留一个被系统锁定的旧 asar（不影响安装包，重启后可删，见 `CLEANUP-RELEASES.md`）。
+> **📦 当前交付物**：v0.7.0 Windows 安装包 `gongkao-app/release/公考小究-0.7.0-x64-setup.exe`（571.9MB，2026-12-03 18:46 按最终源码重建，`verify:package` 12/12、`verify:packaged-main` 21/21、`verify:live` 43/43、`verify:recovery` 11/11）。
+> **启动方式**：双击项目根目录 `启动公考小究.cmd`，或安装上述 setup。若 `release/win-unpacked` 缺少 `ffmpeg.dll`，说明它是打包中断留下的半成品，启动器会明确提示，请改用安装包。
+> 打包输出目录已固定为 `release`，**不再新建 release-v2/v3/… 历史目录**；历史重复目录已清理。
 > **安装包必须从纯英文父目录启动**（本机实测中文父目录会让 NSIS 直接 exit 2）：用 `release/install-from-ascii-path.cmd`。
 
 > 本文件是持续开发任务的交接枢纽：每次任务开始先读它和 IMPROVEMENTS.md，结束前更新它。
@@ -12,6 +12,54 @@
 > **铁律：绝不关闭 / 重启 / 新开用户的 Edge，也不复制其浏览器配置；只能在用户已打开的同一个 Edge 窗口里用 UIA 操作。**
 > 锁协议：开始前在项目根创建 `.agent-lock`（内容=时间戳）；若已存在且 mtime < 15 分钟则本次跳过；结束时删除。
 
+
+## 2026-12-02 全面审计修复（多智能体交叉巡查 + 真实 Electron 测试）
+
+- **P0 数据保护**：修复「导入失败/空库仍无条件导出，空库覆盖并删除 user-data」；导出改为 staging 目录 → 校验 → 目录级切换，保留上一版 `user-data.backup-*`；启动导入失败/版本冲突时跳过后台导出并提示。新增真实复现：损坏 manifest + 空库启动后旧会话文件保持 7 个、不再被清空。
+- **版本冲突**：启动比较 `manifest.updatedAt` 与 `data_meta['userdata.rev']`；user-data 更新但数据库较旧时拒绝覆盖；恢复数据库备份时清掉 rev，避免旧缓存回写。
+- **关闭保存**：关闭前通过 `window.__gongkaoFlushAll()` 让笔记/申论/草稿纸防抖内容先落库；失败对话框提供重试/留在应用/不保存退出；无窗口致命错误直接退出，不再留幽灵进程。
+- **真题卷延期判分**：主进程以 `grading_mode` 为权威，不再依赖渲染层 `deferGrading`；deferred 多选/填空/申论修改后切题或交卷都会落库，按最后答案判分。
+- **重建完整性**：drills/essay-drafts/tags 导出带题目快照与 questionKey；用户导入题纳入 `questions/manual.json`；已删除题写软墓碑，内容包/源题库重导不会复活。
+- **数据读写**：64KiB 分片改为 UTF-8 Buffer 分片，修复 emoji/生僻字代理对被切断；会话文件逐题流式写入；`settings.json` 保留 `source.library.root`；`flags.json` 真正保留取消状态。
+- **界面/统计**：错题卡片取最近一次真实作答；键盘 A–H/1–8 校验实际选项；真题卷局部组卷不再冒充整卷完成；错因支持答对「蒙对」和交卷后补标；错题本筛选/排序/自动移除偏好持久化；搜索 debounce；设置弹层可点外/Esc 关闭；答题卡与交卷口径统一；空会话页可返回；恢复未完成会话排除离线时间。
+- **性能/安全**：catalog.json 进程内缓存；审计分页让出事件循环；图片下载限制 8MB 且拒绝本机/内网地址；路径解析拒绝越界 manifest/index/catalog；个人派生视图原子写增加 fsync/占用兜底。
+- **测试**：`npm test` **314 通过 / 46 文件通过 + 2 skipped**；`verify:ui` 26/26；`verify:all-buttons` 15 页全过；`verify:live` 44/44（真实 Electron）；P0 隔离复现通过。
+- **交付与导出修复（2026-12-02 收尾）**：整库导出改为 SQLite 流式逐题写入临时文件 + fsync + rename（旧实现整库 JSON.stringify 在 2GB 堆 OOM）；内容包/源题库同 source 不同 id 时复用已有试卷行（修复 `UNIQUE constraint failed: papers.source`）；`release/win-unpacked` 被失败打包清空运行时导致「找不到 ffmpeg.dll」，已从完整包恢复，并给启动器加 `ffmpeg.dll` 自检、`verify:package` 增加第 12 项运行时检查。
+- **桌面交付**：Electron 桌面应用是唯一交付形态；最终 `verify:package` **12/12**、`verify:packaged-main` **21/21**（两包 9,459 题首导/幂等/恢复 + 导出取消）、`verify:live` 对打包 exe 全链路通过；最终应用保持打开。
+
+## 2026-12-02 方案 A 落地：JSON 真源 + SQLite 可重建缓存
+
+- **存储架构**：桌面 `gongkao-xiaojiu/user-data/` 成为个人数据真源；SQLite 只是运行期缓存。删除 `gongkao.db` 后启动可从 `user-data` 重建会话/作答/笔记/收藏/目标/草稿，已实测 6 场 / 13 条作答重建成功。
+- **停止每题重写**：`session:saveAnswer` 只写 SQLite `answer_records`，不再每答一题重写整套试卷 JSON；只在收藏/笔记显式操作、交卷、启动检查、关闭应用时导出。
+- **user-data 格式**：`manifest.json` + `sessions/<id>/session.json` / `questions-*.json` / `answers-*.json`（单文件约 1.5MB 分片）+ `notes/` + `flags.json` 或 `flags/part-*.json` + `settings.json` + `goals.json` + `drills.json` + `essay-drafts.json` + `stats-snapshots.json` + `ai-analyses.json` + `import-batches.json` + `questions/manual.json` + `tags.json`；`行测/申论/错题/收藏/笔记/练习历史` 保留为可读派生视图，不参与导入。
+- **关闭保护**：窗口 X 先最小化，导出并校验 manifest/sha256；成功弹「个人数据已保存，可以安全退出」，用户确认才退出；失败恢复窗口并提示。实测已出现保存成功弹窗。
+- **真题卷延期判分**：schema v10 `practice_sessions.grading_mode='deferred'`、`answer_records.graded_at`。历年试卷整卷答题只存原始答案、不显示对错/解析、不刷新错题；交卷时统一判分并刷新；快速/专项练习仍即时判分。
+- **迁移**：schema v9 → v10；v10 回填 `graded_at` 并按已判分口径重建物化表；旧库自动升级。
+- **验证**：`typecheck` / `lint` 0 错误；`npm test` **302 通过**（44 文件通过 / 2 skipped）；`verify:ui` 26/26 PASS；关闭弹窗与删库重建已手工验证。
+
+## 2026-12-02 文档同步：当前产品口径 + 个人数据 JSON
+
+- **文档范围**：根 `README.md`、`gongkao-app/README.md`、根/应用 `PROGRESS.md`、`项目现状总览.md`、`PITFALLS.md`、`IMPROVEMENTS.md`、`docs/QUESTION_PAPER_STRUCTURE_PLAN.md`、`docs/fenbi-benchmark.md` 同步；新增 `docs/2026-12-02-变更与文档冲突.md` 作为本轮唯一口径与冲突清单。
+- **题库口径**：行测 `catalog.json` 当前 **7,474 套 / 887,538 题位**（768 套真实卷 / 89,313 题位 + 6,706 套模拟卷 / 798,225 题位）；申论 **1,652 套 / 5,987 题位**。智能组卷 / 快速练习按用户要求从行测全部 7,474 套源 JSON 抽题，专项练习题库仍为 0。
+- **专题练习**：首页行测固定 6 模块、申论固定 5 模块，多级考点直接展开；每一级可点「去练习」，0 题节点也可点并提示「暂无专项题目」；展开/收起状态按上次保存。
+- **两库分离**：快速练习固定「历年试卷、单模块」；专项练习只用专项题库；智能组卷不再要求先导入。
+- **练习历史**：只显示真正开始作答的场次，空白卷不显示；旧背题场次已由 schema v14 迁移为普通做题。
+- **错题/收藏/笔记**：按题卡片；解析下直接记笔记，3 秒/失焦/离开页面自动保存；schema v10 唯一索引 + `saveNote` upsert 保证一题一条。
+- **个人数据 JSON**：安装器与启动时创建桌面 `gongkao-xiaojiu`；方案 A 的 `user-data/` 是真源，`行测/申论/错题/收藏/笔记/练习历史` 是可读派生视图；桌面不可写时回退到文档目录或 `userData`。
+- **验证**：`typecheck` / `lint` 0 错误；`npm test` 302 通过（44 文件通过 / 2 跳过）；`verify:ui` 26/26 PASS。
+- **冲突**：旧文档的 768 套 / 89,313 题位与 36 套 / 3,280 题内容包是历史快照；新的 7,474 套含 6,706 套模拟卷。已在冲突清单中列出，未替用户决定「界面默认宣传哪套口径」。
+
+## 2026-12-03 发布 v0.7.0（上传 GitHub）
+
+- **版本**：`package.json` / `package-lock.json` 升到 **0.7.0**；安装包 `release/公考小究-0.7.0-x64-setup.exe`（571.9MB，2026-12-03 18:46）。
+- **内容**：旧 `/compose` 接入新组卷规则；申论固定 5 题、只导入选中题；背题模式全量清理（schema v14）；个人数据增量导出与会话目录/分片；`.cache` 打包/测试产物自动清理；修复申论弱项组卷落点、旧组卷错题池混入申论、损坏库启动叠加个人数据警告。
+- **验证**：`typecheck` / `lint` 0 错误；`npm test` 350 通过 / 56 文件（3 skipped）；`verify:ui` 25/25；`verify:live` 43/43；`verify:recovery` 11/11；`verify:all-buttons` 15 页全过；`verify:package` 12/12；`verify:packaged-main` 21/21。
+
+## 2026-12-01 发布 v0.6.0（上传 GitHub）
+
+- **版本**：`package.json` / `package-lock.json` 升到 **0.6.0**；`app:info` 随 package 版本显示 v0.6.0。
+- **内容**：0.4.0 之后全部改动——顶栏精简、题库并入专项练习、粉笔式首页/历年试卷/学习报告、题库目录迁至 `历年试卷/题库`、历年试卷直接读行测/申论 JSON、按需单卷导入、去图片题/PDF 标识、启动不再预置导库。
+- **验证**：`typecheck` / `lint` 0 错误；`npm test` 300 通过；`verify:ui` 26/26；`verify:all-buttons` 15 页全过；`verify:live` 44/44。
 
 ## 2026-11-30 第二次布局精简 + 题库数据目录迁移
 
@@ -144,8 +192,8 @@ npm run lint        # eslint，必须 0 问题
 npm run verify:content      # 内容包 manifest/sha256/题量/题干唯一
 npm run verify:ui           # UI 行为断言 26 项（tools/verify-behaviors.mjs），必须全通过
 npm run verify:recovery     # 数据库损坏恢复 11 项（真实 Electron + 6 万题压力测试包，测试数据不随包分发）
-npm run verify:live         # 真实 Electron 窗口 40 项点击（含真实内容包导入）
-npm run verify:package      # 11 项安装包完整性
+npm run verify:live         # 真实 Electron 窗口 44 项点击（含真实内容包导入）
+npm run verify:package      # 12 项安装包完整性（含 Electron 运行时/ffmpeg.dll）
 npm run verify:packaged-main # 20 项「打包后的主进程真实运行」
 ```
 
@@ -157,9 +205,9 @@ npm run verify:packaged-main # 20 项「打包后的主进程真实运行」
 > 全是「功能静默失效、无任何报错」，静态截图看不出来。`verify:ui` 用真实浏览器操作 + DOM 断言
 > 把这些行为固化下来，是这几类 bug 的唯一有效回归保护（需先 `npm run build` 生成 out/）。
 
-最后验证时间：2026-11-30 中午（**最终效果验收全绿**：typecheck 0 / 287 tests（40 文件）/ build ✓ / lint 0 /
-verify:content ALL PASS / verify:images ALL PASS / verify:ui 26/26 / **verify:live 40/40（开发构建 + 打包 exe）** /
-verify:package 11/11 / verify:packaged-main 20/20 / verify:recovery 11/11）
+最后验证时间：2026-12-02 下午（**最终效果验收全绿**：typecheck 0 / 310 tests（45 文件）/ build ✓ / lint 0 /
+verify:content ALL PASS / verify:images ALL PASS / verify:ui 26/26 / **verify:live 对打包 exe 全链路通过** /
+verify:package 12/12 / verify:packaged-main 20/20 / verify:recovery 11/11）
 
 最近四十二（2026-11-27 晚，**真实题库内容包 + 数据库恢复 + GitHub 私有仓库**轮）要点：
 - **内置真实题库**：`历年试卷/题库/.build/发布包/fenbi-real-papers` —— 36 套国考行测真题 / 3,280 道去重题（省考 765 套源数据按地区目录保存）

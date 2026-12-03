@@ -66,6 +66,8 @@ for (const dir of packDirs) {
 
   let total = 0;
   let errors = 0;
+  let placeholderAnswers = 0;
+  let placeholderExplanations = 0;
   const fingerprints = new Map();
   for (const shard of manifest.shards) {
     const file = shard.file;
@@ -119,6 +121,10 @@ for (const dir of packDirs) {
         }
         errors += 1;
       } else {
+        // 源数据确实没有答案/解析时，构建脚本写入显式占位文本，不伪造内容；
+        // 这里单独统计，避免把“非空占位”误当成“完整解析”。
+        if (String(row.correctAnswer).includes('粉笔源数据未提供参考答案')) placeholderAnswers += 1;
+        if (String(row.explanation ?? '').includes('粉笔源数据未提供解析')) placeholderExplanations += 1;
         // 应用按题干指纹去重；内容包若含重复题干，manifest 题量会大于实际入库量。
         // 内容包可为同题干不同题写入 fingerprintKey（Fenbi id），此类题不会被合并。
         const key =
@@ -139,6 +145,11 @@ for (const dir of packDirs) {
       : `${duplicates.length} 组重复：${duplicates.slice(0, 3).map(([s]) => s.slice(0, 30)).join(' | ')}`
   );
   check(`[${label}] 总题量与错误数`, total === manifest.questionCount && errors === 0, `total=${total}/${manifest.questionCount} errors=${errors}`);
+  if (placeholderAnswers > 0 || placeholderExplanations > 0) {
+    console.log(
+      `INFO  [${label}] 源数据缺失占位 — 参考答案 ${placeholderAnswers} 题 / 解析 ${placeholderExplanations} 题（显式占位，不伪造）`
+    );
+  }
 }
 
 console.log(`\n[verify-content-pack] ${failed === 0 ? 'ALL PASS' : `${failed} FAILED`}`);

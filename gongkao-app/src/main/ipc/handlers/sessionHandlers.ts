@@ -15,13 +15,27 @@ import {
   getSessionSummary,
   listSessions,
   saveAnswer,
+  setAnswerErrorReason,
+  setSessionPaused,
   startSession,
   startSessionFromIds,
   toComposerQuestions,
   wrongQuestionPool
 } from '@main/services/sessionService';
 import { composePaper } from '@main/services/paperComposer';
-import { ensurePaperIntegrity } from '@main/services/sourceLibraryService';
+import {
+  composeShenlunSourceQuestions,
+  composeSourceQuestions,
+  ensurePaperIntegrity
+} from '@main/services/sourceLibraryService';
+import {
+  scheduleUserDataExport
+} from '@main/services/userDataService';
+import {
+  scheduleHistorySync,
+  schedulePersonalSync,
+  syncPersonalForSession
+} from '@main/services/personalDataService';
 import {
   avgTimeByModule,
   knowledgeWhereSql,
@@ -37,6 +51,29 @@ type Handler<K extends keyof IpcContract> = (
   payload: IpcContract[K]['req'],
   event: IpcMainInvokeEvent
 ) => Promise<IpcContract[K]['res']> | IpcContract[K]['res'];
+
+/** 智能组卷是否直接从未导入的源 JSON 抽题（专题为空时默认走源 JSON）。 */
+function shouldUseSourceCompose(config: IpcContract['paper:compose']['req']): boolean {
+  if (config.mode !== 'module_balance') return false;
+  const moduleCounts = (config as { moduleCounts?: Record<string, number> }).moduleCounts;
+  if (
+    moduleCounts !== undefined &&
+    Object.keys(moduleCounts).some((key) => key.startsWith('shenlun_'))
+  ) {
+    // 申论组卷仍走数据库里已导入的申论卷，源题库智能抽题目前只覆盖行测。
+    return false;
+  }
+  const scope = (config as { poolScope?: 'auto' | 'topic' | 'paper' }).poolScope ?? 'auto';
+  if (scope === 'topic') return false;
+  if (scope === 'paper') return true;
+  const row = getDb().raw
+    .prepare(
+      `SELECT COUNT(*) AS c FROM questions q
+       WHERE NOT EXISTS (SELECT 1 FROM paper_questions pq WHERE pq.question_id = q.id)`
+    )
+    .get() as { c: number };
+  return Number(row.c) === 0;
+}
 
 /** 组卷公共前置：构建题目池与避重集合 */
 function buildComposeInput(config: IpcContract['paper:compose']['req']) {
@@ -120,11 +157,14 @@ function buildComposeInput(config: IpcContract['paper:compose']['req']) {
   if (filter.imageOnly === true) {
     poolRows = poolRows.filter((r) => r.hasImages);
   }
+  const avoidDone = (config as { avoidDone?: boolean }).avoidDone === true;
   const excludeDays = config.excludeRecentDays ?? DEFAULT_EXCLUDE_RECENT_DAYS;
   const recent =
-    config.excludeRecentDays === 0
-      ? []
-      : recentlyUsedQuestionIds(ctx, excludeDays);
+    avoidDone
+      ? recentlyUsedQuestionIds(ctx, 36_500)
+      : config.excludeRecentDays === 0
+        ? []
+        : recentlyUsedQuestionIds(ctx, excludeDays);
   return {
     config,
     pool: toComposerQuestions(poolRows),
@@ -164,17 +204,54 @@ export const sessionHandlers: Partial<{
   },
 
   'session:saveAnswer': (payload) => {
-    return saveAnswer(getDb(), payload);
+    const ctx = getDb();
+    const result = saveAnswer(ctx, payload);
+    // 答题路径先写 SQLite；后台 1.5 秒防抖把本次会话增量落到 user-data JSON，
+    // 避免关闭应用时一次性导出大量数据。收藏/存疑仍额外刷新集合视图。
+    const flagsChanged = payload.favoriteChanged === true || payload.uncertainChanged === true;
+    scheduleUserDataExport(ctx, 1500, {
+      sessions: [payload.sessionId],
+      ...(flagsChanged ? { collections: ['flags' as const] } : {})
+    });
+    if (flagsChanged) {
+      schedulePersonalSync(ctx);
+    }
+    return result;
+  },
+
+  'session:setErrorReason': (payload) => {
+    const ctx = getDb();
+    setAnswerErrorReason(
+      ctx,
+      payload.sessionId,
+      payload.questionId,
+      payload.errorReasonTag
+    );
+    scheduleUserDataExport(ctx, 1500, { sessions: [payload.sessionId] });
+    return { ok: true };
   },
 
   'session:finish': (payload) => {
-    return finishSession(getDb(), payload.sessionId, payload.pausedTotalMs ?? 0);
+    const ctx = getDb();
+    const result = finishSession(ctx, payload.sessionId, payload.pausedTotalMs ?? 0);
+    // 交卷响应不被全量历史/集合 JSON 重建阻塞：派生视图在后台合并刷新。
+    schedulePersonalSync(ctx, payload.sessionId);
+    scheduleHistorySync(ctx);
+    // 交卷后 user-data 也应尽快包含本场作答（README/关闭保护都以此为前提）。
+    scheduleUserDataExport(ctx, 1500, { sessions: [payload.sessionId], collections: ['stats-snapshots'] });
+    return result;
   },
 
   'session:get': (payload) => {
     const data = getSession(getDb(), payload.id);
     if (data === null) throw new Error(`会话不存在: ${payload.id}`);
     return data;
+  },
+
+  'session:setPaused': (payload) => {
+    const result = setSessionPaused(getDb(), payload.id, payload.paused);
+    scheduleUserDataExport(getDb(), 1500, { sessions: [payload.id] });
+    return result;
   },
 
   'session:summary': (payload) => {
@@ -185,26 +262,85 @@ export const sessionHandlers: Partial<{
     return listSessions(getDb(), payload.page, payload.pageSize, {
       kind: payload.kind,
       sinceMs: payload.sinceMs,
-      untilMs: payload.untilMs
+      untilMs: payload.untilMs,
+      hideEmpty: payload.hideEmpty
     });
   },
 
   'session:delete': (payload) => {
-    return deleteSessions(getDb(), payload.ids);
+    const ctx = getDb();
+    const result = deleteSessions(ctx, payload.ids);
+    schedulePersonalSync(ctx);
+    scheduleHistorySync(ctx);
+    scheduleUserDataExport(ctx, 1500, { deletedSessions: payload.ids, collections: ['stats-snapshots'] });
+    return result;
   },
 
-  'paper:compose': (payload) => {
+  'paper:compose': async (payload) => {
+    if (shouldUseSourceCompose(payload)) {
+      return composeSourceQuestions(getDb(), payload, false);
+    }
     return composePaper(buildComposeInput(payload));
   },
 
-  'paper:composeAndStart': (payload) => {
-    const { durationSeconds, studyMode, ...config } = payload;
-    const result = composePaper(buildComposeInput(config));
+  'paper:composeAndStart': async (payload) => {
+    const { durationSeconds, gradingMode, ...config } = payload;
+    const sourceMode = shouldUseSourceCompose(config);
+    const isShenlunCompose =
+      config.mode === 'module_balance' &&
+      Object.keys(config.moduleCounts).some((key) => key.startsWith('shenlun_')) &&
+      (config.poolScope ?? 'auto') !== 'topic';
+    let result;
+    try {
+      if (isShenlunCompose) {
+        // 申论智能组卷：点到「开始做题」时按需从本地源 JSON 导入少量卷，而不是提前整库导入。
+        const requiredTotal = Object.values(config.moduleCounts).reduce(
+          (sum, count) => sum + Math.max(0, Math.floor(Number(count) || 0)),
+          0
+        );
+        const requiredModules = Object.keys(config.moduleCounts).filter(
+          (key) => key.startsWith('shenlun_') && Number(config.moduleCounts[key] ?? 0) > 0
+        );
+        const shenlunKeys = Object.keys(config.moduleCounts).filter((key) =>
+          key.startsWith('shenlun_')
+        );
+        if (
+          requiredTotal !== 5 ||
+          requiredModules.length !== 5 ||
+          shenlunKeys.length !== 5 ||
+          shenlunKeys.some((key) => Number(config.moduleCounts[key] ?? 0) !== 1)
+        ) {
+          throw new Error('申论智能组卷固定 5 题：5 个模块各 1 题，不能修改题量');
+        }
+        const ensured = await composeShenlunSourceQuestions(getDb(), config);
+        result = ensured;
+      } else {
+        result = sourceMode
+          ? await composeSourceQuestions(getDb(), config, true)
+          : composePaper(buildComposeInput(config));
+      }
+    } catch (error) {
+      console.error('[compose-source] failed:', error instanceof Error ? error.stack : error);
+      throw error;
+    }
     if (result.questionIds.length === 0) {
       throw new Error(
         `组卷失败，题目数为 0。${result.meta.warnings.length > 0 ? `原因：${result.meta.warnings.join('；')}。` : ''}` +
-          '专题题库暂无可用题目；历年试卷的题目请到「历年试卷」按卷练习。'
+          '源题库与专题题库都没有可用题目。'
       );
+    }
+    const strictCount = (config as { strictCount?: boolean }).strictCount === true;
+    if (strictCount && config.mode === 'module_balance') {
+      const requested = Object.values(config.moduleCounts).reduce(
+        (sum, count) => sum + Math.max(0, Math.floor(Number(count) || 0)),
+        0
+      );
+      if (result.questionIds.length < requested) {
+        throw new Error(
+          `题量不足：需要 ${requested} 题，当前只能抽取 ${result.questionIds.length} 题。` +
+            (result.meta.warnings.length > 0 ? `原因：${result.meta.warnings.join('；')}` : '')
+        );
+      }
     }
     // 会话类型必须与组卷入口语义一致：
     // - 真题卷 → paper（历史「试卷」筛选、试卷完成次数/最高分）
@@ -212,20 +348,29 @@ export const sessionHandlers: Partial<{
     // - 模块均衡/难度/弱项/错题变式 → sequential（历史「练习」筛选；不能全部算作试卷，
     //   否则「练习」筛选永远为空，首页快速练习也会被标成「试卷」）
     const mode: SessionMode =
-      config.mode === 'real_paper'
-        ? 'paper'
-        : config.mode === 'topic' || config.mode === 'sub_module'
-          ? 'special_drill'
-          : 'sequential';
-    const started = startSessionFromIds(
-      getDb(),
-      mode,
-      composeTitle(config, result.questionIds.length),
-      result.questionIds,
-      config,
-      durationSeconds,
-      studyMode === true
-    );
+      sourceMode
+        ? 'sequential'
+        : config.mode === 'real_paper'
+          ? 'paper'
+          : config.mode === 'topic' || config.mode === 'sub_module'
+            ? 'special_drill'
+            : 'sequential';
+    let started;
+    try {
+      started = startSessionFromIds(
+        getDb(),
+        mode,
+        composeTitle(config, result.questionIds.length),
+        result.questionIds,
+        config,
+        durationSeconds,
+        false,
+        gradingMode ?? (config.mode === 'real_paper' ? 'deferred' : 'immediate')
+      );
+    } catch (error) {
+      console.error('[compose-start] failed:', error instanceof Error ? error.stack : error);
+      throw error;
+    }
     return { sessionId: started.sessionId, warnings: result.meta.warnings };
   },
 
@@ -238,7 +383,8 @@ export const sessionHandlers: Partial<{
     const rows = getDb().orm
       .select({ source: papers.source })
       .from(papers)
-      .all();
+      .all()
+      .filter((row) => !row.source.startsWith('智能组卷'));
     const sources = [...new Set(rows.map((r) => r.source).filter((s) => s.length > 0))];
     sources.sort();
     return { sources };
@@ -286,7 +432,9 @@ export const sessionHandlers: Partial<{
       ordered.map((r) => r.id),
       undefined,
       undefined,
-      payload.studyMode === true
+      false,
+      'immediate',
+      payload.kind
     );
     return { sessionId: started.sessionId };
   },
@@ -306,6 +454,22 @@ export const sessionHandlers: Partial<{
         .from(papers)
         .where(eq(papers.source, payload.source))
         .all()[0]?.id;
+    } else if (resolvedPaperId !== undefined && payload.source !== undefined) {
+      // 内容包 manifest 的 paper.id 可能与库内 id 不同（同 source 已由旧包/源题库
+      // 以另一个 id 入库时，导入会复用已有行）。找不到 manifest id 就按 source 解析，
+      // 不能让「历年试卷列表里有、点开却报试卷不存在」。
+      const idHit = ctx.orm
+        .select({ id: papers.id })
+        .from(papers)
+        .where(eq(papers.id, resolvedPaperId))
+        .all()[0];
+      if (idHit === undefined) {
+        resolvedPaperId = ctx.orm
+          .select({ id: papers.id })
+          .from(papers)
+          .where(eq(papers.source, payload.source))
+          .all()[0]?.id;
+      }
     }
     if (resolvedPaperId !== undefined) {
       // 先校验卷面完整性：题被删/导入中断时从源 JSON 补回，避免整卷练习少题。
@@ -356,9 +520,16 @@ export const sessionHandlers: Partial<{
       `真题卷 · ${source}`,
       ids,
       { mode: 'real_paper', source, excludeRecentDays: 0 },
-      undefined,
-      payload.studyMode === true
+      payload.durationSeconds,
+      false,
+      'deferred'
     );
+    // 打开整卷即建立个人数据文件（含当前作答次数与上次答案）。
+    try {
+      syncPersonalForSession(ctx, started.sessionId);
+    } catch (error) {
+      console.warn('[personal] sync on paper start failed:', error);
+    }
     return { sessionId: started.sessionId };
   }
 };

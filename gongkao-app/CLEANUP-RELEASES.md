@@ -1,17 +1,19 @@
-# 打包目录清理与交付说明（2026-11-29 更新）
+# 打包目录清理与交付说明（2026-12-02 更新）
 
 > **当前唯一交付目录：`gongkao-app/release/`**
-> 唯一安装包：`release/公考小究-0.4.0-x64-setup.exe`（约 181 MB）
+> 唯一安装包：`release/公考小究-0.7.0-x64-setup.exe`（约 572 MB）
 > 交付目录里还有 `安装说明.txt` 与 `install-from-ascii-path.cmd`（中文路径安装器闪退的解决办法）。
-> 安装包内 `resources/content-packs/fenbi-real-papers` 为 3,280 道真实国考真题内容包；测试内容包不随安装包分发。
+> 安装包内 `resources/content-packs/fenbi-real-papers` 为内容包；**当前源码与安装包均为 39 套 / 3,491 题**。测试内容包不随安装包分发。
 
 ## 现状
 
 - 历史上 `release` / `release-current` / `release-v2` … `release-v7` 等重复目录已经清理，
   现在只剩 `release`（`electron-builder.yml` 的 `directories.output` 已固定为 `release`）。
-- `release/win-unpacked/resources/app.asar` **仍被系统进程持有句柄**（Defender / smartscreen 等），
-  普通权限无法删除或改名，因此该子目录暂时保留一个旧 asar。它**不是本次交付物**，不影响安装包。
-- 需要回放「打包后的真实运行」时，用 `.cache/package-out*` 临时目录即可（`.cache` 已被 gitignore）。
+- `release/win-unpacked` 已用最终构建完整替换（Electron 运行时齐全，`verify:package` 第 12 项通过）；
+  若之后再次遇到 asar 被 Defender / smartscreen 持有句柄导致覆盖失败，按下方「打包到临时目录再复制」处理。
+- 需要回放「打包后的真实运行」时，**只用固定目录 `.cache/package-out`**，复制回 `release` 后立即执行
+  `npm run cache:clean:apply` 清理；**不要**再建 `package-out-final2`、`package-out-fixes3` 之类的新目录。
+  这类目录每个约 1.8GB，曾在 `.cache` 堆到 27GB（见 `PITFALLS.md` P9 / `已完成问题.md` GK-32）。
 
 ## 以后打包（固定单一目录）
 
@@ -26,10 +28,13 @@ npm run package        # → release/公考小究-<版本>-x64-setup.exe
 # 1) 先结束可能占用 asar 的进程
 Get-Process -Name smartscreen,公考小究 -ErrorAction SilentlyContinue | Stop-Process -Force
 
-# 2) 仍失败 → 打包到项目内临时目录，只把 setup.exe 复制进 release
+# 2) 仍失败 → 打包到固定临时目录，只把 setup.exe 复制进 release
+npm run cache:clean:apply
 npx electron-builder --win --config electron-builder.yml -c.directories.output=.cache/package-out
 Copy-Item '.cache\package-out\公考小究-*-x64-setup.exe' 'release\' -Force
 Copy-Item '.cache\package-out\公考小究-*-x64-setup.exe.blockmap' 'release\' -Force
+# 3) 复制完立刻清掉临时目录，避免下次再堆一份 1.8GB
+npm run cache:clean:apply
 ```
 
 ## 安装包使用注意

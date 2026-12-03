@@ -4,15 +4,21 @@
  */
 import { useEffect, useState } from 'react';
 import { invoke } from '@renderer/lib/ipc';
-import { AI_DEFAULT_BASE_URLS, AI_PROVIDER_LABELS } from '@shared/constants';
+import { AI_DEFAULT_BASE_URLS, AI_PROVIDER_LABELS, KV_KEY_SHOW_QUESTION_NOTES } from '@shared/constants';
 import type { AiConfigView, AiProvider, ExamModule } from '@shared/types';
 import { EXAM_MODULES, EXAM_MODULE_LABELS } from '@shared/types';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
-import { ContentPackPanel } from '@renderer/components/content/ContentPackPanel';
-import { ContentRepoPanel } from '@renderer/components/content/ContentRepoPanel';
 import { confirmDialog } from '@renderer/components/common/confirm';
 import { HardDriveDownload, Save, FolderOpen, RotateCcw } from 'lucide-react';
 import type { AppInfo } from '@shared/types';
+
+function aiTargetKey(provider: AiProvider, baseUrl: string): string | null {
+  try {
+    return `${provider}|${new URL(baseUrl).origin}`;
+  } catch {
+    return null;
+  }
+}
 
 export function SettingsPage(): JSX.Element {
   const appearance = useSettingsStore((s) => s.appearance);
@@ -28,6 +34,12 @@ export function SettingsPage(): JSX.Element {
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
   const [dataDirMsg, setDataDirMsg] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
+  // 密钥按 provider+origin 存储：只有当前表单目标与已保存配置一致时，
+  // 才显示“已保存/清除密钥”，避免切到新端点后误以为旧 Key 仍然适用。
+  const savedAiTarget = config === null ? null : aiTargetKey(config.provider, config.baseUrl);
+  const currentAiTarget = aiTargetKey(provider, baseUrl);
+  const keyAvailable =
+    config?.hasKey === true && savedAiTarget !== null && savedAiTarget === currentAiTarget;
 
   const backupDb = async (): Promise<void> => {
     try {
@@ -76,6 +88,34 @@ export function SettingsPage(): JSX.Element {
   const [moduleTargets, setModuleTargets] = useState<Partial<Record<ExamModule, number>>>({});
   const [examDate, setExamDate] = useState<number | null>(null);
   const [goalSavedTip, setGoalSavedTip] = useState(false);
+  /** 做题页解析下方「笔记输入框」开关（缺省开启） */
+  const [showQuestionNotes, setShowQuestionNotes] = useState(true);
+  const [notesSettingMsg, setNotesSettingMsg] = useState<string | null>(null);
+
+  const toggleQuestionNotes = async (next: boolean): Promise<void> => {
+    setShowQuestionNotes(next);
+    setNotesSettingMsg(null);
+    try {
+      await invoke('settings:set', {
+        key: KV_KEY_SHOW_QUESTION_NOTES,
+        value: next ? '1' : '0'
+      });
+      setNotesSettingMsg(next ? '已开启：解析下方显示笔记输入框' : '已关闭：解析下方不再显示笔记输入框');
+    } catch (e) {
+      setNotesSettingMsg(`保存失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  useEffect(() => {
+    void invoke('settings:get', { key: KV_KEY_SHOW_QUESTION_NOTES })
+      .then((res) => {
+        // 缺省开启；只有显式 '0' 才关闭
+        setShowQuestionNotes(res.value !== '0');
+      })
+      .catch(() => {
+        /* 读取失败保持默认开启 */
+      });
+  }, []);
 
   useEffect(() => {
     const load = async (): Promise<void> => {
@@ -162,9 +202,11 @@ export function SettingsPage(): JSX.Element {
   };
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6 p-6">
+    <div className="mx-auto max-w-6xl p-6">
       <h1 className="text-xl font-bold">设置</h1>
 
+      <div className="mt-5 grid items-start gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-6">
       {/* 学习目标（粉笔「我的 vs 目标」体系） */}
       <section className="card p-4">
         <h2 className="mb-1 text-sm font-semibold">学习目标</h2>
@@ -271,7 +313,7 @@ export function SettingsPage(): JSX.Element {
             <input
               className="input flex-1"
               type="password"
-              placeholder={config?.hasKey === true ? '已保存（输入新值可覆盖，留空保持不变）' : 'sk-…（经 safeStorage 加密存储）'}
+              placeholder={keyAvailable ? '已保存（输入新值可覆盖，留空保持不变）' : 'sk-…（经 safeStorage 加密存储）'}
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
             />
@@ -281,7 +323,7 @@ export function SettingsPage(): JSX.Element {
               <Save size={14} /> 保存 AI 配置
             </button>
             <span className="text-xs text-green-600">{savedTip ? '已保存 ✓' : ''}</span>
-            {config?.hasKey === true && (
+            {keyAvailable && (
               <>
                 <button type="button" className="btn-outline text-xs" onClick={() => void clearAiKey()}>
                   清除密钥
@@ -296,6 +338,9 @@ export function SettingsPage(): JSX.Element {
         </div>
       </section>
 
+        </div>
+
+        <div className="min-w-0 space-y-6">
       {/* 外观 */}
       <section className="card p-4">
         <h2 className="mb-3 text-sm font-semibold">外观</h2>
@@ -329,9 +374,24 @@ export function SettingsPage(): JSX.Element {
         </div>
       </section>
 
-      {/* 题库内容包 / GitHub 私有仓库留档 */}
-      <ContentPackPanel />
-      <ContentRepoPanel />
+      <section className="card p-4">
+        <h2 className="mb-1 text-sm font-semibold">做题页</h2>
+        <label className="flex cursor-pointer items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={showQuestionNotes}
+            onChange={(e) => void toggleQuestionNotes(e.target.checked)}
+          />
+          <span>
+            在答案解析下方显示笔记输入框
+            <span className="mt-0.5 block text-xs text-slate-400">
+              打开后可在解析下方直接输入笔记，停止输入 3 秒或离开页面自动保存；关闭后仍可通过题头笔记按钮编辑。
+            </span>
+          </span>
+        </label>
+        {notesSettingMsg !== null && <p className="mt-2 text-xs text-slate-500">{notesSettingMsg}</p>}
+      </section>
 
       {/* 应用信息 */}
       <section className="card p-4 text-sm">
@@ -341,6 +401,7 @@ export function SettingsPage(): JSX.Element {
             <li>版本：{info.version}</li>
             <li>数据库位置：{info.dbPath}</li>
             <li>数据目录：{info.userDataPath}</li>
+            <li>个人数据 JSON：{info.personalDataPath}</li>
             <li>FTS5 全文搜索：{info.ftsAvailable ? '可用' : '不可用（已降级为 LIKE 查询）'}</li>
             <li>平台：{info.platform}</li>
           </ul>
@@ -366,6 +427,9 @@ export function SettingsPage(): JSX.Element {
         </div>
         {dataDirMsg !== null && <p className="mt-2 text-xs text-slate-500">{dataDirMsg}</p>}
       </section>
+
+        </div>
+      </div>
 
       {error !== null && <p className="text-sm text-red-600">{error}</p>}
     </div>

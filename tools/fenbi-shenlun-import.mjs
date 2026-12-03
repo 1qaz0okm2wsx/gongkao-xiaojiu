@@ -40,6 +40,11 @@ const arg = (name, fallback) => {
 };
 const QUEUE_FILE = resolve(arg('queue', join(REPO, '.cache', 'shenlun-queue.json')));
 const QUEUE = JSON.parse(readFileSync(QUEUE_FILE, 'utf8').replace(/^﻿/, ''));
+const catalogFile = join(ROOT, 'catalog.json');
+const catalogById = new Map(
+  (existsSync(catalogFile) ? JSON.parse(readFileSync(catalogFile, 'utf8').replace(/^﻿/, '')) : [])
+    .papers?.map((paper) => [paper.paperId, paper]) ?? []
+);
 const LIMIT = Number.parseInt(arg('limit', '0'), 10) || 0;
 
 const ENTITIES = {
@@ -252,7 +257,12 @@ const papers = [];
 const skipped = [];
 for (const item of QUEUE) {
   if (LIMIT > 0 && papers.length >= LIMIT) break;
-  const file = join(ROOT, item.folder, `${safeSegment(`${item.source}-${item.paperId}`)}.json`);
+  const meta = catalogById.get(item.paperId) ?? item;
+  const pdfBase = String(meta.pdfFile ?? '').replace(/\.pdf$/i, '');
+  const fileBase = pdfBase !== ''
+    ? safeSegment(pdfBase)
+    : safeSegment(`${meta.rawName ?? meta.source ?? item.rawName ?? item.source}-${item.paperId}`);
+  const file = join(ROOT, meta.folder ?? item.folder, `${fileBase}.json`);
   if (!existsSync(file) || statSync(file).size === 0) {
     skipped.push({ paperId: item.paperId, source: item.source, reason: '缺少源 JSON' });
     continue;

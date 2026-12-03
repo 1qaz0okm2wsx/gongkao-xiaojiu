@@ -126,6 +126,32 @@ describe('question_latest_outcome 一致性（真实 SQLite）', () => {
     deleteQuestions(ctx, [q]);
   });
 
+  it('旧 /compose 错题变式池排除申论题（申论走固定 5 题入口）', () => {
+    const ctx = getDb();
+    const q = mustSave(
+      saveQuestion(
+        ctx,
+        choiceReq({
+          stem: '物化：申论题不进行测错题变式池',
+          module: 'shenlun_summary',
+          subModule: '归纳概括'
+        })
+      )
+    );
+    const s = startSession(ctx, { mode: 'sequential', title: '申论错题', questionIds: [q] });
+    saveAnswer(ctx, {
+      sessionId: s.sessionId,
+      questionId: q,
+      userAnswer: 'B',
+      timeSpentSeconds: 10,
+      markedUncertain: false,
+      markedFavorite: false
+    });
+    expect(outcomeRow(ctx, q)).toMatchObject({ is_correct: 0 });
+    expect(wrongQuestionPool(ctx, 100)).not.toContain(q);
+    deleteQuestions(ctx, [q]);
+  });
+
   it('「仅浏览未作答」不进物化表、也不顶掉真错题状态', () => {
     const ctx = getDb();
     const q = mustSave(saveQuestion(ctx, choiceReq({ stem: '物化：仅浏览场景' })));

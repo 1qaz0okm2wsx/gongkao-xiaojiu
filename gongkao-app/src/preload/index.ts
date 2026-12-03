@@ -27,8 +27,10 @@ const INVOKE_CHANNELS: ReadonlySet<string> = new Set<string>([
   'import:deleteBatch',
   'session:start',
   'session:saveAnswer',
+  'session:setErrorReason',
   'session:finish',
   'session:get',
+  'session:setPaused',
   'session:summary',
   'session:list',
   'session:delete',
@@ -42,6 +44,7 @@ const INVOKE_CHANNELS: ReadonlySet<string> = new Set<string>([
   'paper:detail',
   'paper:openPdf',
   'source:library',
+  'source:stats',
   'source:setRoot',
   'source:pickRoot',
   'source:refreshIndex',
@@ -52,7 +55,9 @@ const INVOKE_CHANNELS: ReadonlySet<string> = new Set<string>([
   'analytics:subModuleHeatmap',
   'analytics:subModuleCatalog',
   'analytics:scoreDistribution',
+  'analytics:sessionScore',
   'analytics:knowledgeCounts',
+  'wrongbook:setOverride',
   'analytics:radar',
   'analytics:overview',
   'analytics:moduleGaps',
@@ -112,7 +117,8 @@ const INVOKE_CHANNELS: ReadonlySet<string> = new Set<string>([
 const EVENT_CHANNELS: ReadonlySet<string> = new Set<string>([
   'import:progress',
   'content:progress',
-  'source:progress'
+  'source:progress',
+  'app:dataReady'
 ]);
 
 const api: IpcApi = {

@@ -7,20 +7,36 @@ param(
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $appDir = Join-Path $PSScriptRoot '..\gongkao-app'
 $work = Join-Path $appDir ".cache\gui-verify"
-# The ps1 file is UTF-8 without BOM and Windows PowerShell 5.1 decodes it as ANSI (GBK),
-# so the script must not contain non-ASCII text: locate the exe by wildcard instead.
+$personal = Join-Path $work "$Tag-personal"
+$userData = Join-Path $work "$Tag-userdata"
+$tempDir = Join-Path $work "$Tag-temp"
+New-Item -ItemType Directory -Force -Path $work | Out-Null
+New-Item -ItemType Directory -Force -Path $personal | Out-Null
+New-Item -ItemType Directory -Force -Path $userData | Out-Null
+New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
+$db = Join-Path $work "$Tag.db"
+Remove-Item "$db","$db-wal","$db-shm" -ErrorAction SilentlyContinue
+foreach ($p in @($db, $personal, $userData, $tempDir)) {
+  $full = [System.IO.Path]::GetFullPath($p)
+  $root = [System.IO.Path]::GetFullPath($work)
+  if (-not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Verification path escaped work dir: $full"
+  }
+}
+$env:GONGKAO_DEBUG_PORT = $Port
+$env:GONGKAO_DB_PATH = $db
+$env:GONGKAO_PERSONAL_DATA_DIR = $personal
+$env:GONGKAO_USER_DATA_DIR = $userData
+$env:TEMP = $tempDir
+$env:TMP = $tempDir
+$env:ELECTRON_ENABLE_LOGGING = '1'
+$env:ELECTRON_LOG_FILE = Join-Path $work "$Tag-electron.log"
+if (Test-Path Env:\ELECTRON_RUN_AS_NODE) { Remove-Item Env:\ELECTRON_RUN_AS_NODE }
+# Locate the unpacked exe by wildcard; keep this script ASCII-only for Windows PowerShell 5.1.
 $unpacked = Join-Path $appDir 'release\win-unpacked'
 $exe = Get-ChildItem -LiteralPath $unpacked -Filter '*.exe' |
   Where-Object { $_.Name -notlike 'elevate*' -and $_.Name -notlike '*crashpad*' -and $_.Name -notlike '*uninstaller*' } |
   Sort-Object Length -Descending | Select-Object -First 1 -ExpandProperty FullName
-New-Item -ItemType Directory -Force -Path $work | Out-Null
-$db = Join-Path $work "$Tag.db"
-Remove-Item "$db","$db-wal","$db-shm" -ErrorAction SilentlyContinue
-$env:GONGKAO_DEBUG_PORT = $Port
-$env:GONGKAO_DB_PATH = $db
-$env:ELECTRON_ENABLE_LOGGING = '1'
-$env:ELECTRON_LOG_FILE = Join-Path $work "$Tag-electron.log"
-if (Test-Path Env:\ELECTRON_RUN_AS_NODE) { Remove-Item Env:\ELECTRON_RUN_AS_NODE }
 # An Electron host (Qoder / DeepSeek Harness / VS Code ...) leaks CHROME_* into child env.
 # The child then connects to the HOST crashpad pipe and dies with 0x80000003 before main runs.
 Get-ChildItem Env: | Where-Object { $_.Name -like 'CHROME_*' } | ForEach-Object {

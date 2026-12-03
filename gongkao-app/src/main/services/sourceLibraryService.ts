@@ -10,15 +10,18 @@
  *
  * 数据原则：
  * - 题干/选项/答案/解析全部来自源 JSON，不生成、不补写；
- * - 图片下载到 历年试卷/题库/.build/assets 并以 data URI 内嵌，保证离线可用；
+ * - 图片下载到 %APPDATA%/公考小究/source-assets 并以 data URI 内嵌，保证离线可用；
  * - 导入失败按套卷汇总，单套失败不影响其他套卷；失败原因直接展示中文。
  */
-import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import path from 'node:path';
 import { eq, inArray } from 'drizzle-orm';
 import { app } from 'electron';
 import type {
+  ContentPackPaper,
   PaperChapter,
   QuestionImportDto,
   QuestionRepairInfo,
@@ -29,6 +32,7 @@ import type {
   SourceLibraryGroup,
   SourceLibraryOverview,
   SourceLibraryPaper,
+  SourceLibraryStats,
   SourcePaperStatus
 } from '@shared/types';
 import type { DbContext } from '@main/db/client';
@@ -37,6 +41,12 @@ import { listBundledPackDirs } from './contentPackService';
 import { computeDtoFingerprint } from './fingerprint';
 import { countQuestionImages } from './imageStats';
 import { executeImport } from './importer';
+import {
+  buildSourcePoolSegments,
+  sampleSourceSegments,
+  type SelectedSourceEntry,
+  type SourcePoolSegment
+} from './sourcePoolSampler';
 
 /* ============================== 源目录 ============================== */
 
@@ -55,9 +65,14 @@ interface CatalogPaper {
   source: string;
   questionCount: number;
   chapters: PaperChapter[];
-  questionIds: number[];
+  questionIds: Array<number | string>;
   folder: string;
   pdfFile: string;
+  category?: string | undefined;
+  subCategory?: string | undefined;
+  categories?: string[] | undefined;
+  subCategories?: string[] | undefined;
+  recommended?: boolean | undefined;
 }
 
 interface SourceCatalog {
@@ -159,6 +174,23 @@ export function resolveSourceRoot(ctx: DbContext): string | null {
     path.join(process.cwd(), 'gongkao-app', '历年试卷', '题库'),
     path.join(process.cwd(), 'gongkao-app', '题库')
   );
+  // 直接双击 win-unpacked\公考小究.exe 时 cwd 是 win-unpacked，向上两级才是项目根目录；
+  // 从 exe 所在目录 / cwd 逐级向上找，避免「只有通过启动器打开才看得到 7,474 套」。
+  const starts = new Set<string>([process.cwd()]);
+  try {
+    starts.add(path.dirname(app.getPath('exe')));
+  } catch {
+    // Node 测试环境没有 electron.app
+  }
+  for (const start of starts) {
+    let dir = path.resolve(start);
+    for (let depth = 0; depth < 5; depth += 1) {
+      candidates.push(path.join(dir, '历年试卷', '题库'), path.join(dir, '题库'));
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
   for (const root of candidates) {
     const normalized = normalizeSourceRoot(root);
     if (isValidSourceRoot(normalized)) return normalized;
@@ -174,13 +206,33 @@ export function setSourceRoot(ctx: DbContext, root: string): string {
   }
   writeKv(ctx, ROOT_KEY, normalized);
   // 换源目录后旧索引必须失效，否则回源修复会把新库里的题指向旧 JSON。
+  catalogCache.clear();
+  overviewCache.clear();
   ctx.raw.prepare('DELETE FROM source_question_index').run();
   ctx.raw.prepare('DELETE FROM app_kv WHERE key IN (?, ?)').run(INDEX_TIME_KEY, INDEX_COMPLETE_KEY);
   return normalized;
 }
 
+const catalogCache = new Map<string, { key: string; catalog: SourceCatalog }>();
+/**
+ * 源题库概览缓存：7,474 套卷的 stat + 对象构建约 1 秒，PapersPage 每次进入都会调用。
+ * 缓存按「catalog 文件 mtime + 已入库签名」失效；只保留少量根目录，避免无限增长。
+ */
+const overviewCache = new Map<string, { key: string; overview: SourceLibraryOverview }>();
+const OVERVIEW_CACHE_LIMIT = 4;
+
+function importedSignature(imported: Map<string, ImportedPaperRow>): string {
+  let linked = 0;
+  for (const row of imported.values()) linked += row.linked;
+  return `${imported.size}:${linked}`;
+}
+
 function readCatalog(root: string): SourceCatalog {
   const file = path.join(root, 'catalog.json');
+  const st = statSync(file);
+  const key = `${path.resolve(root)}|${st.size}|${st.mtimeMs}`;
+  const cached = catalogCache.get(path.resolve(root));
+  if (cached !== undefined && cached.key === key) return cached.catalog;
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
@@ -196,16 +248,55 @@ function readCatalog(root: string): SourceCatalog {
       throw new Error(`catalog.json 试卷条目缺少 questionIds/questionCount：${file}`);
     }
   }
+  catalogCache.set(path.resolve(root), { key, catalog });
   return catalog;
+}
+
+function sourcePaperPath(root: string, paper: CatalogPaper, file: string): string {
+  const base = path.resolve(root);
+  const resolved = path.resolve(base, String(paper.folder ?? ''), file);
+  if (resolved !== base && !resolved.startsWith(base + path.sep)) {
+    throw new Error(`catalog.json 试卷路径越界：${String(paper.folder)}/${file}`);
+  }
+  return resolved;
+}
+
+function normalizeSourcePath(value: string): string {
+  return process.platform === 'win32' ? value.toLowerCase() : value;
+}
+
+/**
+ * 一次递归列出源目录文件，供总览判断 jsonAvailable / pdfAvailable。
+ * 旧实现每套卷做 2 次 existsSync（7,474 套 = 约 1.5 万次系统调用，实测约 443ms）；
+ * 一次遍历约 18,700 个文件只要约 123ms。目录读失败时返回 null，调用方回退到 existsSync。
+ */
+function collectSourceFiles(root: string): Set<string> | null {
+  const files = new Set<string>();
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() || entry.isSymbolicLink()) {
+        files.add(normalizeSourcePath(path.resolve(full)));
+      }
+    }
+  };
+  try {
+    walk(path.resolve(root));
+    return files;
+  } catch (error) {
+    console.warn('[source] 目录遍历失败，回退到逐卷 existsSync:', error);
+    return null;
+  }
 }
 
 function jsonPathOf(root: string, paper: CatalogPaper): string {
   const base = String(paper.pdfFile).replace(/\.pdf$/i, '');
-  return path.join(root, paper.folder, `${base}.json`);
+  return sourcePaperPath(root, paper, `${base}.json`);
 }
 
 function pdfPathOf(root: string, paper: CatalogPaper): string {
-  return path.join(root, paper.folder, paper.pdfFile);
+  return sourcePaperPath(root, paper, String(paper.pdfFile));
 }
 
 /* ============================== 源题库总览 ============================== */
@@ -283,19 +374,36 @@ export function getSourceLibraryOverview(ctx: DbContext): SourceLibraryOverview 
     };
   }
   const imported = importedPaperMap(ctx);
+  // 概览缓存键：catalog 文件变化或试卷入库状态变化时失效。
+  let catalogKey = '';
+  try {
+    const catalogStat = statSync(path.join(root, 'catalog.json'));
+    catalogKey = `${path.resolve(root)}|${catalogStat.size}|${catalogStat.mtimeMs}|${importedSignature(imported)}`;
+  } catch {
+    catalogKey = '';
+  }
+  if (catalogKey !== '') {
+    const cached = overviewCache.get(path.resolve(root));
+    if (cached !== undefined && cached.key === catalogKey) return cached.overview;
+  }
   const unique = new Set<number>();
   let totalQuestionSlots = 0;
   const groups = new Map<string, SourceLibraryGroup>();
   const regions = new Set<string>();
   const papersOut: SourceLibraryPaper[] = [];
+  const sourceFiles = collectSourceFiles(root);
+  const fileExists = (file: string): boolean =>
+    sourceFiles === null
+      ? existsSync(file)
+      : sourceFiles.has(normalizeSourcePath(path.resolve(file)));
 
   for (const paper of catalog.papers) {
     totalQuestionSlots += paper.questionIds.length;
-    for (const id of paper.questionIds) unique.add(id);
+    for (const id of paper.questionIds) unique.add(Number(id));
     const id = sourcePaperDbId(paper.paperId);
     const importedRow = imported.get(id) ?? imported.get(`source:${paper.source}`);
-    const jsonAvailable = existsSync(jsonPathOf(root, paper));
-    const pdfAvailable = existsSync(pdfPathOf(root, paper));
+    const jsonAvailable = fileExists(jsonPathOf(root, paper));
+    const pdfAvailable = fileExists(pdfPathOf(root, paper));
     const status = statusOf(paper, jsonAvailable, importedRow);
     const group = groups.get(paper.group) ?? { group: paper.group, total: 0, imported: 0 };
     group.total += 1;
@@ -306,25 +414,31 @@ export function getSourceLibraryOverview(ctx: DbContext): SourceLibraryOverview 
       paperId: paper.paperId,
       id,
       source: paper.source,
-      rawName: paper.rawName,
+      rawName: paper.source,
       year: paper.year,
       group: paper.group,
       region: paper.region,
       variant: paper.variant,
       difficulty: paper.difficulty,
       questionCount: paper.questionCount,
-      chapters: paper.chapters,
-      folder: paper.folder,
+      // 列表/对话框不需要章节明细；试卷详情按需走 paper:detail，避免每次传输 5MB 章节描述。
+      chapters: [],
+      folder: '',
       pdfFile: paper.pdfFile,
       jsonAvailable,
       pdfAvailable,
       imported: status === 'imported',
       linkedCount: importedRow?.linked ?? 0,
-      status
+      status,
+      ...(paper.category === undefined ? {} : { category: paper.category }),
+      ...(paper.subCategory === undefined || paper.subCategory === '' ? {} : { subCategory: paper.subCategory }),
+      ...(paper.categories === undefined ? {} : { categories: paper.categories }),
+      ...(paper.subCategories === undefined ? {} : { subCategories: paper.subCategories }),
+      ...(paper.recommended === undefined ? {} : { recommended: paper.recommended })
     });
   }
 
-  return {
+  const overview: SourceLibraryOverview = {
     root,
     available: true,
     totalPapers: papersOut.length,
@@ -339,6 +453,55 @@ export function getSourceLibraryOverview(ctx: DbContext): SourceLibraryOverview 
     papers: papersOut,
     indexedQuestions: countSourceIndex(ctx),
     indexBuiltAt: readIndexBuiltAt(ctx)
+  };
+  if (catalogKey !== '') {
+    if (overviewCache.size >= OVERVIEW_CACHE_LIMIT) overviewCache.clear();
+    overviewCache.set(path.resolve(root), { key: catalogKey, overview });
+  }
+  return overview;
+}
+
+/**
+ * 轻量统计：只返回数量，不构建 / 不传输 7,474 套试卷明细。
+ * 组卷、快速练习等对话框只需要「历年试卷 N 套」，避免一次打开弹窗就分配 8MB。
+ */
+export function getSourceLibraryStats(ctx: DbContext): SourceLibraryStats {
+  const empty: SourceLibraryStats = {
+    available: false,
+    totalPapers: 0,
+    importedPapers: 0,
+    optionalPapers: 0,
+    totalQuestionSlots: 0,
+    uniqueQuestions: 0
+  };
+  const root = resolveSourceRoot(ctx);
+  if (root === null) return empty;
+  let catalog: SourceCatalog;
+  try {
+    catalog = readCatalog(root);
+  } catch {
+    return empty;
+  }
+  const imported = importedPaperMap(ctx);
+  const unique = new Set<number>();
+  let totalQuestionSlots = 0;
+  let importedPapers = 0;
+  for (const paper of catalog.papers) {
+    totalQuestionSlots += paper.questionIds.length;
+    for (const id of paper.questionIds) unique.add(Number(id));
+    const id = sourcePaperDbId(paper.paperId);
+    if (imported.get(id) !== undefined || imported.get(`source:${paper.source}`) !== undefined) {
+      importedPapers += 1;
+    }
+  }
+  const totalPapers = catalog.papers.length;
+  return {
+    available: true,
+    totalPapers,
+    importedPapers,
+    optionalPapers: totalPapers - importedPapers,
+    totalQuestionSlots,
+    uniqueQuestions: unique.size
   };
 }
 
@@ -393,6 +556,126 @@ function sniffMime(bytes: Buffer, contentType: string, url: string): string {
 }
 
 export const SOURCE_IMAGE_TIMEOUT_MS = 30_000;
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+function stripIpv6Brackets(host: string): string {
+  return host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+}
+
+function isPrivateIpv4(address: string): boolean {
+  const parts = address.split('.').map((part) => Number.parseInt(part, 10));
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+    return false;
+  }
+  const [a = 0, b = 0] = parts;
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    a >= 224
+  );
+}
+
+function isPrivateIpv6(address: string): boolean {
+  const value = stripIpv6Brackets(address).toLowerCase();
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(value);
+  if (mapped !== null) return isPrivateIpv4(mapped[1] ?? '');
+  if (value === '::' || value === '::1') return true;
+  const first = value.split(':')[0] ?? '';
+  if (first.startsWith('fc') || first.startsWith('fd')) return true;
+  // fe80::/10：fe80 - febf
+  if (/^fe[89ab]/.test(first)) return true;
+  if (first.startsWith('ff')) return true;
+  return false;
+}
+
+/** 供单测使用：不依赖 DNS 的纯地址判断。 */
+export function isPrivateNetworkAddress(address: string): boolean {
+  const value = stripIpv6Brackets(address.trim());
+  const version = isIP(value);
+  if (version === 4) return isPrivateIpv4(value);
+  if (version === 6) return isPrivateIpv6(value);
+  return false;
+}
+
+async function assertSafeImageUrl(url: string): Promise<URL> {
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`图片地址协议不允许：${url}`);
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw new Error(`图片地址不允许携带用户名/密码：${url}`);
+  }
+  const host = stripIpv6Brackets(parsed.hostname).toLowerCase().replace(/\.$/, '');
+  if (isIP(host) !== 0) {
+    if (isPrivateNetworkAddress(host)) {
+      throw new Error(`图片地址指向本机/内网，已拒绝：${url}`);
+    }
+    return parsed;
+  }
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host === 'metadata.google.internal'
+  ) {
+    throw new Error(`图片地址指向本机/内网，已拒绝：${url}`);
+  }
+  let resolved: Array<{ address: string }>;
+  try {
+    resolved = await lookup(host, { all: true, verbatim: true });
+  } catch (error) {
+    throw new Error(
+      `图片域名解析失败：${url}（${error instanceof Error ? error.message : String(error)}）`
+    );
+  }
+  if (resolved.length === 0) throw new Error(`图片域名没有可用地址：${url}`);
+  if (resolved.some((item) => isPrivateNetworkAddress(item.address))) {
+    throw new Error(`图片域名解析到本机/内网，已拒绝：${url}`);
+  }
+  return parsed;
+}
+
+async function readBodyWithLimit(
+  response: Response,
+  controller: AbortController
+): Promise<Buffer> {
+  const reader = response.body?.getReader();
+  if (reader === undefined) {
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length === 0) throw new Error('响应为空');
+    if (bytes.length > MAX_IMAGE_BYTES) {
+      throw new Error(`图片超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB 上限`);
+    }
+    return bytes;
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined) continue;
+      total += value.byteLength;
+      if (total > MAX_IMAGE_BYTES) {
+        controller.abort();
+        throw new Error(`图片超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB 上限`);
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (total === 0) throw new Error('响应为空');
+  return Buffer.concat(chunks);
+}
+
+const MAX_IMAGE_REDIRECTS = 5;
 
 async function downloadImage(
   url: string,
@@ -402,17 +685,34 @@ async function downloadImage(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, {
-      headers: {
-        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36',
-        referer: 'https://www.fenbi.com/'
-      },
-      signal: controller.signal
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const bytes = Buffer.from(await res.arrayBuffer());
-    if (bytes.length === 0) throw new Error('响应为空');
-    return { bytes, contentType: res.headers.get('content-type') ?? '' };
+    let current = url;
+    for (let hop = 0; hop <= MAX_IMAGE_REDIRECTS; hop += 1) {
+      const safeUrl = await assertSafeImageUrl(current);
+      const res = await fetch(safeUrl.toString(), {
+        headers: {
+          'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36',
+          referer: 'https://www.fenbi.com/'
+        },
+        redirect: 'manual',
+        signal: controller.signal
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (location === null || location.trim() === '') {
+          throw new Error(`图片重定向缺少 Location：${current}`);
+        }
+        current = new URL(location, safeUrl).toString();
+        continue;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const declaredLength = Number.parseInt(res.headers.get('content-length') ?? '0', 10);
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_IMAGE_BYTES) {
+        throw new Error(`图片超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB 上限`);
+      }
+      const bytes = await readBodyWithLimit(res, controller);
+      return { bytes, contentType: res.headers.get('content-type') ?? '' };
+    }
+    throw new Error(`图片重定向次数超过 ${MAX_IMAGE_REDIRECTS} 次：${url}`);
   } catch (error) {
     if (controller.signal.aborted) {
       throw new Error(`图片下载超时（${Math.round(timeoutMs / 1000)} 秒）：${url}`);
@@ -427,35 +727,71 @@ async function downloadImage(
   }
 }
 
-/** 图片缓存：复用 历年试卷/题库/.build/assets/index.json，新图下载后写回同一目录 */
+/**
+ * 运行期图片缓存目录：必须在源题库目录之外。
+ * 源目录（历年试卷/）是只读真源，应用运行期不能往里面写任何文件。
+ * 旧版把图片写在 历年试卷/题库/.build/assets；这里只读兼容旧缓存，新图写到
+ * %APPDATA%/公考小究/source-assets（可用 GONGKAO_ASSET_CACHE_DIR 覆盖）。
+ */
+function resolveAssetWriteDir(): string {
+  const override = process.env['GONGKAO_ASSET_CACHE_DIR'];
+  if (override !== undefined && override.trim() !== '') return path.resolve(override);
+  const userData = app.getPath('userData');
+  const base =
+    typeof userData === 'string' && userData.trim() !== ''
+      ? userData
+      : path.join(process.cwd(), '.cache');
+  return path.join(base, 'source-assets');
+}
+
+interface CachedAssetEntry extends AssetEntry {
+  /** 该文件实际所在目录（可能是旧只读缓存目录） */
+  dir: string;
+}
+
+/** 图片缓存：新图写 userData/source-assets；旧 .build/assets 只读复用，绝不回写源目录 */
 class AssetStore {
   private readonly dir: string;
   private readonly indexPath: string;
-  private readonly byUrl: Map<string, AssetEntry>;
+  private readonly byUrl: Map<string, CachedAssetEntry>;
   private readonly timeoutMs: number;
 
   constructor(root: string, timeoutMs: number = SOURCE_IMAGE_TIMEOUT_MS) {
     this.timeoutMs = timeoutMs;
-    // 构建缓存统一放在科目根目录（历年试卷/题库/.build/assets）；源根目录可能是其下的
-    // 行测 / 申论 子目录，优先复用上级共享缓存，旧的“科目内 .build”布局仍兼容。
-    const ownDir = path.join(root, '.build', 'assets');
-    const sharedDir = path.join(path.dirname(root), '.build', 'assets');
-    this.dir = !existsSync(ownDir) && existsSync(sharedDir) ? sharedDir : ownDir;
+    this.dir = resolveAssetWriteDir();
     this.indexPath = path.join(this.dir, 'index.json');
     this.byUrl = new Map();
-    if (existsSync(this.indexPath)) {
+
+    const legacyDirs = [
+      path.join(root, '.build', 'assets'),
+      path.join(path.dirname(root), '.build', 'assets')
+    ].filter((value, index, all) => all.indexOf(value) === index);
+
+    const loadIndex = (dir: string, writable: boolean): void => {
+      const indexPath = path.join(dir, 'index.json');
+      if (!existsSync(indexPath)) return;
       try {
-        const list = JSON.parse(readFileSync(this.indexPath, 'utf8')) as AssetEntry[];
-        for (const entry of list) this.byUrl.set(entry.url, entry);
+        const list = JSON.parse(readFileSync(indexPath, 'utf8')) as AssetEntry[];
+        for (const entry of list) {
+          if (this.byUrl.has(entry.url)) continue;
+          if (!existsSync(path.join(dir, entry.file))) continue;
+          this.byUrl.set(entry.url, { ...entry, dir: writable ? this.dir : dir });
+        }
       } catch {
         // 坏索引不阻断导入：后续按 URL 重新下载
       }
-    }
+    };
+
+    // 新缓存优先；旧缓存只读兼容。旧索引可能很大，但只解析一次。
+    loadIndex(this.dir, true);
+    for (const dir of legacyDirs) loadIndex(dir, false);
   }
 
   private save(): void {
     mkdirSync(this.dir, { recursive: true });
-    const sorted = [...this.byUrl.values()].sort((a, b) => a.url.localeCompare(b.url));
+    const sorted = [...this.byUrl.values()]
+      .map(({ url, file, type, size, sha256 }) => ({ url, file, type, size, sha256 }))
+      .sort((a, b) => a.url.localeCompare(b.url));
     writeFileSync(this.indexPath, JSON.stringify(sorted, null, 2) + '\n', 'utf8');
   }
 
@@ -465,7 +801,7 @@ class AssetStore {
     const todo = [...new Set(urls)].filter((url) => {
       const entry = this.byUrl.get(url);
       if (entry === undefined) return true;
-      if (!existsSync(path.join(this.dir, entry.file))) {
+      if (!existsSync(path.join(entry.dir, entry.file))) {
         this.byUrl.delete(url);
         return true;
       }
@@ -485,7 +821,7 @@ class AssetStore {
         const file = `${sha256.slice(0, 32)}.${ext}`;
         mkdirSync(this.dir, { recursive: true });
         writeFileSync(path.join(this.dir, file), bytes);
-        this.byUrl.set(url, { url, file, type, size: bytes.length, sha256 });
+        this.byUrl.set(url, { url, file, type, size: bytes.length, sha256, dir: this.dir });
       }
     });
     await Promise.all(workers);
@@ -495,7 +831,7 @@ class AssetStore {
   dataUri(url: string): string {
     const entry = this.byUrl.get(url);
     if (entry === undefined) throw new Error(`图片未缓存：${url}`);
-    const bytes = readFileSync(path.join(this.dir, entry.file));
+    const bytes = readFileSync(path.join(entry.dir, entry.file));
     return `data:${entry.type};base64,${bytes.toString('base64')}`;
   }
 }
@@ -563,9 +899,9 @@ function moduleForChapter(name: string): QuestionImportDto['module'] {
   if (name.includes('政治')) return 'political_theory';
   if (name.includes('常识')) return 'common_knowledge';
   if (name.includes('言语')) return 'verbal';
-  if (name.includes('数量')) return 'quantitative';
+  if (name.includes('数量') || name.includes('数理')) return 'quantitative';
   if (name.includes('判断')) return 'judgment';
-  if (name.includes('资料')) return 'data_analysis';
+  if (name.includes('资料') || name.includes('综合分析')) return 'data_analysis';
   return 'common_knowledge';
 }
 
@@ -624,6 +960,7 @@ function questionTypeFor(sourceType: number): QuestionImportDto['type'] {
 
 interface SourceAccessory {
   type?: number;
+  label?: string;
   options?: string[];
   content?: string;
 }
@@ -670,7 +1007,8 @@ interface PaperBuildResult {
 async function buildPaperDtos(
   root: string,
   paper: CatalogPaper,
-  assets: AssetStore
+  assets: AssetStore,
+  onlyExternalIds?: ReadonlySet<string>
 ): Promise<PaperBuildResult> {
   const file = jsonPathOf(root, paper);
   if (!existsSync(file)) throw new Error(`源 JSON 不存在：${file}`);
@@ -687,6 +1025,7 @@ async function buildPaperDtos(
   // 先把整套卷的图片全部缓存，任何一张失败都会让本套卷导入失败（不产生半套卷）。
   const urls = new Set<string>();
   for (const question of solutions) {
+    if (onlyExternalIds !== undefined && !onlyExternalIds.has(String(question.id))) continue;
     collectImageUrls(question.content, urls);
     collectImageUrls(question.solution ?? '', urls);
     for (const accessory of question.accessories ?? []) {
@@ -705,6 +1044,7 @@ async function buildPaperDtos(
   const seen = new Set<string>();
   for (let index = 0; index < paper.questionIds.length; index += 1) {
     const externalId = String(paper.questionIds[index]);
+    if (onlyExternalIds !== undefined && !onlyExternalIds.has(externalId)) continue;
     const question = byId.get(Number(externalId));
     if (question === undefined) throw new Error(`源 JSON 缺少题目 ${externalId}`);
     if (seen.has(externalId)) continue;
@@ -761,7 +1101,7 @@ async function buildPaperDtos(
       imageCount
     });
   }
-  if (dtos.length !== paper.questionCount) {
+  if (onlyExternalIds === undefined && dtos.length !== paper.questionCount) {
     throw new Error(`转换后题量 ${dtos.length} != 卷面题量 ${paper.questionCount}`);
   }
   return { dtos, warnings };
@@ -858,9 +1198,20 @@ function upsertPaper(
   ctx: DbContext,
   paper: CatalogPaper,
   questionIdsByExternal: Map<string, string>,
-  root: string
+  root: string,
+  paperDbId: string = sourcePaperDbId(paper.paperId)
 ): number {
-  const id = sourcePaperDbId(paper.paperId);
+  // source 有唯一索引：同一套卷可能已由内容包/旧版题库以另一个 db id 入库
+  // （例如 catalog 里两条重复 source 的不同 paperId）。复用已有 source 行，
+  // 否则 INSERT 会撞唯一约束、整卷导入失败。
+  const sourceOwner = ctx.raw.prepare('SELECT id FROM papers WHERE source = ?').get(paper.source) as
+    | { id: string }
+    | undefined;
+  const id =
+    sourceOwner !== undefined && sourceOwner.id !== paperDbId ? sourceOwner.id : paperDbId;
+  if (id !== paperDbId) {
+    console.warn(`[source] 试卷 ${paperDbId} 复用同 source 的已有行 ${id}`);
+  }
   const now = Date.now();
   // 保存**相对路径**：换源题库根目录后仍能按新根解析；绝对路径会在移动目录后
   // 指向旧位置（resolvePaperPdf 也不再接受当前根之外的绝对路径）。
@@ -1698,51 +2049,67 @@ export async function auditQuestions(
   const catalog = readCatalog(root);
   const assets = new AssetStore(root);
   const limit = options.limit ?? 0;
-  const rows = options.questionId !== undefined
-    ? (ctx.raw
+  const pageSize = options.questionId !== undefined ? 1 : Math.min(500, limit > 0 ? limit : 500);
+  const rowsForPage = (offset: number): DbQuestionRow[] => {
+    if (options.questionId !== undefined) {
+      return ctx.raw
         .prepare('SELECT * FROM questions WHERE id = ?')
-        .all(options.questionId) as DbQuestionRow[])
-    : limit > 0
-      ? (ctx.raw.prepare('SELECT * FROM questions ORDER BY created_at DESC LIMIT ?').all(limit) as DbQuestionRow[])
-      : (ctx.raw.prepare('SELECT * FROM questions ORDER BY created_at DESC').all() as DbQuestionRow[]);
+        .all(options.questionId) as DbQuestionRow[];
+    }
+    return ctx.raw
+      .prepare('SELECT * FROM questions ORDER BY created_at DESC LIMIT ? OFFSET ?')
+      .all(pageSize, offset) as DbQuestionRow[];
+  };
 
   const details: QuestionRepairInfo[] = [];
   let issues = 0;
   let repaired = 0;
   let unresolved = 0;
-  for (const row of rows) {
-    const rowIssues = detectIssues(row);
-    if (rowIssues.length === 0) continue;
-    issues += rowIssues.length;
-    if (options.repair === false) {
-      for (const field of rowIssues) {
-        details.push({
-          questionId: row.id,
-          externalId: row.external_id,
-          field,
-          before: '',
-          after: '',
-          sourceFile: null,
-          status: 'unresolved',
-          message: '仅检测，未执行修复',
-          repairedAt: Date.now()
-        });
+  let checked = 0;
+  let offset = 0;
+  while (true) {
+    const rows = rowsForPage(offset);
+    if (rows.length === 0) break;
+    checked += rows.length;
+    for (const row of rows) {
+      const rowIssues = detectIssues(row);
+      if (rowIssues.length === 0) continue;
+      issues += rowIssues.length;
+      if (options.repair === false) {
+        for (const field of rowIssues) {
+          details.push({
+            questionId: row.id,
+            externalId: row.external_id,
+            field,
+            before: '',
+            after: '',
+            sourceFile: null,
+            status: 'unresolved',
+            message: '仅检测，未执行修复',
+            repairedAt: Date.now()
+          });
+        }
+        continue;
       }
-      continue;
+      const logs = await repairQuestion(ctx, root, catalog, row, rowIssues, assets);
+      for (const log of logs) {
+        details.push(log);
+        if (log.status === 'repaired') repaired += 1;
+        else unresolved += 1;
+      }
     }
-    const logs = await repairQuestion(ctx, root, catalog, row, rowIssues, assets);
-    for (const log of logs) {
-      details.push(log);
-      if (log.status === 'repaired') repaired += 1;
-      else unresolved += 1;
-    }
+    if (options.questionId !== undefined) break;
+    if (limit > 0 && checked >= limit) break;
+    offset += rows.length;
+    // 让出事件循环，避免 8 万题全量审计时主进程长时间无响应。
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
 
   const message =
     issues === 0
-      ? `已检查 ${rows.length} 道题，未发现空题干/空解析/答案越界`
+      ? `已检查 ${checked} 道题，未发现空题干/空解析/答案越界`
       : `发现 ${issues} 个字段问题：已修复 ${repaired} 个，未解决 ${unresolved} 个`;
-  return { checked: rows.length, issues, repaired, unresolved, details, message };
+  return { checked, issues, repaired, unresolved, details, message };
 }
 
 /** 题目详情打开时的轻量校验：只有发现空字段/答案越界才建立索引并回源修复 */
@@ -2115,4 +2482,1080 @@ export function latestRepairLogs(ctx: DbContext, questionId: string, limit = 5):
     message: row.message,
     repairedAt: row.repaired_at
   }));
+}
+
+/* ============================== 申论源 JSON（直接读取） ============================== */
+
+export function shenlunSourcePaperDbId(paperId: number | string): string {
+  return `fenbi-shenlun-${paperId}`;
+}
+
+/** 申论根目录：优先取行测根目录的同级「申论」，再按开发态路径回退。 */
+function resolveShenlunRoot(_ctx: DbContext): string | null {
+  const xingce = resolveSourceRoot(_ctx);
+  if (xingce !== null) {
+    const sibling = path.join(path.dirname(xingce), '申论');
+    if (existsSync(path.join(sibling, 'catalog.json'))) return sibling;
+  }
+  const candidates: string[] = [];
+  try {
+    candidates.push(path.join(app.getAppPath(), '历年试卷', '题库', '申论'));
+  } catch {
+    // Node 测试环境没有 electron.app
+  }
+  candidates.push(
+    path.join(process.cwd(), '历年试卷', '题库', '申论'),
+    path.join(process.cwd(), 'gongkao-app', '历年试卷', '题库', '申论')
+  );
+  for (const candidate of candidates) {
+    if (existsSync(path.join(candidate, 'catalog.json'))) return candidate;
+  }
+  return null;
+}
+
+/** 申论历年试卷列表：直接读 历年试卷/题库/申论/catalog.json（由源 JSON 生成）。 */
+export function listShenlunSourcePapers(ctx: DbContext): ContentPackPaper[] {
+  const root = resolveShenlunRoot(ctx);
+  if (root === null) return [];
+  let catalog: SourceCatalog;
+  try {
+    catalog = readCatalog(root);
+  } catch (error) {
+    console.warn('[shenlun-source] catalog unreadable:', error);
+    return [];
+  }
+  return catalog.papers.map((paper) => ({
+    id: shenlunSourcePaperDbId(paper.paperId),
+    source: paper.source,
+    year: paper.year,
+    region: paper.region,
+    examType: paper.group,
+    variant: paper.variant,
+    difficulty: paper.difficulty,
+    questionCount: paper.questionCount,
+    chapters: Array.isArray(paper.chapters) ? paper.chapters : [],
+    pdfFile: paper.pdfFile,
+    questionIds: paper.questionIds.map(String),
+    ...(paper.category === undefined ? {} : { category: paper.category }),
+    ...(paper.subCategory === undefined || paper.subCategory === '' ? {} : { subCategory: paper.subCategory }),
+    ...(paper.categories === undefined ? {} : { categories: paper.categories }),
+    ...(paper.subCategories === undefined ? {} : { subCategories: paper.subCategories }),
+    ...(paper.recommended === undefined ? {} : { recommended: paper.recommended })
+  }));
+}
+
+const SHENLUN_TYPE_META: Record<number, { module: QuestionImportDto['module']; subModule: string }> = {
+  21: { module: 'shenlun_summary', subModule: '归纳概括' },
+  22: { module: 'shenlun_analysis', subModule: '综合分析' },
+  23: { module: 'shenlun_countermeasure', subModule: '提出对策' },
+  24: { module: 'shenlun_practical_writing', subModule: '应用文写作' },
+  25: { module: 'shenlun_essay', subModule: '文章写作' },
+  26: { module: 'shenlun_analysis', subModule: '综合题' }
+};
+
+const SHENLUN_ACCESSORY_TITLES: Record<string, string> = {
+  demonstrate: '解析',
+  zstz: '知识拓展',
+  thought: '作答思路',
+  process: '作答过程',
+  method: '方法点拨',
+  reference: '参考答案'
+};
+
+interface ShenlunQuestion extends Omit<SourceQuestion, 'correctAnswer'> {
+  correctAnswer?: string | null;
+}
+
+async function buildShenlunDtos(
+  root: string,
+  paper: CatalogPaper,
+  assets: AssetStore
+): Promise<PaperBuildResult> {
+  const file = jsonPathOf(root, paper);
+  if (!existsSync(file)) throw new Error(`源 JSON 不存在：${file}`);
+  const bundle = readSourceBundle(file);
+  const solutions = bundle.solutions.solutions as unknown as ShenlunQuestion[];
+  if (solutions.length !== paper.questionCount) {
+    throw new Error(`源题量不符：catalog=${paper.questionCount}，JSON=${solutions.length}`);
+  }
+  const materials = bundle.solutions.materials ?? [];
+  const materialsById = new Map(
+    materials
+      .filter((m) => m !== null && typeof m === 'object' && m.id !== undefined)
+      .map((m) => [String(m.id), m])
+  );
+
+  // 先把整套卷的图片全部缓存；任何一张失败就让整套卷导入失败，不产生半套卷。
+  const urls = new Set<string>();
+  for (const material of materials) collectImageUrls(material.content ?? '', urls);
+  for (const question of solutions) {
+    collectImageUrls(question.content ?? '', urls);
+    collectImageUrls(question.material ?? '', urls);
+    collectImageUrls(question.solution ?? '', urls);
+    for (const accessory of question.accessories ?? []) collectImageUrls(accessory.content ?? '', urls);
+    for (const accessory of question.solutionAccessories ?? []) collectImageUrls(accessory.content ?? '', urls);
+  }
+  await assets.ensure([...urls]);
+
+  const dtos: QuestionImportDto[] = [];
+  const warnings: string[] = [];
+  for (const question of solutions) {
+    if (question === null || typeof question !== 'object' || typeof question.id !== 'number') {
+      throw new Error('申论源 JSON 存在缺少 id 的题目');
+    }
+    const externalId = `shenlun-${question.id}`;
+    const rawContent = typeof question.content === 'string' ? question.content : '';
+    const markerIds = [...rawContent.matchAll(/\[materialid\](\d+)\[\/materialid\]/g)]
+      .map((m) => m[1] ?? '')
+      .filter((id) => id !== '');
+    const cleanContent = rawContent.replace(/\[materialid\]\d+\[\/materialid\]/g, '');
+    const stem = htmlToMarkdown(cleanContent, assets);
+    if (stem.trim() === '') throw new Error(`题目 ${externalId} 题干为空`);
+    const meta = SHENLUN_TYPE_META[Number(question.type)] ?? {
+      module: 'shenlun_summary' as QuestionImportDto['module'],
+      subModule: '申论'
+    };
+
+    let material = '';
+    let groupId: string | undefined;
+    const indexes = Array.isArray(question.materialIndexes) ? question.materialIndexes : [];
+    let chosen: SourceMaterial[] = [];
+    if (indexes.length > 0) {
+      chosen = indexes
+        .map((index) => materials[index])
+        .filter((m): m is SourceMaterial => m !== undefined && m !== null);
+    } else if (markerIds.length > 0) {
+      chosen = markerIds
+        .map((id) => materialsById.get(id))
+        .filter((m): m is SourceMaterial => m !== undefined && m !== null);
+    } else if (typeof question.material === 'string' && question.material.trim() !== '') {
+      material = htmlToMarkdown(question.material, assets);
+    } else {
+      chosen = materials;
+    }
+    if (chosen.length > 0) {
+      const parts: string[] = [];
+      for (const item of chosen) {
+        const md = htmlToMarkdown(item.content ?? '', assets);
+        if (md !== '') parts.push(md);
+        if (groupId === undefined && item.id !== undefined) groupId = `fenbi-material-${item.id}`;
+      }
+      material = parts.join('\n\n---\n\n');
+    }
+
+    const referenceAccessory = (question.solutionAccessories ?? []).find((a) => a.label === 'reference');
+    let reference =
+      referenceAccessory !== undefined && typeof referenceAccessory.content === 'string'
+        ? htmlToMarkdown(referenceAccessory.content, assets)
+        : '';
+    if (reference === '' && typeof question.correctAnswer === 'string') {
+      reference = htmlToMarkdown(question.correctAnswer, assets);
+    }
+    if (reference === '') reference = '（粉笔源数据未提供参考答案）';
+
+    const explanationParts: string[] = [];
+    for (const accessory of question.solutionAccessories ?? []) {
+      if (accessory === null || typeof accessory !== 'object' || accessory.label === 'reference') continue;
+      const md = htmlToMarkdown(accessory.content ?? '', assets);
+      if (md === '') continue;
+      const title = SHENLUN_ACCESSORY_TITLES[accessory.label ?? ''] ?? String(accessory.label ?? '解析');
+      explanationParts.push(`### ${title}\n\n${md}`);
+    }
+    if (
+      typeof question.solution === 'string' &&
+      question.solution.trim() !== '' &&
+      !/<p/i.test(question.solution)
+    ) {
+      const md = htmlToMarkdown(question.solution, assets);
+      if (md !== '') explanationParts.push(`### 解析\n\n${md}`);
+    }
+    let explanation = explanationParts.join('\n\n');
+    if (explanation.trim() === '') explanation = '（粉笔源数据未提供解析）';
+
+    const imageCount =
+      (stem.match(/data:image\//g)?.length ?? 0) +
+      (material.match(/data:image\//g)?.length ?? 0) +
+      (reference.match(/data:image\//g)?.length ?? 0) +
+      (explanation.match(/data:image\//g)?.length ?? 0);
+    dtos.push({
+      type: 'essay',
+      stem,
+      correctAnswer: reference,
+      explanation,
+      module: meta.module,
+      subModule: meta.subModule,
+      difficulty: Math.min(5, Math.max(1, Math.ceil(((Number(question.difficulty) || 3) * 5) / 8))),
+      source: paper.source,
+      year: paper.year,
+      region: paper.region,
+      externalId,
+      paperKey: paper.source,
+      fingerprintKey: externalId,
+      hasImages: imageCount > 0,
+      imageCount,
+      ...(material.trim() === '' ? {} : { material, ...(groupId === undefined ? {} : { groupId }) }),
+      tags: ['申论', meta.subModule]
+    });
+    if (dtos.length % 200 === 0) warnings.push(`已转换 ${dtos.length} 题`);
+  }
+  return { dtos, warnings };
+}
+
+/**
+ * 申论智能组卷：直接从本地源 JSON 按模块抽 5 题，只导入最终选中的题目。
+ *
+ * 与行测源组卷的差异：申论是主观题，按「每个模块 1 题」固定 5 题；
+ * 不整卷导入、不提前铺满数据库；近 10 年优先，尽量避开做过的题（不足时才放宽）。
+ */
+export async function composeShenlunSourceQuestions(
+  ctx: DbContext,
+  config: SourceComposeConfig
+): Promise<SourceComposeResult> {
+  const requested = Object.entries(config.moduleCounts ?? {})
+    .filter(([module, count]) => module.startsWith('shenlun_') && Number(count) > 0)
+    .map(([module, count]) => [module, Math.max(0, Math.floor(Number(count)))] as const);
+  const requestedTotal = requested.reduce((sum, [, count]) => sum + count, 0);
+  if (
+    requested.length !== 5 ||
+    requestedTotal !== 5 ||
+    requested.some(([, count]) => count !== 1)
+  ) {
+    throw new Error('申论智能组卷固定 5 题：5 个模块各 1 题，不能修改题量');
+  }
+
+  const root = resolveShenlunRoot(ctx);
+  if (root === null) throw new Error('未找到申论源题库目录（历年试卷/题库/申论/catalog.json）');
+  const catalog = readCatalog(root);
+  const nowYear = new Date().getFullYear();
+  const rng = seededRandom(config.seed);
+  const candidates = catalog.papers
+    .filter((paper) => paper.questionCount > 0)
+    .filter((paper) => config.yearFrom === undefined || paper.year >= config.yearFrom)
+    .map((paper) => {
+      const age = Math.max(0, nowYear - paper.year);
+      const weight = age <= 10 ? 12 - age : 1;
+      return { paper, key: Math.pow(Math.max(rng(), Number.MIN_VALUE), 1 / weight) };
+    })
+    .sort((a, b) => b.key - a.key)
+    .map((entry) => entry.paper);
+
+  const recent =
+    config.avoidDone === true
+      ? new Set(
+          (
+            ctx.raw
+              .prepare(
+                `SELECT DISTINCT q.external_id AS id
+                 FROM answer_records ar JOIN questions q ON q.id = ar.question_id
+                 WHERE q.external_id IS NOT NULL`
+              )
+              .all() as Array<{ id: string }>
+          ).map((row) => row.id)
+        )
+      : new Set<string>();
+
+  const assets = new AssetStore(root);
+  const dtosByPaper = new Map<number, QuestionImportDto[]>();
+  const selected: QuestionImportDto[] = [];
+  const selectedExternal = new Set<string>();
+  const remaining = new Map(requested);
+
+  const loadDtos = async (paperId: number, paper: CatalogPaper): Promise<QuestionImportDto[]> => {
+    const cached = dtosByPaper.get(paperId);
+    if (cached !== undefined) return cached;
+    const { dtos } = await buildShenlunDtos(root, paper, assets);
+    dtosByPaper.set(paperId, dtos);
+    return dtos;
+  };
+
+  // 第一轮避开做过的题；仍不足时第二轮才放宽，符合“尽量避开、不绝对”的口径。
+  for (const allowDone of [false, true]) {
+    for (const paper of candidates) {
+      if (remaining.size === 0) break;
+      const dtos = await loadDtos(paper.paperId, paper);
+      for (const dto of dtos) {
+        const module = String(dto.module);
+        const need = remaining.get(module) ?? 0;
+        if (need <= 0) continue;
+        const externalId = String(dto.externalId ?? '');
+        if (externalId === '' || selectedExternal.has(externalId)) continue;
+        if (!allowDone && recent.has(externalId)) continue;
+        selected.push(dto);
+        selectedExternal.add(externalId);
+        if (need === 1) remaining.delete(module);
+        else remaining.set(module, need - 1);
+      }
+      if (remaining.size === 0) break;
+    }
+    if (remaining.size === 0) break;
+  }
+
+  if (remaining.size > 0) {
+    throw new Error(
+      `申论题池不足：还缺 ${[...remaining.entries()]
+        .map(([module, count]) => `${module} ${count} 题`)
+        .join('、')}`
+    );
+  }
+
+  // 按申论卷面顺序排列：第 1 题 10 分、第 5 题 35 分；不能让跨卷抽题打乱首尾分值。
+  const shenlunOrder = [
+    'shenlun_summary',
+    'shenlun_analysis',
+    'shenlun_countermeasure',
+    'shenlun_practical_writing',
+    'shenlun_essay'
+  ];
+  selected.sort(
+    (a, b) =>
+      shenlunOrder.indexOf(String(a.module)) - shenlunOrder.indexOf(String(b.module))
+  );
+
+  const summary = executeImport(ctx, selected, 'skip', null, true, {
+    sourceFile: 'source-compose:shenlun/智能组卷',
+    format: 'json'
+  });
+  if (summary.failed.length > 0) {
+    throw new Error(
+      `申论题目入库失败：${summary.failed
+        .slice(0, 3)
+        .map((failure) => `第 ${failure.index + 1} 题 ${failure.reason}`)
+        .join('；')}`
+    );
+  }
+
+  const externalIds = selected.map((dto) => String(dto.externalId ?? '')).filter((id) => id !== '');
+  const rows: Array<{ id: string; externalId: string | null }> = [];
+  for (let offset = 0; offset < externalIds.length; offset += 500) {
+    const chunk = externalIds.slice(offset, offset + 500);
+    rows.push(
+      ...ctx.orm
+        .select({ id: questions.id, externalId: questions.externalId })
+        .from(questions)
+        .where(inArray(questions.externalId, chunk))
+        .all()
+    );
+  }
+  const idByExternal = new Map(
+    rows
+      .filter((row): row is { id: string; externalId: string } => row.externalId !== null)
+      .map((row) => [row.externalId, row.id])
+  );
+  const questionIds = selected
+    .map((dto) => idByExternal.get(String(dto.externalId ?? '')))
+    .filter((id): id is string => id !== undefined);
+  if (questionIds.length !== requestedTotal) {
+    throw new Error(`申论题目入库后数量不符：需要 ${requestedTotal} 题，实际 ${questionIds.length} 题`);
+  }
+
+  const moduleDistribution: Record<string, number> = {};
+  const subModuleDistribution: Record<string, number> = {};
+  let totalTimeEstimateSeconds = 0;
+  for (const dto of selected) {
+    const module = String(dto.module);
+    moduleDistribution[module] = (moduleDistribution[module] ?? 0) + 1;
+    const subModule = String(dto.subModule ?? '');
+    if (subModule !== '') subModuleDistribution[subModule] = (subModuleDistribution[subModule] ?? 0) + 1;
+    totalTimeEstimateSeconds += 25 * 60;
+  }
+
+  return {
+    questionIds,
+    meta: {
+      moduleDistribution,
+      subModuleDistribution,
+      difficultyDistribution: { easy: 0, medium: 0, hard: 0 },
+      totalTimeEstimateSeconds,
+      warnings: summary.skipped > 0 ? [`${summary.skipped} 道申论题已存在，直接复用`] : []
+    }
+  };
+}
+
+/** 按需导入一套申论源 JSON，返回数据库试卷 id（fenbi-shenlun-<paperId>）。 */
+export async function importShenlunSourcePaper(
+  ctx: DbContext,
+  paperIdInput: string | number
+): Promise<{ paperId: string; imported: number; skipped: number; total: number; questionCount: number }> {
+  const root = resolveShenlunRoot(ctx);
+  if (root === null) throw new Error('未找到申论源题库目录（历年试卷/题库/申论/catalog.json）');
+  const numeric = Number(String(paperIdInput).replace(/^fenbi-shenlun-/, ''));
+  if (!Number.isFinite(numeric) || numeric <= 0) throw new Error(`申论试卷 id 不合法：${String(paperIdInput)}`);
+  const catalog = readCatalog(root);
+  const paper = catalog.papers.find((row) => row.paperId === numeric);
+  if (paper === undefined) throw new Error(`申论 catalog.json 中没有这套卷：${numeric}`);
+  const id = shenlunSourcePaperDbId(numeric);
+  const imported = importedPaperMap(ctx);
+  const existing = imported.get(id);
+  if (existing !== undefined && existing.linked >= paper.questionCount) {
+    return {
+      paperId: id,
+      imported: 0,
+      skipped: paper.questionCount,
+      total: paper.questionCount,
+      questionCount: paper.questionCount
+    };
+  }
+  const assets = new AssetStore(root);
+  const { dtos } = await buildShenlunDtos(root, paper, assets);
+  for (const dto of dtos) {
+    const problem = validateDto(dto);
+    if (problem !== null) throw new Error(`题目 ${String(dto.externalId)} 校验失败：${problem}`);
+  }
+  const summary = executeImport(ctx, dtos, 'skip', null, true, {
+    sourceFile: `source-library:${paper.folder}/${String(paper.pdfFile).replace(/\.pdf$/i, '')}.json`,
+    format: 'json'
+  });
+  if (summary.failed.length > 0) {
+    throw new Error(
+      `有 ${summary.failed.length} 道申论题入库失败：${summary.failed
+        .slice(0, 3)
+        .map((f) => `第 ${f.index + 1} 题 ${f.reason}`)
+        .join('；')}`
+    );
+  }
+  const externalIds = dtos.map((dto) => String(dto.externalId));
+  const questionRows: Array<{ id: string; externalId: string | null }> = [];
+  for (let offset = 0; offset < externalIds.length; offset += 500) {
+    const chunk = externalIds.slice(offset, offset + 500);
+    questionRows.push(
+      ...ctx.orm
+        .select({ id: questions.id, externalId: questions.externalId })
+        .from(questions)
+        .where(inArray(questions.externalId, chunk))
+        .all()
+    );
+  }
+  const byExternal = new Map<string, string>();
+  for (const row of questionRows) {
+    if (row.externalId === null) continue;
+    byExternal.set(row.externalId, row.id);
+    const numericId = /^shenlun-(\d+)$/.exec(row.externalId)?.[1];
+    if (numericId !== undefined) byExternal.set(numericId, row.id);
+  }
+  upsertPaper(ctx, paper, byExternal, root, id);
+  indexSinglePaper(ctx, root, paper);
+  return {
+    paperId: id,
+    imported: summary.imported,
+    skipped: summary.skipped,
+    total: dtos.length,
+    questionCount: paper.questionCount
+  };
+}
+
+/* ============================== 智能组卷：直接从未导入的源 JSON 抽题 ============================== */
+
+const SOURCE_MODULE_ORDER: Array<QuestionImportDto['module']> = [
+  'political_theory',
+  'common_knowledge',
+  'verbal',
+  'quantitative',
+  'judgment',
+  'data_analysis'
+];
+
+const SOURCE_MODULE_LABELS: Record<string, string> = {
+  political_theory: '政治理论',
+  common_knowledge: '常识判断',
+  verbal: '言语理解与表达',
+  quantitative: '数量关系',
+  judgment: '判断推理',
+  data_analysis: '资料分析'
+};
+
+/** 粉笔行测卷面默认题量：政治 20 / 常识 15 / 言语 30 / 数量 10 / 判断 35 / 资料 20。 */
+const SOURCE_DEFAULT_COUNTS: Record<string, number> = {
+  political_theory: 20,
+  common_knowledge: 15,
+  verbal: 30,
+  quantitative: 10,
+  judgment: 35,
+  data_analysis: 20
+};
+
+interface SourcePoolCache {
+  key: string;
+  byModule: Map<string, SourcePoolSegment[]>;
+}
+
+let sourcePoolCache: SourcePoolCache | null = null;
+
+function sourcePoolOf(ctx: DbContext): { root: string; pool: SourcePoolCache; catalog: SourceCatalog } {
+  const root = resolveSourceRoot(ctx);
+  if (root === null) throw new Error('未找到源题库目录（历年试卷/题库/行测）');
+  const catalogFile = path.join(root, 'catalog.json');
+  const st = statSync(catalogFile);
+  const key = `${root}|${st.size}|${st.mtimeMs}`;
+  if (sourcePoolCache !== null && sourcePoolCache.key === key) {
+    return { root, pool: sourcePoolCache, catalog: readCatalog(root) };
+  }
+  const catalog = readCatalog(root);
+  const byModule = buildSourcePoolSegments(catalog.papers, moduleForChapter);
+  sourcePoolCache = { key, byModule };
+  return { root, pool: sourcePoolCache, catalog };
+}
+
+function seededRandom(seed: number | string | undefined): () => number {
+  if (seed === undefined || seed === null || seed === '') {
+    return () => randomInt(0, 1_000_000) / 1_000_000;
+  }
+  let h = 2166136261;
+  for (const ch of String(seed)) {
+    h ^= ch.codePointAt(0) ?? 0;
+    h = Math.imul(h, 16777619);
+  }
+  let state = h >>> 0;
+  return () => {
+    state += 0x6d2b79f5;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** 把粉笔 keypoint 名称归到用户要求的宽口径子模块。 */
+function broadSubModule(
+  module: QuestionImportDto['module'],
+  keypoint: string | undefined
+): string | null {
+  const name = (keypoint ?? '').trim();
+  if (module === 'verbal') {
+    if (/语句|排序|接语|衔接|下文推断/.test(name)) return '语句表达';
+    if (/词句理解/.test(name)) return '片段阅读';
+    if (/选词|填空|成语|实词|虚词|词的辨析|混搭/.test(name)) return '选词填空';
+    return '片段阅读';
+  }
+  if (module === 'judgment') {
+    if (/图形|数量规律|位置规律|样式规律|属性规律|空间|六面体|截面|视图|拼合|黑白块|特殊规律/.test(name)) {
+      return '图形推理';
+    }
+    if (/定义/.test(name)) return '定义判断';
+    // 类比推理的 keypoint 常写作「语义-其他 / 逻辑关系-对应关系 / 语义关系-近义关系」，
+    // 不一定带「类比」二字；必须在逻辑判断之前识别。
+    if (/类比|语义|逻辑关系|全同|近义|反义|并列|包容|交叉|对应/.test(name)) {
+      return '类比推理';
+    }
+    return '逻辑判断';
+  }
+  return null;
+}
+
+/**
+ * 按「模块 + 宽口径子模块」从候选源卷中抽题。
+ * 只读取候选卷 JSON 的 keypoints/题号，不下载图片、不写数据库；
+ * 读完仍未满足时返回已有结果，由调用方用模块级抽样补齐并给出 warning。
+ */
+function selectSourceBySubModules(
+  root: string,
+  catalog: SourceCatalog,
+  config: SourceComposeConfig,
+  counts: Record<string, number>,
+  rng: () => number,
+  recent: ReadonlySet<string> | null,
+  used: Set<string>,
+  warnings: string[]
+): SelectedSourceEntry[] {
+  const subTargets = config.subModuleCounts ?? {};
+  const wantedModules = new Map<string, number>();
+  for (const module of SOURCE_MODULE_ORDER) {
+    const want = Math.max(0, Math.floor(Number(counts[module] ?? 0)));
+    if (want > 0) wantedModules.set(module, want);
+  }
+  if (wantedModules.size === 0) return [];
+
+  const regions = config.regions !== undefined && config.regions.length > 0 ? new Set(config.regions) : null;
+  const paperPasses = (paper: CatalogPaper): boolean => {
+    if (config.yearFrom !== undefined && paper.year < config.yearFrom) return false;
+    if (regions !== null && !regions.has(paper.region)) return false;
+    if (config.difficultyMin !== undefined && paper.difficulty < config.difficultyMin) return false;
+    if (config.difficultyMax !== undefined && paper.difficulty > config.difficultyMax) return false;
+    return true;
+  };
+  const currentYear = new Date().getFullYear();
+  const weighted = catalog.papers
+    .filter(paperPasses)
+    .map((paper) => {
+      const age = Math.max(0, currentYear - paper.year);
+      const weight = age <= 10 ? 12 - age : 1;
+      return { paper, key: Math.pow(Math.max(rng(), Number.MIN_VALUE), 1 / weight) };
+    })
+    .sort((a, b) => b.key - a.key)
+    .map((entry) => entry.paper);
+
+  const selected: SelectedSourceEntry[] = [];
+  const selectedByModule = new Map<string, number>();
+  const selectedBySub = new Map<string, Map<string, number>>();
+  const allMet = (): boolean =>
+    [...wantedModules.entries()].every(([module, want]) => (selectedByModule.get(module) ?? 0) >= want);
+
+  let readPapers = 0;
+  for (const paper of weighted) {
+    if (allMet() || readPapers >= 120) break;
+    readPapers += 1;
+    let bundle: SourceBundle;
+    try {
+      bundle = readSourceBundle(jsonPathOf(root, paper));
+    } catch (error) {
+      warnings.push(`跳过「${paper.source}」：${error instanceof Error ? error.message : String(error)}`);
+      continue;
+    }
+    const order = [...Array(paper.questionIds.length).keys()];
+    for (let i = order.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = order[i] as number;
+      order[i] = order[j] as number;
+      order[j] = tmp;
+    }
+    for (const index of order) {
+      if (allMet()) break;
+      const chapter = chapterForIndex(paper, index);
+      const module = moduleForChapter(chapter.name);
+      const moduleWant = wantedModules.get(module);
+      if (moduleWant === undefined) continue;
+      if ((selectedByModule.get(module) ?? 0) >= moduleWant) continue;
+      const externalId = paper.questionIds[index];
+      if (externalId === undefined) continue;
+      const id = String(externalId);
+      if (used.has(id)) continue;
+      if (recent !== null && recent.has(id)) continue;
+
+      const targetForModule = subTargets[module];
+      let subModule: string | null = null;
+      if (targetForModule !== undefined) {
+        subModule = broadSubModule(module, bundle.keypoints[index]?.[0]?.name);
+        if (subModule === null) continue;
+        const target = Math.max(0, Math.floor(Number(targetForModule[subModule] ?? 0)));
+        if (target <= 0) continue;
+        const subMap = selectedBySub.get(module) ?? new Map<string, number>();
+        if ((subMap.get(subModule) ?? 0) >= target) continue;
+      }
+
+      const count = Math.max(1, Number(chapter.questionCount) || 1);
+      const timePer =
+        typeof chapter.timeSeconds === 'number' && count > 0 ? chapter.timeSeconds / count : 60;
+      selected.push({
+        paperId: paper.paperId,
+        externalId: id,
+        module,
+        ...(subModule === null ? {} : { subModule }),
+        year: paper.year,
+        difficulty: paper.difficulty,
+        region: paper.region,
+        timeSeconds: timePer
+      });
+      used.add(id);
+      selectedByModule.set(module, (selectedByModule.get(module) ?? 0) + 1);
+      if (subModule !== null) {
+        const subMap = selectedBySub.get(module) ?? new Map<string, number>();
+        subMap.set(subModule, (subMap.get(subModule) ?? 0) + 1);
+        selectedBySub.set(module, subMap);
+      }
+    }
+  }
+  return selected;
+}
+
+export interface SourceComposeConfig {
+  mode?: string;
+  moduleCounts?: Record<string, number>;
+  yearFrom?: number | undefined;
+  excludeRecentDays?: number | undefined;
+  regions?: string[] | undefined;
+  difficultyMin?: number | undefined;
+  difficultyMax?: number | undefined;
+  avoidDone?: boolean | undefined;
+  strictCount?: boolean | undefined;
+  subModuleCounts?: Record<string, Record<string, number>> | undefined;
+  seed?: number | string | undefined;
+}
+
+export interface SourceComposeResult {
+  questionIds: string[];
+  meta: {
+    moduleDistribution: Record<string, number>;
+    subModuleDistribution: Record<string, number>;
+    difficultyDistribution: Record<string, number>;
+    totalTimeEstimateSeconds: number;
+    warnings: string[];
+  };
+}
+
+/**
+ * 智能组卷：从全部已下载的历年试卷 JSON 里按模块题量随机抽题。
+ * importSelected=false 时只返回预览（questionIds 为 src: 前缀的占位），不写数据库；
+ * importSelected=true 时只导入被抽中的题目，并建立一张隐藏的「智能组卷」试卷用于会话关联，
+ * 这样专题题库仍然为 0（题目都挂在 paper_questions 上）。
+ */
+export async function composeSourceQuestions(
+  ctx: DbContext,
+  config: SourceComposeConfig,
+  importSelected: boolean
+): Promise<SourceComposeResult> {
+  const { root, pool, catalog } = sourcePoolOf(ctx);
+  const rng = seededRandom(config.seed);
+  const counts =
+    config.moduleCounts !== undefined && Object.keys(config.moduleCounts).length > 0
+      ? config.moduleCounts
+      : SOURCE_DEFAULT_COUNTS;
+  const regions = config.regions !== undefined && config.regions.length > 0 ? new Set(config.regions) : null;
+  // 智能组卷默认避开所有做过的题（不是绝对）：先全量排除，抽不满时再放宽。
+  // 快速练习仍按原有「近 N 天避重」口径。
+  const recent =
+    config.avoidDone === true
+      ? new Set(
+          (
+            ctx.raw
+              .prepare(
+                `SELECT DISTINCT q.external_id AS id
+                 FROM answer_records ar JOIN questions q ON q.id = ar.question_id
+                 WHERE q.external_id IS NOT NULL`
+              )
+              .all() as Array<{ id: string }>
+          ).map((row) => row.id)
+        )
+      : config.excludeRecentDays !== undefined && config.excludeRecentDays > 0
+        ? new Set(
+            (
+              ctx.raw
+                .prepare(
+                  `SELECT DISTINCT q.external_id AS id
+                   FROM answer_records ar JOIN questions q ON q.id = ar.question_id
+                   WHERE ar.answered_at >= ? AND q.external_id IS NOT NULL`
+                )
+                .all(Date.now() - config.excludeRecentDays * 24 * 60 * 60 * 1000) as Array<{ id: string }>
+            ).map((row) => row.id)
+          )
+        : null;
+  const passes = (segment: SourcePoolSegment): boolean => {
+    if (config.yearFrom !== undefined && segment.year < config.yearFrom) return false;
+    if (regions !== null && !regions.has(segment.region)) return false;
+    if (config.difficultyMin !== undefined && segment.difficulty < config.difficultyMin) return false;
+    if (config.difficultyMax !== undefined && segment.difficulty > config.difficultyMax) return false;
+    return true;
+  };
+
+  const warnings: string[] = [];
+  const used = new Set<string>();
+  const paperById = new Map(catalog.papers.map((paper) => [paper.paperId, paper]));
+  const selected: SelectedSourceEntry[] = [];
+  const hasSubTargets =
+    config.subModuleCounts !== undefined && Object.keys(config.subModuleCounts).length > 0;
+  if (hasSubTargets) {
+    selected.push(
+      ...selectSourceBySubModules(root, catalog, config, counts, rng, recent, used, warnings)
+    );
+    // 子模块候选不足时，用模块级抽样补齐；这会破坏严格子模块分布，必须明确提示。
+    const selectedByModule = new Map<string, number>();
+    for (const entry of selected) {
+      selectedByModule.set(entry.module, (selectedByModule.get(entry.module) ?? 0) + 1);
+    }
+    let filled = 0;
+    for (const module of SOURCE_MODULE_ORDER) {
+      const want = Math.max(0, Math.floor(Number(counts[module] ?? 0)));
+      const missing = want - (selectedByModule.get(module) ?? 0);
+      if (missing <= 0) continue;
+      const candidates = (pool.byModule.get(module) ?? []).filter(passes);
+      const result = sampleSourceSegments(
+        candidates,
+        paperById,
+        missing,
+        used,
+        recent,
+        rng,
+        (segment) => {
+          const age = Math.max(0, new Date().getFullYear() - segment.year);
+          return age <= 10 ? 12 - age : 1;
+        }
+      );
+      if (result.picked.length > 0) {
+        selected.push(...result.picked);
+        filled += result.picked.length;
+      }
+      if (result.available < missing) {
+        warnings.push(
+          `模块 ${SOURCE_MODULE_LABELS[module] ?? module} 可用 ${result.available} 题，不足 ${missing} 题`
+        );
+      }
+    }
+    if (filled > 0) {
+      warnings.push(
+        `部分子模块题目不足，已用模块级抽题补齐 ${filled} 题；言语/判断的子模块分布可能偏离目标`
+      );
+    }
+  } else {
+    for (const module of SOURCE_MODULE_ORDER) {
+      const want = Math.max(0, Math.floor(Number(counts[module] ?? 0)));
+      if (want === 0) continue;
+      const candidates = (pool.byModule.get(module) ?? []).filter(passes);
+      const result = sampleSourceSegments(
+        candidates,
+        paperById,
+        want,
+        used,
+        recent,
+        rng,
+        // 近 10 年优先：年份越近权重越高，10 年前权重降为 1。
+        (segment) => {
+          const age = Math.max(0, new Date().getFullYear() - segment.year);
+          return age <= 10 ? 12 - age : 1;
+        }
+      );
+      if (result.available < want) {
+        warnings.push(
+          `模块 ${SOURCE_MODULE_LABELS[module] ?? module} 可用 ${result.available} 题，不足 ${want} 题`
+        );
+      }
+      selected.push(...result.picked);
+    }
+  }
+  const requestedTotal = SOURCE_MODULE_ORDER.reduce(
+    (sum, module) => sum + Math.max(0, Math.floor(Number(counts[module] ?? 0))),
+    0
+  );
+  // 题量不足且开了「避开做过的题」：先允许重复做过的题补齐，而不是直接失败。
+  // 仍然保证同一场组卷内不重复（used 集合继续生效）。
+  if (config.avoidDone === true && selected.length < requestedTotal) {
+    const selectedByModule = new Map<string, number>();
+    for (const entry of selected) {
+      selectedByModule.set(entry.module, (selectedByModule.get(entry.module) ?? 0) + 1);
+    }
+    let relaxed = 0;
+    for (const module of SOURCE_MODULE_ORDER) {
+      const want = Math.max(0, Math.floor(Number(counts[module] ?? 0)));
+      const missing = want - (selectedByModule.get(module) ?? 0);
+      if (missing <= 0) continue;
+      const candidates = (pool.byModule.get(module) ?? []).filter(passes);
+      const retry = sampleSourceSegments(
+        candidates,
+        paperById,
+        missing,
+        used,
+        null,
+        rng,
+        (segment) => {
+          const age = Math.max(0, new Date().getFullYear() - segment.year);
+          return age <= 10 ? 12 - age : 1;
+        }
+      );
+      if (retry.picked.length > 0) {
+        selected.push(...retry.picked);
+        relaxed += retry.picked.length;
+      }
+    }
+    if (relaxed > 0) {
+      warnings.push(`已做过的题较多，为保证题量放宽避重 ${relaxed} 题（同一场仍然不重复）`);
+    }
+  }
+  if (config.strictCount === true && selected.length < requestedTotal) {
+    throw new Error(
+      `题量不足：需要 ${requestedTotal} 题，当前只能抽取 ${selected.length} 题。` +
+        (warnings.length > 0 ? `原因：${warnings.join('；')}` : '')
+    );
+  }
+  const moduleDistribution: Record<string, number> = {};
+  const subModuleDistribution: Record<string, number> = {};
+  const difficultyDistribution: Record<string, number> = { easy: 0, medium: 0, hard: 0 };
+  let totalTimeEstimateSeconds = 0;
+  for (const entry of selected) {
+    moduleDistribution[entry.module] = (moduleDistribution[entry.module] ?? 0) + 1;
+    if (entry.subModule !== undefined) {
+      subModuleDistribution[entry.subModule] = (subModuleDistribution[entry.subModule] ?? 0) + 1;
+    }
+    const bucket = entry.difficulty <= 2.5 ? 'easy' : entry.difficulty >= 4 ? 'hard' : 'medium';
+    difficultyDistribution[bucket] = (difficultyDistribution[bucket] ?? 0) + 1;
+    totalTimeEstimateSeconds += Math.max(30, Math.round(entry.timeSeconds));
+  }
+  const meta = {
+    moduleDistribution,
+    subModuleDistribution,
+    difficultyDistribution,
+    totalTimeEstimateSeconds,
+    warnings
+  };
+  if (!importSelected) {
+    return { questionIds: selected.map((entry) => `src:${entry.externalId}`), meta };
+  }
+  if (selected.length === 0) throw new Error('源题库没有可抽取的题目');
+
+  const catalogById = paperById;
+  const groups = new Map<number, string[]>();
+  for (const entry of selected) {
+    const list = groups.get(entry.paperId) ?? [];
+    list.push(entry.externalId);
+    groups.set(entry.paperId, list);
+  }
+  const assets = new AssetStore(root);
+  const importedIds = new Set<string>();
+  for (const [paperId, externalIds] of groups) {
+    const paper = catalogById.get(paperId);
+    if (paper === undefined) continue;
+    try {
+      const { dtos } = await buildPaperDtos(root, paper, assets, new Set(externalIds));
+      const summary = executeImport(ctx, dtos, 'skip', null, true, {
+        sourceFile: `source-compose:${paper.folder}/${String(paper.pdfFile).replace(/\.pdf$/i, '')}.json`,
+        format: 'json'
+      });
+      if (summary.failed.length > 0) {
+        warnings.push(`「${paper.source}」有 ${summary.failed.length} 题导入失败`);
+      }
+      for (const dto of dtos) importedIds.add(String(dto.externalId));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`[source-compose] 跳过 ${paper.source}: ${message}`);
+      warnings.push(`跳过「${paper.source}」：${message}`);
+    }
+  }
+  const successful = selected.filter((entry) => importedIds.has(entry.externalId));
+  if (successful.length === 0) {
+    throw new Error(`抽取到的题目全部导入失败：${warnings.slice(-5).join('；') || '未知原因'}`);
+  }
+
+  const externalIds = successful.map((entry) => entry.externalId);
+  const rows: Array<{ id: string; externalId: string | null }> = [];
+  for (let offset = 0; offset < externalIds.length; offset += 500) {
+    const chunk = externalIds.slice(offset, offset + 500);
+    rows.push(
+      ...ctx.orm
+        .select({ id: questions.id, externalId: questions.externalId })
+        .from(questions)
+        .where(inArray(questions.externalId, chunk))
+        .all()
+    );
+  }
+  const dbIdByExternal = new Map(
+    rows
+      .filter((row): row is { id: string; externalId: string } => row.externalId !== null)
+      .map((row) => [row.externalId, row.id])
+  );
+  const ordered = successful
+    .map((entry) => ({ entry, id: dbIdByExternal.get(entry.externalId) }))
+    .filter((row): row is { entry: SelectedSourceEntry; id: string } => row.id !== undefined);
+  if (ordered.length === 0) throw new Error('抽取题目未能写入数据库');
+
+  const chapterCounts = new Map<string, { count: number; timeSeconds: number }>();
+  for (const { entry } of ordered) {
+    const row = chapterCounts.get(entry.module) ?? { count: 0, timeSeconds: 0 };
+    row.count += 1;
+    row.timeSeconds += Math.max(30, Math.round(entry.timeSeconds));
+    chapterCounts.set(entry.module, row);
+  }
+  const chapters: PaperChapter[] = SOURCE_MODULE_ORDER.filter((module) => chapterCounts.has(module)).map(
+    (module) => {
+      const row = chapterCounts.get(module)!;
+      return {
+        name: SOURCE_MODULE_LABELS[module] ?? module,
+        questionCount: row.count,
+        timeSeconds: row.timeSeconds
+      };
+    }
+  );
+  const now = new Date();
+  const stamp = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(
+    now.getHours()
+  ).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const avgDifficulty =
+    ordered.reduce((sum, row) => sum + row.entry.difficulty, 0) / Math.max(1, ordered.length);
+  const synthetic: CatalogPaper = {
+    paperId: 0,
+    rawName: '智能组卷',
+    year: now.getFullYear(),
+    group: '智能组卷',
+    region: '智能组卷',
+    variant: '',
+    difficulty: Math.round(avgDifficulty * 10) / 10,
+    source: `智能组卷 · ${stamp} · ${ordered.length}题 · ${randomUUID().slice(0, 6)}`,
+    questionCount: ordered.length,
+    chapters,
+    questionIds: ordered.map((row) => row.entry.externalId),
+    folder: '',
+    pdfFile: ''
+  };
+  const byExternal = new Map(dbIdByExternal);
+  upsertPaper(ctx, synthetic, byExternal, root, `fenbi-compose-${randomUUID()}`);
+  return {
+    questionIds: ordered.map((row) => row.id),
+    meta: {
+      moduleDistribution,
+      subModuleDistribution,
+      difficultyDistribution,
+      totalTimeEstimateSeconds,
+      warnings
+    }
+  };
+}
+
+/**
+ * 修复「源 JSON 题目已导入、但缺少 paper_questions 关联」的孤儿题（例如智能组卷中途失败）。
+ * 只在来源能匹配到 catalog 试卷时处理：建立一张隐藏的「智能组卷（历史自动关联）」试卷，
+ * 把孤儿题挂到 paper_questions 上，保证专题题库（无 paper_questions 的题）保持 0。
+ */
+export function repairSourceTopicOrphans(ctx: DbContext): number {
+  const orphans = ctx.raw
+    .prepare(
+      `SELECT q.id AS id, q.external_id AS external_id, q.source AS source
+       FROM questions q
+       WHERE q.external_id IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM paper_questions pq WHERE pq.question_id = q.id)`
+    )
+    .all() as Array<{ id: string; external_id: string; source: string }>;
+  if (orphans.length === 0) return 0;
+  const xingceRoot = resolveSourceRoot(ctx);
+  const catalogs: Array<{ root: string; subject: 'xingce' | 'shenlun'; papers: CatalogPaper[] }> = [];
+  if (xingceRoot !== null) {
+    try {
+      catalogs.push({ root: xingceRoot, subject: 'xingce', papers: readCatalog(xingceRoot).papers });
+    } catch {
+      /* ignore */
+    }
+    const shenlunRoot = path.join(path.dirname(xingceRoot), '申论');
+    if (existsSync(path.join(shenlunRoot, 'catalog.json'))) {
+      try {
+        catalogs.push({ root: shenlunRoot, subject: 'shenlun', papers: readCatalog(shenlunRoot).papers });
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  if (catalogs.length === 0) return 0;
+  const bySource = new Map<string, { root: string; paper: CatalogPaper }>();
+  for (const catalog of catalogs) {
+    for (const paper of catalog.papers) bySource.set(paper.source, { root: catalog.root, paper });
+  }
+  const groups = new Map<string, Array<{ id: string; external_id: string }>>();
+  for (const orphan of orphans) {
+    if (!bySource.has(orphan.source)) continue;
+    const list = groups.get(orphan.source) ?? [];
+    list.push({ id: orphan.id, external_id: orphan.external_id });
+    groups.set(orphan.source, list);
+  }
+  let repaired = 0;
+  for (const [source, rows] of groups) {
+    const hit = bySource.get(source);
+    if (hit === undefined) continue;
+    const now = new Date();
+    const synthetic: CatalogPaper = {
+      paperId: 0,
+      rawName: '智能组卷（历史自动关联）',
+      year: hit.paper.year,
+      group: '智能组卷',
+      region: hit.paper.region,
+      variant: '',
+      difficulty: hit.paper.difficulty,
+      source: `智能组卷（历史自动关联） · ${now.toISOString()} · ${rows.length}题 · ${randomUUID().slice(0, 6)}`,
+      questionCount: rows.length,
+      chapters: [{ name: '智能组卷', questionCount: rows.length }],
+      questionIds: rows.map((row) => row.external_id),
+      folder: '',
+      pdfFile: ''
+    };
+    const byExternal = new Map(rows.map((row) => [row.external_id, row.id]));
+    try {
+      upsertPaper(ctx, synthetic, byExternal, hit.root, `fenbi-compose-repair-${randomUUID()}`);
+      repaired += rows.length;
+    } catch (error) {
+      console.warn('[source-compose] orphan repair failed:', error);
+    }
+  }
+  return repaired;
 }

@@ -3,7 +3,7 @@
  *
  * 分页列出全部练习场次：名称 / 类型（试卷·专题·练习）/ 开始时间 / 用时 / 得分 / 状态。
  * 未交卷的场次可「继续做题」，已交卷的场次可「查看报告」（复盘模式）。
- * 支持勾选当前页批量删除（级联清作答记录），背题场次以「背题」徽标区分且不显示得分。
+ * 支持勾选当前页批量删除（级联清作答记录）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -12,9 +12,11 @@ import { invoke } from '@renderer/lib/ipc';
 import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
 import { confirmDialog } from '@renderer/components/common/confirm';
 import { ReportTabs } from '@renderer/components/report/ReportTabs';
-import type { PracticeSessionSummary } from '@shared/types';
+import type { AnswerRecordView, PracticeSessionSummary, Question } from '@shared/types';
 
 const PAGE_SIZE = 20;
+
+type HistoryDetail = { questions: Question[]; records: AnswerRecordView[] };
 const DAY_MS = 86_400_000;
 
 type SessionKindFilter = 'all' | 'practice' | 'paper' | 'drill' | 'study';
@@ -24,8 +26,7 @@ const KIND_FILTERS: ReadonlyArray<{ value: SessionKindFilter; label: string }> =
   { value: 'all', label: '全部' },
   { value: 'practice', label: '练习' },
   { value: 'paper', label: '试卷' },
-  { value: 'drill', label: '专题练习' },
-  { value: 'study', label: '背题' }
+  { value: 'drill', label: '专题练习' }
 ];
 
 const RANGE_FILTERS: ReadonlyArray<{ value: TimeRangeFilter; label: string }> = [
@@ -75,7 +76,7 @@ export function HistoryPage(): JSX.Element {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // 页头筛选：类型（全部/练习/试卷/背题）+ 时间（全部/最近7天/最近30天）
+  // 页头筛选：类型（全部/练习/试卷/专题练习）+ 时间（全部/最近7天/最近30天）
   const [kindFilter, setKindFilter] = useState<SessionKindFilter>('all');
   const [timeFilter, setTimeFilter] = useState<TimeRangeFilter>('all');
   // 请求序号：快速切换筛选时丢弃过期响应，保证最后一次筛选生效
@@ -84,6 +85,20 @@ export function HistoryPage(): JSX.Element {
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [deleting, setDeleting] = useState(false);
   const headerCheckboxRef = useRef<HTMLInputElement>(null);
+  const [detail, setDetail] = useState<HistoryDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  const openDetail = async (sessionId: string): Promise<void> => {
+    setDetailLoading(true);
+    try {
+      const res = await invoke('session:get', { id: sessionId });
+      setDetail({ questions: res.questions, records: res.records });
+    } catch (e) {
+      setError(`读取本场题目失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
 
   const load = useCallback(
     async (p: number): Promise<void> => {
@@ -95,7 +110,8 @@ export function HistoryPage(): JSX.Element {
           page: p,
           pageSize: PAGE_SIZE,
           kind: kindFilter,
-          sinceMs: sinceMsFor(timeFilter)
+          sinceMs: sinceMsFor(timeFilter),
+          hideEmpty: true
         });
         // 过期响应（筛选已再次变化）直接丢弃
         if (seq !== requestSeqRef.current) return;
@@ -311,10 +327,9 @@ export function HistoryPage(): JSX.Element {
           <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
             {items.map((s) => {
               const done = s.finishedAt !== null;
-              // 背题模式不判分、不写作答记录，得分列固定显示「—」；
-              // 纯主观（申论）场次没有客观判分，也显示「—」而不是 0 分。
+              // 纯主观（申论）场次没有客观判分，显示「—」而不是 0 分。
               const score =
-                done && !s.studyMode && s.judgedCount > 0
+                done && s.judgedCount > 0
                   ? Math.round((s.correctCount / s.judgedCount) * 100)
                   : null;
               const checked = selected.has(s.id);
@@ -343,16 +358,11 @@ export function HistoryPage(): JSX.Element {
                       <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] text-[#4775FE] dark:bg-blue-900/40 dark:text-blue-300">
                         {modeTag(s.mode)}
                       </span>
-                      {s.studyMode && (
-                        <span className="rounded bg-purple-50 px-1.5 py-0.5 text-[10px] text-purple-600 dark:bg-purple-900/40 dark:text-purple-300">
-                          背题
-                        </span>
-                      )}
                     </div>
                   </td>
                   <td className="px-4 py-2.5 text-xs text-slate-500">{formatWhen(s.startedAt)}</td>
                   <td className="px-4 py-2.5 text-right text-xs text-slate-500">
-                    {done && !s.studyMode ? formatDuration(s.totalTimeSeconds) : '—'}
+                    {done ? formatDuration(s.totalTimeSeconds) : '—'}
                   </td>
                   <td className="px-4 py-2.5 text-right font-semibold text-slate-700 dark:text-slate-200">
                     {score === null ? '—' : `${score}`}
@@ -375,16 +385,20 @@ export function HistoryPage(): JSX.Element {
                         className="btn-ghost px-2 py-1 text-xs"
                         onClick={(e) => {
                           e.stopPropagation();
+                          void openDetail(s.id);
+                        }}
+                      >
+                        题目
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost px-2 py-1 text-xs"
+                        onClick={(e) => {
+                          e.stopPropagation();
                           navigate(`/practice/${s.id}`);
                         }}
                       >
-                        {s.studyMode
-                          ? done
-                            ? '查看题目'
-                            : '继续背题'
-                          : done
-                            ? '查看报告'
-                            : '继续'}
+                        {done ? '查看报告' : '继续'}
                       </button>
                       <button
                         type="button"
@@ -406,6 +420,59 @@ export function HistoryPage(): JSX.Element {
         </table>
       )}
 
+      {detail !== null && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          onClick={() => setDetail(null)}
+        >
+          <div
+            className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white shadow-xl dark:bg-slate-800"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-700">
+              <h2 className="text-sm font-semibold">本场做了哪些题</h2>
+              <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={() => setDetail(null)}>
+                关闭
+              </button>
+            </div>
+            <ul className="min-h-0 flex-1 divide-y divide-slate-100 overflow-auto px-4 py-2 text-sm dark:divide-slate-700/60">
+              {detail.questions.map((q, i) => {
+                const record = detail.records.find((r) => r.questionId === q.id);
+                const answer = record?.userAnswer;
+                const answerText =
+                  answer === null || answer === undefined || answer === ''
+                    ? '未作答'
+                    : Array.isArray(answer)
+                      ? answer.join('')
+                      : String(answer);
+                return (
+                  <li key={q.id} className="py-2.5">
+                    <div className="flex items-start gap-2">
+                      <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 dark:bg-slate-700 dark:text-slate-300">
+                        {i + 1}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="line-clamp-2 text-slate-700 dark:text-slate-200">{q.stem.replace(/<[^>]+>/g, '')}</p>
+                        <div className="mt-1 flex flex-wrap gap-3 text-[11px] text-slate-400">
+                          <span>作答：{answerText}</span>
+                          <span className={record?.isCorrect === true ? 'text-emerald-600' : record?.isCorrect === false ? 'text-red-500' : ''}>
+                            {record?.isCorrect === true ? '正确' : record?.isCorrect === false ? '错误' : '未判分'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </div>
+      )}
+      {detailLoading && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/30 text-sm text-white">
+          正在读取本场题目…
+        </div>
+      )}
       {totalPages > 1 && (
         <div className="flex items-center justify-center gap-2">
           <button

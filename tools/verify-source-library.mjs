@@ -1,0 +1,215 @@
+#!/usr/bin/env node
+/**
+ * tools/verify-source-library.mjs — 本地校验 `历年试卷/题库` 的行测 / 申论源数据。
+ *
+ * 只读本地文件，不联网、不抓粉笔、不改题库：
+ *   - catalog.json 的 totalPapers / totalQuestions 与实际条目一致；
+ *   - paperId / source 不重复；questionCount 与 questionIds.length 一致；
+ *   - 每套卷的源 JSON 存在，且 solutions 数量与 questionCount 一致；
+ *   - 行测每题有正确答案，行测 / 申论每题有解析（solution 或 solutionAccessories）；
+ *   - 统计 PDF 现状（当前源目录不保留 PDF，仅作 INFO）。
+ *
+ * 内容包的 manifest/sha256/图片由 `npm run verify:content` 与 `npm run verify:images` 检查。
+ *
+ * 用法：node tools/verify-source-library.mjs
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const LIBRARY = join(REPO, 'gongkao-app', '历年试卷', '题库');
+const SUBJECTS = [
+  { name: '行测', dir: '行测' },
+  { name: '申论', dir: '申论' }
+];
+
+let failures = 0;
+let warnings = 0;
+
+function pass(label, detail = '') {
+  console.log(`PASS  ${label}${detail === '' ? '' : ` — ${detail}`}`);
+}
+function fail(label, detail = '') {
+  failures += 1;
+  console.log(`FAIL  ${label}${detail === '' ? '' : ` — ${detail}`}`);
+}
+function warn(label, detail = '') {
+  warnings += 1;
+  console.log(`WARN  ${label}${detail === '' ? '' : ` — ${detail}`}`);
+}
+function info(label, detail = '') {
+  console.log(`INFO  ${label}${detail === '' ? '' : ` — ${detail}`}`);
+}
+function text(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** 解析字段常是 HTML；<p>  </p>、&nbsp; 这类空白不能算“有解析”。 */
+function meaningfulHtml(value) {
+  return String(value ?? '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function explanationOf(solution) {
+  if (meaningfulHtml(solution.solution) !== '') return true;
+  const accessories = Array.isArray(solution.solutionAccessories)
+    ? solution.solutionAccessories
+    : [];
+  return accessories.some((item) => meaningfulHtml(item?.content) !== '');
+}
+
+function answerOf(solution) {
+  const answer = solution.correctAnswer;
+  if (answer !== null && typeof answer === 'object') {
+    if (text(answer.choice) !== '') return true;
+    if (text(answer.answer) !== '') return true;
+  }
+  return text(solution.answer) !== '';
+}
+
+function paperJsonPath(root, paper) {
+  const folder = paper.folder ?? (paper.folderRegion ? join(paper.folderRegion, String(paper.year)) : '');
+  const fileName = String(paper.pdfFile ?? '').replace(/\.pdf$/i, '.json');
+  return join(root, folder, fileName);
+}
+
+function paperPdfPath(root, paper) {
+  const folder = paper.folder ?? (paper.folderRegion ? join(paper.folderRegion, String(paper.year)) : '');
+  return join(root, folder, String(paper.pdfFile ?? ''));
+}
+
+for (const subject of SUBJECTS) {
+  const root = join(LIBRARY, subject.dir);
+  const catalogFile = join(root, 'catalog.json');
+  if (!existsSync(catalogFile)) {
+    fail(`[${subject.name}] catalog.json 存在`);
+    continue;
+  }
+  let catalog;
+  try {
+    catalog = JSON.parse(readFileSync(catalogFile, 'utf8').replace(/^﻿/, ''));
+  } catch (error) {
+    fail(`[${subject.name}] catalog.json 可解析`, error instanceof Error ? error.message : String(error));
+    continue;
+  }
+  const papers = Array.isArray(catalog.papers) ? catalog.papers : [];
+  const paperIds = new Set();
+  const sources = new Set();
+  const questionSlots = new Map();
+  let totalSlots = 0;
+  let jsonMissing = 0;
+  let pdfMissing = 0;
+  let solutionMismatch = 0;
+  let missingAnswer = 0;
+  let missingExplanation = 0;
+  const missingExplanationPapers = [];
+  const missingAnswerSamples = [];
+
+  for (const paper of papers) {
+    if (paperIds.has(paper.paperId)) fail(`[${subject.name}] paperId 重复：${paper.paperId}`);
+    paperIds.add(paper.paperId);
+    if (sources.has(paper.source)) fail(`[${subject.name}] source 重复：${paper.source}`);
+    sources.add(paper.source);
+    const ids = Array.isArray(paper.questionIds) ? paper.questionIds : [];
+    totalSlots += ids.length;
+    for (const id of ids) questionSlots.set(id, (questionSlots.get(id) ?? 0) + 1);
+    if (ids.length !== paper.questionCount) {
+      fail(
+        `[${subject.name}] 题位/题量不一致：${paper.source}（questionCount=${paper.questionCount}, questionIds=${ids.length}）`
+      );
+    }
+    const jsonFile = paperJsonPath(root, paper);
+    if (!existsSync(jsonFile)) {
+      jsonMissing += 1;
+      continue;
+    }
+    if (!existsSync(paperPdfPath(root, paper))) pdfMissing += 1;
+    let data;
+    try {
+      data = JSON.parse(readFileSync(jsonFile, 'utf8').replace(/^﻿/, ''));
+    } catch (error) {
+      fail(
+        `[${subject.name}] 源 JSON 可解析：${paper.source}`,
+        error instanceof Error ? error.message : String(error)
+      );
+      continue;
+    }
+    const solutions = data?.solutions?.solutions;
+    if (!Array.isArray(solutions) || solutions.length !== paper.questionCount) {
+      solutionMismatch += 1;
+      continue;
+    }
+    let paperMissingExplanation = 0;
+    for (const solution of solutions) {
+      if (!explanationOf(solution)) {
+        missingExplanation += 1;
+        paperMissingExplanation += 1;
+      }
+      if (subject.name === '行测' && !answerOf(solution)) {
+        missingAnswer += 1;
+        if (missingAnswerSamples.length < 8) {
+          missingAnswerSamples.push(`${paper.source} / 题 ${String(solution.id)}`);
+        }
+      }
+    }
+    if (paperMissingExplanation > 0) {
+      missingExplanationPapers.push(`${paper.source}（${paperMissingExplanation} 题）`);
+    }
+  }
+
+  const reused = [...questionSlots.values()].filter((count) => count > 1);
+  const uniqueQuestions = questionSlots.size;
+  const expectedPapers = Number(catalog.totalPapers);
+  const expectedQuestions = Number(catalog.totalQuestions);
+  if (papers.length !== expectedPapers) {
+    fail(`[${subject.name}] totalPapers`, `catalog=${expectedPapers}, 实际=${papers.length}`);
+  } else {
+    pass(`[${subject.name}] totalPapers`, `${papers.length} 套`);
+  }
+  if (totalSlots !== expectedQuestions) {
+    fail(`[${subject.name}] totalQuestions`, `catalog=${expectedQuestions}, 实际=${totalSlots}`);
+  } else {
+    pass(`[${subject.name}] totalQuestions`, `${totalSlots} 个卷面题位`);
+  }
+  if (jsonMissing > 0) fail(`[${subject.name}] 源 JSON 齐全`, `缺 ${jsonMissing} 套`);
+  else pass(`[${subject.name}] 源 JSON 齐全`, `${papers.length}/${papers.length}`);
+  if (solutionMismatch > 0) fail(`[${subject.name}] 解答数量与题量一致`, `不一致 ${solutionMismatch} 套`);
+  else pass(`[${subject.name}] 解答数量与题量一致`, `${papers.length} 套`);
+  if (missingAnswer > 0) {
+    fail(`[${subject.name}] 正确答案完整`, `缺 ${missingAnswer} 题：${missingAnswerSamples.join('；')}`);
+  } else {
+    pass(`[${subject.name}] 正确答案完整`, subject.name === '行测' ? `${totalSlots}/${totalSlots}` : '主观题不适用');
+  }
+  if (missingExplanation > 0) {
+    warn(
+      `[${subject.name}] 解析有空缺`,
+      `${missingExplanation} 个题位；${missingExplanationPapers.slice(0, 10).join('；')}${
+        missingExplanationPapers.length > 10 ? '…' : ''
+      }`
+    );
+  } else {
+    pass(`[${subject.name}] 解析完整`, `${totalSlots}/${totalSlots}`);
+  }
+  info(
+    `[${subject.name}] 去重题 / 复用`,
+    `唯一题 ${uniqueQuestions}；被多套卷复用的题 ${reused.length} 道 / ${reused.reduce(
+      (sum, count) => sum + count,
+      0
+    )} 个题位`
+  );
+  info(
+    `[${subject.name}] PDF 现状`,
+    `${pdfMissing}/${papers.length} 套没有 PDF（当前源目录不保留 PDF；内容包也不再携带 PDF）`
+  );
+}
+
+console.log('');
+if (failures > 0) {
+  console.log(`[verify-source-library] FAIL（${failures} 项失败，${warnings} 项警告）`);
+  process.exit(1);
+}
+console.log(`[verify-source-library] PASS（${warnings} 项警告）`);

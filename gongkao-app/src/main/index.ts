@@ -7,8 +7,17 @@
 import { app, BrowserWindow, dialog, Menu, screen, shell } from 'electron';
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { registerIpcHandlers } from './ipc/register';
-import { closeDb, openSqlite } from './db/client';
+import { registerIpcHandlers, startUserDataInitialization } from './ipc/register';
+import { closeDb, getDb, openSqlite } from './db/client';
+import {
+  exportAllUserData,
+  flushScheduledUserDataExport,
+  getManifestCounts,
+  hasUserDataManifest,
+  isUserDataDirty,
+  verifyUserDataCounts,
+  verifyUserDataExport
+} from './services/userDataService';
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -25,6 +34,10 @@ const LEGACY_APP_NAMES = ['公考刷题工作台'] as const;
  * 必须在 app ready 之前调用才生效。
  */
 app.commandLine.appendSwitch('no-sandbox');
+// 个人离线应用：本地页面不需要 HTTP 磁盘缓存；限制缓存上限，避免长期运行时
+// %APPDATA%/公考小究/Cache 无限增长（尤其是反复打开 7,474 套试卷列表后）。
+app.commandLine.appendSwitch('disable-http-cache');
+app.commandLine.appendSwitch('disk-cache-size', String(100 * 1024 * 1024));
 
 
 // 统一应用名：开发态与安装态共用同一 userData 目录（%APPDATA%/公考小究），
@@ -39,7 +52,13 @@ app.setName(APP_NAME);
  */
 const userDataOverride = process.env['GONGKAO_USER_DATA_DIR'];
 if (userDataOverride !== undefined && userDataOverride.length > 0) {
-  mkdirSync(userDataOverride, { recursive: true });
+  try {
+    mkdirSync(userDataOverride, { recursive: true });
+  } catch (error) {
+    // 目录不可写（例如受限的自动化会话）不应让主进程在启动阶段直接弹崩溃对话框：
+    // 记录原因后继续，后续数据库 / 导出会给出更具体的错误提示。
+    console.error('[main] 无法创建自定义 userData 目录:', userDataOverride, error);
+  }
   app.setPath('userData', userDataOverride);
 }
 
@@ -124,7 +143,9 @@ migrateLegacyUserData();
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
-  app.quit();
+  // 拿不到锁的进程绝不能继续注册 close/before-quit：否则它会在无窗口状态下
+  // 执行 user-data 导出并与主实例并发写同一目录。
+  app.exit(0);
 } else {
   // Electron 安全加固：禁止窗口导航到本地文件之外的任意 URL（dev server 除外），
   // 防止渲染层被注入内容后通过 location 跳出应用
@@ -156,6 +177,8 @@ if (!gotSingleInstanceLock) {
       Menu.setApplicationMenu(null);
       registerIpcHandlers();
       createWindow();
+      // 窗口先显示；个人数据目录/缓存重建在后台完成，完成后再放行需要数据库的 IPC。
+      startUserDataInitialization();
 
       app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -169,9 +192,157 @@ if (!gotSingleInstanceLock) {
         '应用启动失败',
         `初始化主界面时发生错误：${error instanceof Error ? error.message : String(error)}\n\n请重试；若持续出现，请到「设置 → 数据备份」确认数据库文件或用备份恢复。`
       );
+      isQuitting = true;
       app.quit();
     });
 }
+let isQuitting = false;
+let closeInProgress = false;
+/** 干净退出且个人数据 JSON 校验通过后，SQLite 缓存可以删除；下次启动从 JSON 重建。 */
+let purgeCacheOnQuit = false;
+let cacheDbPathForPurge: string | null = null;
+
+/**
+ * 关闭前让渲染层把笔记/申论/草稿纸的防抖内容写入 SQLite。
+ * 渲染层通过 window.__gongkaoFlushAll() 注册 flush；任何失败或超时都必须阻止
+ * 后续“完整保存”流程，不能把未落盘的编辑当成已保存。
+ */
+async function flushRendererBeforeClose(win: BrowserWindow): Promise<void> {
+  if (win.isDestroyed()) return;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('渲染层保存超时（3 秒）')), 3000);
+    });
+    const result: unknown = await Promise.race([
+      win.webContents.executeJavaScript(
+        'window.__gongkaoFlushAll ? window.__gongkaoFlushAll() : null',
+        true
+      ),
+      timeout
+    ]);
+    if (result !== null && typeof result === 'object') {
+      const payload = result as { ok?: unknown; failures?: unknown };
+      if (payload.ok === false) {
+        const failures = Array.isArray(payload.failures)
+          ? payload.failures.filter((item): item is string => typeof item === 'string')
+          : [];
+        const detail = failures.slice(0, 3).join('；');
+        throw new Error(
+          failures.length > 0
+            ? `有 ${failures.length} 个编辑内容未保存：${detail}`
+            : '渲染层报告有编辑内容未保存'
+        );
+      }
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn('[close] 渲染层 flush 失败，已中止关闭保存:', error);
+    throw new Error(`关闭前保存未完成：${message}`);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
+function restoreWindow(win: BrowserWindow | null): void {
+  if (win === null || win.isDestroyed()) return;
+  win.restore();
+  win.show();
+  win.focus();
+}
+
+/**
+ * 关闭前保存：先让渲染层 flush 防抖内容，最小化窗口，把个人数据导出到桌面
+ * user-data 的 staging 目录并校验，再目录级切换；只有用户确认后才真正退出。
+ * 失败时提供「重试 / 留在应用 / 不保存直接退出」，避免永久锁死进程。
+ */
+async function beginCloseSave(): Promise<void> {
+  if (closeInProgress) return;
+  const win = mainWindow;
+  // 启动失败/窗口已销毁时没有可交互界面，不能弹保存对话框，否则会留下幽灵进程。
+  if (win === null || win.isDestroyed()) {
+    isQuitting = true;
+    app.exit(0);
+    return;
+  }
+
+  closeInProgress = true;
+  try {
+    win.minimize();
+    await flushRendererBeforeClose(win);
+    const ctx = getDb();
+    // 平时已经按防抖把变更写进 user-data；关闭时只冲掉最后一个防抖窗口，
+    // 不再无条件全量重写，避免用户等半天。
+    flushScheduledUserDataExport(ctx);
+    if (!hasUserDataManifest() || isUserDataDirty()) {
+      exportAllUserData(ctx);
+    }
+    const verification = verifyUserDataExport();
+    if (!verification.ok) {
+      throw new Error(verification.errors.slice(0, 5).join('；'));
+    }
+    const counts = verifyUserDataCounts(ctx);
+    if (!counts.ok) {
+      throw new Error(counts.errors.slice(0, 5).join('；'));
+    }
+    const manifestCounts = getManifestCounts();
+    // 个人数据 JSON 已完整校验：记录缓存库路径，用户确认退出后删除缓存。
+    // 只删 SQLite 缓存，不动桌面 gongkao-xiaojiu/user-data。
+    cacheDbPathForPurge = getDb().dbPath;
+    closeInProgress = false;
+    // 自动化冒烟：无人值守时自动确认退出，便于验证「关闭后清理 SQLite 缓存」。
+    if (process.env['GONGKAO_AUTO_EXIT'] === '1') {
+      purgeCacheOnQuit = true;
+      isQuitting = true;
+      app.quit();
+      return;
+    }
+    const result = await dialog.showMessageBox({
+      type: 'info',
+      title: '个人数据已保存',
+      message: '个人数据已完整保存到桌面 gongkao-xiaojiu。',
+      detail: `已保存 ${manifestCounts['sessions'] ?? 0} 场练习、${manifestCounts['answers'] ?? 0} 条作答、${manifestCounts['notes'] ?? 0} 条笔记。
+现在可以安全退出。`,
+      buttons: ['退出应用', '留在应用'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true
+    });
+    if (result.response === 0) {
+      purgeCacheOnQuit = true;
+      isQuitting = true;
+      app.quit();
+    } else {
+      purgeCacheOnQuit = false;
+      restoreWindow(win);
+    }
+  } catch (error) {
+    console.error('[close] 个人数据保存失败:', error);
+    closeInProgress = false;
+    restoreWindow(win);
+    const result = await dialog.showMessageBox({
+      type: 'error',
+      title: '个人数据保存失败',
+      message: '关闭前保存个人数据失败。',
+      detail: `${error instanceof Error ? error.message : String(error)}
+
+你可以重试保存；如果磁盘/桌面目录持续不可写，也可以选择「不保存直接退出」（本次未落盘的改动会丢失）。`,
+      buttons: ['重试保存', '留在应用', '不保存直接退出'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true
+    });
+    if (result.response === 0) {
+      void beginCloseSave();
+    } else if (result.response === 2) {
+      // 用户明确选择不保存直接退出：保留数据库，避免下次启动丢掉未导出的作答。
+      purgeCacheOnQuit = false;
+      isQuitting = true;
+      app.quit();
+    }
+  }
+}
+
 function createWindow(): void {
   // 窗口尺寸按屏幕工作区自适应（小屏如 1280×800 不超出屏幕）
   const { width: aw, height: ah } = screen.getPrimaryDisplay().workAreaSize;
@@ -198,18 +369,29 @@ function createWindow(): void {
   });
 
   // 窗口一定可见：ready-to-show 正常触发则立即显示；若因环境原因未触发（锁屏/远程会话/首帧未绘制），
-  // 2 秒后兜底显示，避免窗口永远隐藏
+  // 2 秒后兜底显示，避免窗口永远隐藏。
+  // GONGKAO_HEADLESS=1 只用于自动化冒烟：窗口保持隐藏，CDP 仍可连接，不打扰用户。
+  const headless = process.env['GONGKAO_HEADLESS'] === '1';
   let shown = false;
   const showWindow = (): void => {
-    if (shown || mainWindow === null || mainWindow.isDestroyed()) return;
+    if (headless || shown || mainWindow === null || mainWindow.isDestroyed()) return;
     shown = true;
     mainWindow.show();
   };
-  mainWindow.once('ready-to-show', showWindow);
+  if (!headless) {
+    mainWindow.once('ready-to-show', showWindow);
+  }
   const fallbackTimer = setTimeout(showWindow, 2000);
   fallbackTimer.unref();
   mainWindow.on('closed', () => {
     clearTimeout(fallbackTimer);
+  });
+
+  // 点击窗口 X：先最小化并导出/校验个人数据，保存完成后再让用户选择退出。
+  mainWindow.on('close', (event) => {
+    if (isQuitting) return;
+    event.preventDefault();
+    void beginCloseSave();
   });
 
   // 外部链接走系统浏览器，不在应用内打开；仅放行 http(s)，file/javascript 等协议一律拒绝
@@ -252,8 +434,31 @@ app.on('window-all-closed', () => {
   }
 });
 
+app.on('before-quit', (event) => {
+  if (isQuitting) return;
+  event.preventDefault();
+  void beginCloseSave();
+});
+
 app.on('will-quit', () => {
   closeDb();
+  // 干净退出：user-data JSON 已通过 manifest/sha256/计数校验，SQLite 只是缓存。
+  // 删除 db / wal / shm，下次启动 ensureUserDataReady 会从 JSON 重建。
+  if (
+    purgeCacheOnQuit &&
+    cacheDbPathForPurge !== null &&
+    process.env['GONGKAO_DB_PATH'] === undefined
+  ) {
+    const base = cacheDbPathForPurge;
+    for (const file of [base, `${base}-wal`, `${base}-shm`]) {
+      try {
+        rmSync(file, { force: true });
+      } catch (error) {
+        console.warn('[cache] 删除 SQLite 缓存失败（下次启动会复用旧缓存）:', file, error);
+      }
+    }
+    console.log('[cache] 已清理 SQLite 缓存，下次启动从 user-data 重建');
+  }
 });
 
 // 未处理拒绝/异常必须留痕：主进程静默退出时用户看不到任何原因，恢复现场只能靠日志。
@@ -271,5 +476,6 @@ process.on('uncaughtException', (error) => {
   } catch {
     // 弹窗失败（无 GUI 会话）时至少保留控制台日志
   }
+  isQuitting = true;
   app.quit();
 });

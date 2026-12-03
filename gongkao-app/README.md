@@ -2,9 +2,53 @@
 
 本地离线优先的公考 / 行测 / 申论刷题工作台。前端交互参考粉笔电脑端做题界面（去除广告与冗余信息），题库自主可控、数据分析深度可定制。
 
-**本轮新增**：题库/试卷按「单题对象 + 套卷对象 + 多对多卷面题号/章节」拆分；粉笔式专题练习（模块→知识点真实题量/已做量、每模块默认 15 题、跨模块分配、随机种子复现、做题/背题、年份/难度/地区/图片/避重/未做错题筛选、可继续会话、成绩与错题回看）；历年试卷合并地区源卷并明确标记「未导入·源数据可用」，支持章节/卷内题号/每题答案与解析/原卷 PDF/完成次数；交卷后「查看逐题解析」可回看整卷（含未作答题）；数据库优先 + 源 JSON 按唯一题目 id 自动回填/修复（修复日志、界面提示、导入失败清单）；地区题库导入实时显示已处理/新入库/跳过题数与实测速度。此前已有真实离线题库内容包（39 套国考行测真题 2008–2027 / 3,491 道去重题 / 5,386 处内嵌图片，安装后首启幂等导入；行测 768 套 + 申论全量 1,652 套源数据按「历年试卷/题库/行测」「历年试卷/题库/申论」分科目目录保存）、数据库损坏恢复页、GitHub 私有仓库内容包下载、背题模式、练习历史批量删除与类型/时间筛选、错题本排序与自定义日期范围、题库导出（JSON / CSV）与批量选择删除、数据库备份 + 安全恢复、真题卷按卷面模块顺序分节、题库标签筛选、标准考点联想、草稿纸撤销/重做与多色笔、分析页粉笔式三栏报告、首页行测/申论页签与试题搜索。
+当前版本：**v0.7.0**。完整变更与「不同文件说法不一致」清单见 **[docs/2026-12-02-变更与文档冲突.md](docs/2026-12-02-变更与文档冲突.md)**。
+未解决问题统一登记在 **[../问题追踪.md](../问题追踪.md)**，已解决/用户决定不处理的归档在 **[../已完成问题.md](../已完成问题.md)**。
+
+**当前产品口径**：
+
+- **题库分离**：快速练习 / 智能组卷 / 历年试卷只使用「历年试卷」源 JSON；专项练习只使用「专项题库」（当前 0 题，等待专项题库导入）。两者不混用。
+- **首页专项练习**：行测固定 6 个模块（政治理论、常识判断、言语理解与表达、数量关系、判断推理、资料分析），申论固定 5 个模块（归纳概括、综合分析、提出对策、贯彻执行、文章写作）；申论页只保留「历年试卷 + 智能组卷」两张入口卡（不再显示「申论专项」卡），下方专项练习树照常显示；模块下直接展示多级标准考点，每个节点行尾都有「去练习」，0 题节点也可点击并提示「暂无专项题目」；展开 / 收起状态按上次记住。
+- **启动不遮挡**：首页先显示；数据库健康检查/个人数据缓存重建在后台完成，右上角小进度卡提示，按钮和导航可用；只有数据库真的损坏才进入恢复页。
+- **数据库纯缓存**：干净退出且 JSON 校验通过后可删除 SQLite；下次启动从桌面 `gongkao-xiaojiu/user-data` 重建。作答期间按防抖持续写 JSON，关闭只补最后增量。
+- **考试规则**：历年试卷、智能组卷 120 分钟倒计时，时间到自动交卷；智能组卷交卷后统一判分；快速练习保持即时判分。
+- **智能组卷规则**：题量强制；模块/子模块分布写入数据库；近 10 年优先；尽量避开做过的题；言语 15/10/5、判断 10/10/10/5。
+- **统一做题**：移除独立背题模式；错题训练答对后可选择移出或保留；首页最近 5 场历史 + 全部；草稿纸全屏覆盖可画。
+- **申论分值**：5 题固定 10 / 中间按字数 10-15·15-20·20-25 / 35，合计 100；主观题不自动判分。
+- **源目录只读**：运行期不写 `历年试卷/`；图片缓存写 `%APPDATA%/公考小究/source-assets`；缺题只按本地源 JSON 补回。
+- **加载顺序**：打开应用不导入题库；历年试卷列表只读 catalog；点开某套卷（查看详情/开始练习）时才读取该卷 JSON；智能组卷 / 快速练习按需抽样，只把选中的题写入运行期缓存。抽题池使用约 4.1 万条章节区间索引，额外内存约 5MB。
+- **智能组卷**：默认从行测全部 **7,474 套源 JSON / 887,538 个卷面题位**（含 768 套真实卷与 6,706 套模拟卷）中，按「政治理论 20 / 常识 15 / 言语 30 / 数量 10 / 判断 35 / 资料 20」随机凑 130 题，不要求先导入。
+- **快速练习**：自选题量与**单个**模块，固定从历年试卷抽题；题库区明确显示「历年试卷 / 不含专项题库」。
+- **真题卷延期判分**：历年试卷整卷模式答题时只保存答案，不实时显示对错/解析；交卷后统一判分，答错才进入错题本。快速练习/专项练习仍即时判分。
+- **成绩计算（按每套卷实际结构，统一 100 分制，不搞“每题 1 分”）**：行测优先使用内容包 `chapters.presetScore`（39 套真题每套合计 100），按「章节分值 ÷ 章节实际题量」逐题分摊；不同卷的模块题量不同，每题分值随卷面变化（如言语/判断 0.8、数量/资料 1.0、政治/常识 0.5 的卷面比例）。申论优先解析题干「（10分）」「（15分）」声明分值，再按卷面合计折算成 100 分制；行测、申论都是 100 分卷。无固定卷面的快速练习/智能组卷按模块权重折算成 100 分制。结果页同时显示百分制成绩与卷面得分。
+- **自定义做题设置**：首页「自定义做题设置」弹窗可配置年份、地区、题量与出题难度（正确率区间）；背题模式已移除，专项练习与快速练习的入口各自独立。
+- **练习历史**：默认只显示真正开始作答的场次，空白卷不显示；历史背题场次已迁移为普通做题记录。
+- **JSON 真源**：`user-data/` 是个人数据权威源，SQLite 是可删除/可重建缓存；答题只写 SQLite，交卷/关闭/启动检查时导出 JSON。
+- **错题 / 收藏 / 笔记**：统一为按题卡片（题干、选项、答案、解析、笔记），无广告、无独立标题；解析下方的笔记框 3 秒防抖、失焦或离开页面自动保存；同一道题只有一条笔记（schema v13 唯一索引，v10/v11 起沿用）。
+- **个人数据 JSON**：安装器创建、应用启动时补建 Windows 桌面 `gongkao-xiaojiu`，按 `行测/申论`、`错题`、`收藏`、`笔记`、`练习历史` 分目录保存，可直接备份或换机复制。
+
+此前已具备：真实离线题库内容包（39 套国考行测真题 2008–2027 / 3,491 道去重题；申论 1,652 套 / 5,968 道去重主观题）、数据库损坏恢复页、GitHub 私有仓库内容包下载、练习历史批量删除与类型 / 时间筛选、错题本排序与自定义日期范围、题库导出（JSON / CSV）与批量选择删除、数据库备份 + 安全恢复、真题卷按卷面模块顺序分节、题库标签筛选、标准考点联想、草稿纸撤销 / 重做与多色笔、分析页粉笔式三栏报告、首页行测 / 申论页签与试题搜索。
 
 技术栈：**Electron + React 18 + TypeScript（strict: true, noUncheckedIndexedAccess）+ Zustand + SQLite（better-sqlite3 + Drizzle ORM）+ TailwindCSS + Recharts + TipTap**。所有 IPC 均有类型契约（`src/main/ipc/contract.ts`）并在主进程用 Zod 做运行时校验；渲染进程零 Node API。
+
+## 启动桌面应用（不安装 / 已安装）
+
+- **不安装，直接运行打包版**：双击项目根目录 **`启动公考小究.cmd`**，或
+  `gongkao-app\release\启动公考小究.cmd`。它会启动 `release\win-unpacked\公考小究.exe`
+  （已附带 `--no-sandbox --disable-gpu --disable-breakpad`）。
+- **也可以直接双击 `release\win-unpacked\公考小究.exe`**：应用会从 exe 所在目录 / 当前目录逐级向上查找
+  `历年试卷/题库`，因此能读到项目内的 **7,474 套行测 + 1,652 套申论**源 JSON。
+  若本机在 Chromium 沙箱初始化阶段直接退出（受控环境的已知问题），请改用启动器——
+  启动器会附加 `--no-sandbox --disable-gpu --disable-breakpad`。**本项目不需要也不启用 Chromium 沙箱**，
+  这里只是规避「Windows 直接双击 exe 时默认沙箱先于应用代码初始化」的环境问题。
+- **安装版**：运行 `release\公考小究-0.7.0-x64-setup.exe`（本机 NSIS 对父目录中文路径敏感时，
+  先用 `release\install-from-ascii-path.cmd` 把安装包复制到英文路径再运行）。安装版只随包分发两个内容包
+  （39 套行测国考真题 + 1,652 套申论），**不包含项目内的 7,474 套行测源 JSON**；要用全量源卷，请运行项目内的
+  `release\win-unpacked` 版本，或设置环境变量 `GONGKAO_SOURCE_LIBRARY_ROOT` 指向 `历年试卷\题库` 所在目录。
+- **双击 exe 报「找不到 ffmpeg.dll」**：说明该 `win-unpacked` 是打包中断/文件被占用后留下的半成品，
+  缺少 Electron 运行时文件，不是应用代码问题。不要继续使用该目录；用安装包安装，或从
+  `setup.exe` 内的 `$PLUGINSDIR/app-64.7z` 重新解出完整目录。`npm run verify:package` 第 12 项会检查
+  `ffmpeg.dll / libEGL.dll / icudtl.dat / locales` 是否齐全。
 
 ## 环境准备（Windows，全部隔离在项目文件夹内）
 
@@ -25,18 +69,37 @@ npm run dev         # 开发模式
 npm run dev          # 开发模式（先自动校准原生模块，再 electron-vite dev）
 npm run typecheck    # 主进程 + 渲染进程双端严格类型检查（必须 0 错误）
 npm run lint         # ESLint（no-explicit-any / ban-ts-comment 均为 error）
-npm run test         # Vitest 287 用例（含真实 SQLite 集成/性能回归；先自动校准 Node 版原生模块）
+npm run test         # Vitest 350 用例通过（56 文件通过 / 3 skipped；含真实 SQLite 集成/性能回归；先自动校准 Node 版原生模块）
 npm run build        # 打包渲染产物（out/）
+npm run cache:clean  # 查看 .cache 中可清理的打包/测试产物（--apply 需用 cache:clean:apply）
 npm run db:generate  # drizzle-kit 生成迁移（schema 变更后）
 npm run package      # 见下方「打包说明」
 ```
 
-## 数据库位置
+## 数据存放位置（方案 A）
 
-- 安装版：`%APPDATA%/公考小究/gongkao.db`（Electron `app.getPath('userData')`），升级/卸载不丢数据。
-- 开发/测试：可用环境变量 `GONGKAO_DB_PATH=/path/to/dev.db` 覆盖。
-- 首次启动自动建表（幂等 DDL，见 `src/main/db/client.ts`）；`src/main/db/migrations/` 内含 drizzle-kit 生成的迁移文件供后续升级。
-- 笔记全文搜索：FTS5 trigram 分词（中文子串可检索，≥3 字），更短关键词与旧库自动回退/迁移为 LIKE 语义。
+> **`user-data/` 是个人数据真源；SQLite 是可删除、可从 JSON 重建的运行期缓存。** 旧文档的「SQLite 主库 + JSON 镜像」已废弃。
+
+- **个人数据真源**：Windows 桌面 `gongkao-xiaojiu/user-data/`（安装器创建、启动补建）：
+  ```
+  user-data/
+  ├─ manifest.json                 # 版本 / 计数 / 每文件 sha256（最后写）
+  ├─ sessions/<sessionId>/session.json  # 场次元数据
+  ├─ sessions/<sessionId>/questions-*.json、answers-*.json  # 题目快照 / 逐题作答（约 1.5MB 分片）
+  ├─ notes/question.json、other.json
+  ├─ flags.json 或 flags/part-*.json    # 收藏 / 存疑（显式取消也保留；超过 2MB/2000 条分片）
+  ├─ settings.json、goals.json、drills.json、essay-drafts.json、stats-snapshots.json
+  ├─ ai-analyses.json、import-batches.json
+  └─ questions/manual.json、edits.json、tags.json
+  ```
+- **可读派生视图**（不参与导入）：`行测/`、`申论/`、`错题/`、`收藏/`、`笔记/`、`练习历史/`。由 `user-data` 与源题库生成，方便直接打开查看。
+- **SQLite 缓存**：`%APPDATA%/公考小究/gongkao.db`。答题先写 SQLite（`answer_records` 按题增量），变更按 1.5 秒防抖只重写本场/本集合的 `user-data` JSON，不再每题重写全部历史。
+- **缓存生命周期**：干净退出且 JSON 校验通过后删除 db/wal/shm；下次启动从 `user-data` 重建。异常退出或选择「不保存直接退出」时保留数据库。
+- **关闭应用**：先最小化，冲掉最后一个防抖窗口并校验 manifest/sha256；没有新改动时跳过全量重写，通过后弹出「个人数据已保存，可以安全退出」，用户确认才退出；失败恢复窗口并提示。
+- **重建**：删除 `gongkao.db` 后启动，会从 `user-data` 重建会话、作答、笔记、收藏、目标、草稿、错题逐题覆盖等；源题库按需从 `历年试卷/题库/` JSON 重新导入。
+- 开发/测试：`GONGKAO_DB_PATH=/path/to/dev.db` 覆盖缓存路径；`GONGKAO_PERSONAL_DATA_DIR` 覆盖桌面用户数据目录。
+- SQLite schema v14（v10 延期判分 + v11 最近活动时间 + v12 暂停持久化 + v13 错题逐题保留/移出 + v14 移除背题模式）：`practice_sessions.grading_mode`（真题卷 `deferred` 交卷后统一判分）、`answer_records.graded_at`（判分定稿标记）、`practice_sessions.last_active_at`（恢复未完成会话时排除离线墙钟时间）、`practice_sessions.paused_total_ms` / `paused_at`（暂停状态持久化）、`data_meta`。
+- 笔记全文搜索：FTS5 trigram；`notes_question_target_uq` 唯一索引保证一道题一条笔记。
 
 ## AI 配置（可选增强）
 
@@ -47,7 +110,10 @@ npm run package      # 见下方「打包说明」
 - 申论评估：立意 / 结构 / 论证 / 语言四维度打分与建议。
 - AI 优化选题：只允许 LLM 从现有题库中**选择**题目（不生成新题），返回 id 经白名单过滤。
 
-## 题库导入
+## 题库数据格式（内容包 / 恢复用）
+
+> 应用界面**不提供手工导入入口**：历年试卷、快速练习、智能组卷都直接从 `历年试卷/题库/` 的源 JSON 自动加载。  
+> 下面的 JSON / CSV 结构用于内置内容包与数据库恢复，普通做题不需要手动导入。
 
 - JSON（首选）：数组，每条为 `QuestionImportDto`：
 
@@ -121,29 +187,33 @@ npm run icon:build     # SVG → build/icon.png(512) + icon-{256,128,64,48,32,16
 
 ```powershell
 npm run typecheck            # 类型安全（主/渲染进程）
-npm run test                 # 287 个测试（含真实 SQLite 集成）
+npm run test                 # 350 个测试通过 / 56 个测试文件（3 skipped；含真实 SQLite 集成）
 npm run build                # 构建产物
 npm run lint                 # 代码规范
 npm run verify:preview       # 无头 Edge 截图 + pageerror 门禁
 npm run verify:content       # 内容包 manifest / sha256 / 题量 / 题干唯一性
-npm run verify:images        # 3,491 题 / 5,386 处内嵌图片：data URI 可解码、无远程图片残留
-npm run verify:ui            # 26 项界面行为断言（浏览器 + 注入测试替身；不经过真实主进程）
+npm run verify:source        # 本地源题库：catalog / 源 JSON / 答案与解析完整性 / PDF 现状
+npm run verify:images        # 两个内容包 9,459 题 / 11,149 张内嵌图片：data URI 可解码、无远程图片残留
+npm run verify:ui            # 25 项界面行为断言（浏览器 + 注入测试替身；不经过真实主进程）
 npm run verify:all-buttons   # 遍历 15 个页面，点击所有可见按钮/勾选框/折叠项与全部 select 选项，零 pageerror
 npm run verify:recovery      # 11 项数据库损坏恢复全链路（真实 Electron + 6 万题压力包，测试数据不随包分发）
-npm run verify:live          # 真实 Electron 全链路点击（含背题/删除/排序/标签/日期/图片题/图片分类）
-npm run verify:package       # 11 项安装包完整性检查
-npm run verify:packaged-main # 20 项「打包后的主进程真实运行」检查
+npm run verify:live          # 真实 Electron 全链路点击（含删除/排序/标签/日期/图片题/图片分类）
+npm run verify:package       # 12 项安装包完整性检查（含 ffmpeg.dll 等 Electron 运行时）
+npm run verify:packaged-main # 21 项「打包后的主进程真实运行」检查
 npm run verify:all           # 以上 verify 一起跑（需先 build + package）
 ```
 
 **`verify:live` 是真实点击层**：它自己启动真实 Electron 窗口（项目内独立 userData / SQLite），
 通过 CDP + Playwright 用**真实鼠标点击/键盘**走完「导入 → 导航 → 题库详情 → 组卷做题 → 交卷 →
-分析 → 错题本 → 笔记 → 设置 → 背题 → 批量删除 → 分类/排序/标签筛选 → 图片题」。
+分析 → 错题本 → 笔记 → 设置 → 批量删除 → 分类/排序/标签筛选 → 图片题」。
 加 `--exe="release\win-unpacked\公考小究.exe"` 可对**打包后的 exe** 跑同一套断言；实际通过数需以当次运行结果为准。
 
+**2026-12-02 最终包实测**：`verify:package` 12/12、`verify:packaged-main` 21/21（101 个 IPC handler）；
+`verify:live` **43/43** 已在最终代码上重跑通过（见 `问题追踪.md`，当前无未解决问题）。
+
 **`verify:packaged-main`** 则用 `ELECTRON_RUN_AS_NODE` + 最小 electron 桩加载 asar 内真实 main bundle，
-直接调用 93 个 IPC handler 完成「内容包首导/幂等 → 存题 → 答题 → 判分 → 交卷 → 分析 → 学习目标 →
-考点对齐 → 背题 no-op → 删除场次 → 题库导出 → 内容包恢复不覆盖用户题」全链路，
+直接调用 101 个 IPC handler 完成「内容包首导/幂等 → 存题 → 答题 → 判分 → 交卷 → 分析 → 学习目标 →
+考点对齐 → 旧 studyMode 忽略 → 删除场次 → 题库导出 → 内容包恢复不覆盖用户题」全链路，
 并确认 SQLite 在打包路径下真实创建、内容包就在安装包 `resources/` 内。
 
 > 踩过的坑、环境陷阱、验证方法都整理在 **[PITFALLS.md](PITFALLS.md)**，改代码前建议先扫一眼。
@@ -170,8 +240,10 @@ npm run package    # electron-vite build + electron-builder → release/公考�
 - **asar 被占用导致覆盖失败时**：①`Stop-Process -Name smartscreen,公考小究` 后重试；
   ②仍失败就打包到项目内临时目录，只把 `setup.exe` 复制进 `release`（覆盖安装包不受已解包目录锁定影响）：
   ```powershell
+  npm run cache:clean:apply
   npx electron-builder --win --config electron-builder.yml -c.directories.output=.cache/package-out
   Copy-Item '.cache\package-out\公考小究-*-x64-setup.exe' 'release\' -Force
+  npm run cache:clean:apply   # 复制完立刻清掉临时目录，避免堆积 1.8GB
   ```
 - **PowerShell 下 `-c.directories.output=xxx` 必须整体加引号**。
   不加引号时 PowerShell 会把它解析成 `-c` + `.directories.output=...`，electron-builder 报
@@ -191,10 +263,11 @@ npm run verify:packaged-main  # 验证「打包后的主进程真能跑」
 npm run verify:live           # 真实 Electron 窗口点击全链路
 ```
 
-`verify:package` 的 11 项断言：安装包存在且版本号正确 / 体积合理 / 从安装包解出主 exe /
+`verify:package` 的 12 项断言：安装包存在且版本号正确 / 体积合理 / 从安装包解出主 exe /
 exe 可执行（`--version`）/ asar 存在 / asar 体积 / **main+preload+renderer 三件套齐全** /
-**近几轮修复的 15 个关键模块全部进包** / **打包的 renderer 与已验证构建文件名一致** /
-**better-sqlite3 已 asarUnpack** / **真实题库内容包已随安装包分发**。
+**近几轮修复的 19 个关键模块全部进包** / **打包的 renderer 与已验证构建文件名一致** /
+**better-sqlite3 已 asarUnpack** / **真实题库内容包已随安装包分发** /
+**Electron 运行时齐全（含 ffmpeg.dll / libEGL.dll / locales）**。
 
 其中第 9 项抓过一个真实事故：改完源码重新 `build` 了但忘了重新 `package`，安装包里还是旧界面。
 第 10 项则是最常见的「装完启动即崩」原因（原生模块没解包）。
@@ -209,8 +282,8 @@ exe 可执行（`--version`）/ asar 存在 / asar 体积 / **main+preload+rende
 
 **验证证据（2026-11-27）**：
 - `verify:live` 对**开发构建**、**打包后的 exe** 与**静默安装后的真实应用**各跑 40 项真实点击，均 **40/40 通过**；
-- `verify:packaged-main` 对打包 asar 的主进程跑 **20 项**，全部通过（**93 个 IPC handler**，含 39 套卷 / 3,491 题真实内容包导入/幂等/恢复不覆盖用户题）；
-- `verify:package` **11/11**；`verify:recovery` **11/11**（真实损坏库 + 6 万题压力包，进度/取消/隔离/重试）；`verify:images` **ALL PASS（4,987 处图片）**；
+- `verify:packaged-main` 对打包 asar 的主进程跑 **21 项**，全部通过（**101 个 IPC handler**，含两个内容包 9,459 题的首导/幂等/恢复不覆盖用户题、整库导出取消路径）；
+- `verify:package` **12/12**；`verify:recovery` **11/11**（真实损坏库 + 6 万题压力包，进度/取消/隔离/重试）；`verify:images` **ALL PASS（4,987 处图片）**；
 - 安装包静默安装到真实目录后，**桌面快捷方式启动成功**（CDP 可连、界面正常加载），卸载亦正常。
 
 **⚠️ 安装包路径限制**：本机 NSIS 安装器从**父目录含中文**的路径启动会直接退出（exit 2，无提示）。
@@ -221,6 +294,8 @@ exe 可执行（`--version`）/ asar 存在 / asar 体积 / **main+preload+rende
 
 ```powershell
 $env:GONGKAO_DEBUG_PORT = "9333"      # 必须在启动前设置
+$env:GONGKAO_HEADLESS = "1"           # 可选：自动化冒烟时隐藏窗口，CDP 仍可连
+$env:GONGKAO_AUTO_EXIT = "1"          # 可选：自动化验证关闭缓存清理时自动确认退出
 $env:GONGKAO_USER_DATA_DIR = "C:\...\.cache\verify-userdata"   # 可选：隔离用户数据
 & "release\win-unpacked\公考小究.exe" --no-sandbox --disable-gpu
 # 然后用 CDP 连 127.0.0.1:9333 操作界面（node tools/verify-live-app.mjs --exe=... 已封装）
@@ -231,19 +306,19 @@ $env:GONGKAO_USER_DATA_DIR = "C:\...\.cache\verify-userdata"   # 可选：隔离
 
 ## 内置题库内容包与损坏恢复
 
-- 安装包内置内容包（源文件在 `历年试卷/题库/.build/发布包/fenbi-real-papers`，打包后位于 `resources/content-packs/`）：**39 套国考行测真题（2008–2027）/ 3,491 道去重题 / 5,386 处内嵌图片**（题干/选项/正确答案/解析/考点/卷面章节；资料分析、图形推理、图片选项与公式图片全部保留；1,694 道跨卷复用题通过 `paper_questions` 多对多关联）。
-- 行测全部 **768 套、89,313 题位**的原始 JSON 与 PDF（768/768 对）按「考试类型/地区/年份」保存在 `历年试卷/题库/行测/`（即 `gongkao-app/历年试卷/题库/行测/`；国考 39、省考 672、市考 26、选调 26、政法干警 5；不含模拟题）；答案 JSON 与答案 PDF 在 `历年试卷/题库答案及解析/行测/`。
-- 申论内容包（`历年试卷/题库/.build/发布包/fenbi-shenlun`，打包后同样位于 `resources/content-packs/`）：**1,652 套申论卷 / 5,968 道去重主观题 / 5,757 处内嵌图片（5,731 个远程图片） / 1,652 份试卷 PDF**（国考 41、省考 772、市考 29、选调 63、公安招警 17、申论小模考 730；全部年份 2008–2026）。源 JSON、参考答案与解析按 `历年试卷/题库/申论/` 与 `历年试卷/题库答案及解析/申论/` 保存；每套卷另有本地渲染的 `-答案与解析.pdf`。
-- **一键从粉笔增量更新**：双击项目根目录 `一键更新粉笔题库.cmd`，或 `cd gongkao-app && npm run fenbi:update`（只更新行测/申论分别用 `fenbi:update:xingce` / `fenbi:update:shenlun`；环境诊断用 `fenbi:diagnose`）。自动枚举公开目录、比对本地缺失、复用用户已打开的 Edge 登录态抓取、落盘 JSON、更新目录/答案/PDF、重建内容包并校验；全流程日志与错误码见 `../docs/FENBI_UPDATE.md`。不会新开/关闭/重启 Edge，也不复制 Cookie。
-- 来源与解析规则见 `历年试卷/题库/README.md`（项目唯一题库源数据）；内容包校验：`npm run verify:content`（manifest / sha256 / 题量 / 每道题必填字段 / 题干唯一），图片校验：`npm run verify:images`。
-- 首次启动自动校验并幂等导入（`skip`，不覆盖用户已有题目/答案/笔记/目标）；内容包版本变化才会重新校验补齐。**导入在后台进行**：界面立即可用，右上角显示小进度卡；完成时系统响铃并自动刷新当前页，不再整页挡住应用。
-- 数据库损坏时进入恢复页：内置内容包 → 本地备份 / GitHub 私有仓库；**旧库只改名隔离**（`gongkao.db.corrupt-<时间戳>`），进度显示阶段/百分比/中文说明，可取消；内容包只恢复题库，作答/笔记/目标需从本地备份恢复。
-- 设置页可配置 GitHub 私有仓库（owner/repo、分支、目录、fine-grained token）。令牌经 Electron safeStorage 加密，只写不读；**应用只下载内容包，不向任何服务器上传本地数据库/作答/笔记/令牌**。
+- 安装包内置内容包（源文件在 `历年试卷/题库/.build/发布包/fenbi-real-papers`，打包后位于 `resources/content-packs/`）：**39 套国考行测真题（2008–2027）/ 3,491 道去重题 / 5,386 处内嵌图片**（题干/选项/正确答案/解析/考点/卷面章节；资料分析、图形推理、图片选项与公式图片全部保留；1,527 道题被多套卷复用，共产生 1,694 个额外复用题位，通过 `paper_questions` 多对多关联）。
+- 行测全部 **7,474 套 / 887,538 题位**的原始 JSON 按「地区 / 年份」保存在 `历年试卷/题库/行测/`（其中 768 套真实卷 / 89,313 题位，6,706 套模拟卷 / 798,225 题位；答案 JSON 在 `历年试卷/题库答案及解析/行测/`）。当前源目录未保留行测 PDF，界面会按 `pdfAvailable=false` 标记；内置内容包也不含 PDF。
+- 申论内容包（`历年试卷/题库/.build/发布包/fenbi-shenlun`，打包后同样位于 `resources/content-packs/`）：**1,652 套申论卷 / 5,968 道去重主观题 / 5,763 张内嵌图片**（国考 41、省考 772、市考 29、选调 63、公安招警 17、申论小模考 730；全部年份 2008–2026）。源 JSON、参考答案与解析按 `历年试卷/题库/申论/` 与 `历年试卷/题库答案及解析/申论/` 保存。**当前内容包不含 PDF**；源数据缺失的 23 题参考答案 / 592 题解析使用显式占位文本「（粉笔源数据未提供…）」，不伪造内容。
+- **一键从粉笔增量更新**：双击项目根目录 `一键更新粉笔题库.cmd`，或 `cd gongkao-app && npm run fenbi:update`（只更新行测/申论分别用 `fenbi:update:xingce` / `fenbi:update:shenlun`；环境诊断用 `fenbi:diagnose`）。自动枚举公开目录、比对本地缺失、复用用户已打开的 Edge 登录态抓取、落盘 JSON、更新目录/答案（PDF 可选，当前不保留）、重建内容包并校验；全流程日志与错误码见 `../docs/FENBI_UPDATE.md`。不会新开/关闭/重启 Edge，也不复制 Cookie。
+- 来源与解析规则以 `历年试卷/题库/行测/catalog.json`、`申论/catalog.json` 为准（项目唯一题库源数据）。四份配套说明已按当前口径重建：`历年试卷/题库/README.md`（源题库总说明）、`内容包说明.md`（两个内容包）、`共享试卷说明.md`（多标签/多卷复用）、`完整性核对.md`（2026-12-02 核对快照）。本地校验：`npm run verify:source`；内容包校验：`npm run verify:content`（manifest / sha256 / 题量 / 每道题必填字段 / 题干唯一），图片校验：`npm run verify:images`。
+- **题库从文件夹自动加载**：历年试卷 / 快速练习 / 智能组卷直接读取源 JSON，不需要事先导入；内置内容包随安装包分发，**只在数据库损坏恢复时由用户显式触发**。恢复导入在后台进行：界面立即可用，右上角显示小进度卡；完成时系统响铃并自动刷新当前页；不会覆盖用户已有题目/答案/笔记/目标。设置页不再提供内容包 / 仓库导入面板。
+- 数据库损坏时进入恢复页：内置内容包 → 本地备份 / 已保存的 GitHub 私有仓库；**旧库只改名隔离**（`gongkao.db.corrupt-<时间戳>`），进度显示阶段/百分比/中文说明，可取消；内容包只恢复题库，作答/笔记/目标需从本地备份恢复。
+- 已保存的 GitHub 私有仓库配置（owner/repo、分支、目录、fine-grained token）只用于恢复页下载内容包。令牌经 Electron safeStorage 加密，只写不读；**应用只下载内容包，不向任何服务器上传本地数据库/作答/笔记/令牌**。应用界面不再提供仓库配置面板。
 - 测试用内容包位于 `tests/fixtures/starter`（18 道真实国考真题，`seedOnly`），只被自动化测试使用，**不在开发态扫描目录，也不随安装包分发**。
 
-## 地区题库（可选地区包）
+## 源题库目录（自动加载）
 
-桌面端「题库 → 地区题库」页（首页「专项练习」卡片内的「题库管理」进入）会读取项目内 `历年试卷/题库/行测/catalog.json` 与各卷源 JSON/PDF：
-`已入库可直接练` 的试卷才计入题库与专题统计；其余 729 套显示为「源数据已具备·未导入」，
-选择后导入（含图片下载与卷面题号）才会出现在「历年试卷」并参与练习。
+桌面端「历年试卷」页直接读取 `历年试卷/题库/行测/catalog.json`、`申论/catalog.json` 与各卷源 JSON（源目录有 PDF 时才提供 PDF）：
+点击某套卷时自动入库并开始练习，界面不出现「导入」步骤；行测智能组卷 / 快速练习直接从全部源 JSON 抽题，不要求预先导入。
+「地区题库」「题目管理」页面已从导航移除（仅保留隐藏兼容路由）；专项练习只统计专项题库，当前为 0 题。
 

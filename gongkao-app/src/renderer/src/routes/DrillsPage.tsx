@@ -66,7 +66,6 @@ export function DrillsPage(): JSX.Element {
   const [region, setRegion] = useState('');
   const [avoidDays, setAvoidDays] = useState(0);
   const [seed, setSeed] = useState('');
-  const [studyMode, setStudyMode] = useState(false);
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -74,7 +73,7 @@ export function DrillsPage(): JSX.Element {
       const [catalog, sources, list] = await Promise.all([
         invoke('analytics:subModuleCatalog', {}),
         invoke('paper:listSources', {}),
-        invoke('session:list', { page: 1, pageSize: 6, kind: 'drill' })
+        invoke('session:list', { page: 1, pageSize: 6, kind: 'drill', hideEmpty: true })
       ]);
       setRows(Array.isArray(catalog?.rows) ? catalog.rows : []);
       const papers: PaperSourceSummary[] = Array.isArray(sources?.papers) ? sources.papers : [];
@@ -235,8 +234,7 @@ export function DrillsPage(): JSX.Element {
         difficultyMax,
         ...(region === '' ? {} : { regions: [region] }),
         excludeRecentDays: avoidDays,
-        ...(seedValue === undefined ? {} : { seed: seedValue }),
-        studyMode
+        ...(seedValue === undefined ? {} : { seed: seedValue })
       });
       if (res.warnings.length > 0) {
         const proceed = await confirmDialog({
@@ -325,7 +323,7 @@ export function DrillsPage(): JSX.Element {
             <p className="p-10 text-center text-sm text-slate-500">加载考点目录…</p>
           ) : byModule.size === 0 ? (
             <p className="p-10 text-center text-sm text-slate-500">
-              专题题库暂无题目。历年试卷的题目只在「历年试卷」中按卷练习；导入非试卷的专题题后会显示在这里。
+              专题题库暂无题目。历年试卷的题目只在「历年试卷」中按卷练习；专项题库有题目后会显示在这里。
             </p>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-700/60">
@@ -462,10 +460,6 @@ export function DrillsPage(): JSX.Element {
                 <option value={7}>7 天</option>
                 <option value={30}>30 天</option>
               </select>
-            </label>
-            <label className="flex items-center gap-2 text-slate-600 dark:text-slate-300">
-              <input type="checkbox" checked={studyMode} onChange={(e) => setStudyMode(e.target.checked)} />
-              背题模式（直接看答案，不判分）
             </label>
             <label className="flex items-center justify-between gap-2">
               <span className="text-slate-500">随机种子</span>

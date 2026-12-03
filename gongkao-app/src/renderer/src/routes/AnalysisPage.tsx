@@ -31,6 +31,7 @@ import { MarkdownView } from '@renderer/components/common/MarkdownView';
 import { ReportTabs } from '@renderer/components/report/ReportTabs';
 import { EXAM_MODULE_LABELS, WEAK_PRIORITIES } from '@shared/constants';
 import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
+import { composePathForModule } from '@renderer/lib/composeTargets';
 import type {
   AiAnalysisRecordView,
   ErrorDistScope,
@@ -523,7 +524,7 @@ export function AnalysisPage(): JSX.Element {
           </div>
           {gapRows.length === 0 ? (
             <p className="flex flex-1 items-center justify-center py-8 text-center text-xs text-slate-400">
-              {loading ? '加载中…' : '题库中还没有题目数据，导入题目后这里会显示各模块进度。'}
+              {loading ? '加载中…' : '暂无题目数据；题库会从本地文件夹自动加载，加载后这里显示各模块进度。'}
             </p>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-700/60">
@@ -724,7 +725,7 @@ export function AnalysisPage(): JSX.Element {
               <button
                 key={s.module}
                 type="button"
-                onClick={() => navigate(`/compose?module=${s.module}`)}
+                onClick={() => navigate(composePathForModule(s.module))}
                 className={`rounded-lg border p-3 text-left transition-transform hover:scale-[1.02] ${PRIORITY_STYLES[s.priority]}`}
               >
                 <div className="flex items-center justify-between">

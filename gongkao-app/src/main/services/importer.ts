@@ -23,6 +23,7 @@ import { computeDtoFingerprint } from './fingerprint';
 import { normalizeStem } from '@shared/text';
 import { normalizeChoiceAnswer } from './grade';
 import { countQuestionImages } from './imageStats';
+import { isDeletedQuestion, readDeletedQuestionKeys } from './deletedQuestionsService';
 
 /** 单条待入库数据（含指纹） */
 interface PreparedRow {
@@ -253,11 +254,24 @@ function processImportBatch(
     }
   }
 
+  const deletedKeys = readDeletedQuestionKeys(ctx);
+
   ctx.orm.transaction(() => {
     for (let i = 0; i < batch.length; i += 1) {
       const preparedRow = batch[i];
       if (preparedRow === undefined) continue;
       const index = start + i;
+      // 用户明确删除过的题：即使内容包/源题库重新导入，也不能静默复活。
+      if (
+        isDeletedQuestion(
+          deletedKeys,
+          preparedRow.dto.externalId,
+          preparedRow.fingerprint
+        )
+      ) {
+        summary.skipped += 1;
+        continue;
+      }
       // 逐行 savepoint：某行写题库/标签失败时只回滚这一行，不能留下半条题或
       // 把整个批次静默标成成功（此前 catch 只记录失败，但已写入的部分会提交）。
       const savepoint = `import_row_${batchIndex}_${i}`;

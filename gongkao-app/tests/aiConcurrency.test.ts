@@ -153,4 +153,53 @@ describe('AI in-flight 并发去重（P0-4）', () => {
     expect(getAiConfigView(ctx).hasKey).toBe(false);
   });
 
+  it('切换 provider/baseUrl 后不会复用旧密钥', async () => {
+    const ctx = getDb();
+    saveAiConfig(ctx, {
+      provider: 'openai_compatible',
+      baseUrl: 'http://127.0.0.1:9/old-endpoint',
+      model: 'old-model',
+      apiKey: 'sk-old-target'
+    });
+    saveAiConfig(ctx, {
+      provider: 'openai_compatible',
+      baseUrl: 'http://127.0.0.1:10/new-endpoint',
+      model: 'new-model',
+      apiKey: ''
+    });
+    expect(getAiConfigView(ctx).baseUrl).toContain('new-endpoint');
+    expect(getAiConfigView(ctx).hasKey).toBe(false);
+
+    let authorization: unknown;
+    vi.stubGlobal('fetch', (async (_url: string, init?: RequestInit) => {
+      authorization = (init?.headers as Record<string, string> | undefined)?.['Authorization'];
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: '新端点回复' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch);
+
+    const result = await callLlm(ctx, [{ role: 'user', content: '切换端点密钥隔离测试' }]);
+    expect(result.content).toBe('新端点回复');
+    expect(authorization).toBeUndefined();
+  });
+
+  it('同一端点留空 apiKey 仍保持旧密钥', () => {
+    const ctx = getDb();
+    saveAiConfig(ctx, {
+      provider: 'openai_compatible',
+      baseUrl: 'http://127.0.0.1:9/same-endpoint',
+      model: 'test-model',
+      apiKey: 'sk-same-target'
+    });
+    expect(getAiConfigView(ctx).hasKey).toBe(true);
+    saveAiConfig(ctx, {
+      provider: 'openai_compatible',
+      baseUrl: 'http://127.0.0.1:9/same-endpoint',
+      model: 'test-model',
+      apiKey: ''
+    });
+    expect(getAiConfigView(ctx).hasKey).toBe(true);
+  });
+
 });

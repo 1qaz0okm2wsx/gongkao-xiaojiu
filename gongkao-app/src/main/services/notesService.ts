@@ -125,6 +125,33 @@ export function saveNote(ctx: DbContext, req: SaveNoteReq): string {
     }
     return req.id;
   }
+  // 题目笔记一题一条：旧调用方若没带 id（重复点击保存/旧编辑器），直接更新已有笔记，
+  // 不能每次插入新记录，否则错题/收藏/笔记列表会出现同一道题的多条笔记。
+  if (req.targetType === 'question' && req.targetId !== undefined && req.targetId !== '') {
+    const existing = ctx.raw
+      .prepare(
+        `SELECT id FROM notes WHERE target_type = 'question' AND target_id = ? ORDER BY updated_at DESC, id DESC LIMIT 1`
+      )
+      .get(req.targetId) as { id: string } | undefined;
+    if (existing !== undefined) {
+      ctx.orm
+        .update(notes)
+        .set({
+          targetType: req.targetType,
+          targetId: req.targetId,
+          title: req.title,
+          contentMarkdown: req.contentMarkdown,
+          contentJson: req.contentJson,
+          updatedAt: now
+        })
+        .where(eq(notes.id, existing.id))
+        .run();
+      if (ctx.ftsAvailable) {
+        syncNoteFts(ctx.raw, existing.id, req.title, req.contentMarkdown);
+      }
+      return existing.id;
+    }
+  }
   const id = randomUUID();
   ctx.orm
     .insert(notes)

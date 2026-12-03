@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@renderer/lib/ipc';
+import { registerFlush } from '@renderer/lib/flushRegistry';
 import { Eraser, Pen, Redo2, Trash2, Undo2, X } from 'lucide-react';
 
 interface Stroke {
@@ -40,6 +41,8 @@ function isStroke(value: unknown): value is Stroke {
   );
 }
 
+type SaveOutcome = { ok: true } | { ok: false; error: unknown };
+
 export function DraftPad({ sessionId, onClose }: { sessionId: string; onClose: () => void }): JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [strokes, setStrokes] = useState<Stroke[]>([]);
@@ -67,6 +70,7 @@ export function DraftPad({ sessionId, onClose }: { sessionId: string; onClose: (
   const activeSessionRef = useRef<string | null>(null);
   const saveInFlightRef = useRef(false);
   const pendingSaveRef = useRef<{ value: string; epoch: number; sessionId: string } | null>(null);
+  const pendingResolversRef = useRef<Array<(outcome: SaveOutcome) => void>>([]);
   const retryTimerRef = useRef<number | null>(null);
   strokesRef.current = strokes;
   loadedRef.current = loaded;
@@ -122,44 +126,61 @@ export function DraftPad({ sessionId, onClose }: { sessionId: string; onClose: (
    * - 所有回调都校验会话代次，切会话不会把旧笔迹写到新会话。
    */
   const performSave = useCallback(
-    async (value: string, epoch: number, targetSessionId: string): Promise<void> => {
-      if (epoch !== epochRef.current || targetSessionId !== sessionIdRef.current) return;
-      if (!loadedRef.current || loadFailedRef.current) return;
-      if (value === savedValueRef.current) return;
+    (value: string, epoch: number, targetSessionId: string): Promise<SaveOutcome> => {
+      if (epoch !== epochRef.current || targetSessionId !== sessionIdRef.current) {
+        return Promise.resolve({ ok: true });
+      }
+      if (!loadedRef.current || loadFailedRef.current) return Promise.resolve({ ok: true });
+      if (value === savedValueRef.current) return Promise.resolve({ ok: true });
       if (saveInFlightRef.current) {
+        // 保存进行中：只保留最新一份，flush 必须等它真正落盘后才 resolve。
         pendingSaveRef.current = { value, epoch, sessionId: targetSessionId };
-        return;
+        return new Promise<SaveOutcome>((resolve) => {
+          pendingResolversRef.current.push(resolve);
+        });
       }
       saveInFlightRef.current = true;
-      try {
-        await invoke('draft:set', { sessionId: targetSessionId, value });
-        if (epoch === epochRef.current && targetSessionId === sessionIdRef.current) {
-          savedValueRef.current = value;
-          setSaveError(null);
+      let queued: Promise<SaveOutcome> | null = null;
+      const run = (async (): Promise<SaveOutcome> => {
+        try {
+          await invoke('draft:set', { sessionId: targetSessionId, value });
+          if (epoch === epochRef.current && targetSessionId === sessionIdRef.current) {
+            savedValueRef.current = value;
+            setSaveError(null);
+          }
+          return { ok: true };
+        } catch (error) {
+          if (epoch === epochRef.current && targetSessionId === sessionIdRef.current) {
+            setSaveError(
+              `草稿纸保存失败（会自动重试）：${error instanceof Error ? error.message : String(error)}`
+            );
+            if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
+            retryTimerRef.current = window.setTimeout(() => {
+              retryTimerRef.current = null;
+              void performSave(JSON.stringify(strokesRef.current), epoch, targetSessionId);
+            }, 2000);
+          }
+          return { ok: false, error };
+        } finally {
+          saveInFlightRef.current = false;
+          const pending = pendingSaveRef.current;
+          const resolvers = pendingResolversRef.current;
+          pendingSaveRef.current = null;
+          pendingResolversRef.current = [];
+          if (
+            pending !== null &&
+            pending.epoch === epochRef.current &&
+            pending.sessionId === sessionIdRef.current
+          ) {
+            // 排队内容必须继续串行保存；所有等它的 flush/调用方在它完成后统一结算。
+            queued = performSave(pending.value, pending.epoch, pending.sessionId);
+            void queued.then((result) => resolvers.forEach((resolve) => resolve(result)));
+          } else {
+            resolvers.forEach((resolve) => resolve({ ok: true }));
+          }
         }
-      } catch (error) {
-        if (epoch === epochRef.current && targetSessionId === sessionIdRef.current) {
-          setSaveError(
-            `草稿纸保存失败（会自动重试）：${error instanceof Error ? error.message : String(error)}`
-          );
-          if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
-          retryTimerRef.current = window.setTimeout(() => {
-            retryTimerRef.current = null;
-            void performSave(JSON.stringify(strokesRef.current), epoch, targetSessionId);
-          }, 2000);
-        }
-      } finally {
-        saveInFlightRef.current = false;
-        const pending = pendingSaveRef.current;
-        pendingSaveRef.current = null;
-        if (
-          pending !== null &&
-          pending.epoch === epochRef.current &&
-          pending.sessionId === sessionIdRef.current
-        ) {
-          void performSave(pending.value, pending.epoch, pending.sessionId);
-        }
-      }
+      })();
+      return run.then(async (result) => (queued === null ? result : await queued));
     },
     []
   );
@@ -168,13 +189,28 @@ export function DraftPad({ sessionId, onClose }: { sessionId: string; onClose: (
   performSaveRef.current = performSave;
 
   /** 立即保存当前笔迹（关闭 / 卸载时也走这里，避免防抖窗口内丢最后几笔） */
-  const flushSave = useCallback((): void => {
+  const flushSave = useCallback(async (): Promise<void> => {
     // 读取失败时禁止写入：否则加载失败的空白笔迹会覆盖服务端已有草稿
     if (!loadedRef.current || loadFailedRef.current) return;
     const value = JSON.stringify(strokesRef.current);
     if (value === savedValueRef.current) return;
-    void performSaveRef.current(value, epochRef.current, sessionIdRef.current);
+    const outcome = await performSaveRef.current(
+      value,
+      epochRef.current,
+      sessionIdRef.current
+    );
+    if (!outcome.ok) {
+      throw outcome.error instanceof Error
+        ? outcome.error
+        : new Error('草稿纸保存失败，关闭前未能写入最后一笔');
+    }
   }, []);
+
+  useEffect(
+    () =>
+      registerFlush(() => flushSave()),
+    [flushSave]
+  );
 
   // 防抖保存：首次加载完成后才写；空笔迹（用户清空）也要落盘
   useEffect(() => {
@@ -384,9 +420,18 @@ export function DraftPad({ sessionId, onClose }: { sessionId: string; onClose: (
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6" onClick={handleClose}>
-      <div className="card w-full max-w-3xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-700">
+    <div className="fixed inset-0 z-50 bg-slate-900/15">
+      {/* 全屏透明画布：整页轻微变暗，鼠标在页面任意位置都能画；工具栏悬浮在右上角。 */}
+      <canvas
+        ref={canvasRef}
+        className="absolute inset-0 h-full w-full touch-none cursor-crosshair"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerLeave={onPointerUp}
+      />
+      <div className="absolute right-3 top-3 z-10 w-[min(42rem,calc(100vw-1.5rem))] rounded-xl border border-slate-200 bg-white/95 shadow-xl backdrop-blur dark:border-slate-700 dark:bg-slate-800/95">
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2">
           <span className="text-sm font-medium">草稿纸</span>
           <button
             type="button"
@@ -454,24 +499,19 @@ export function DraftPad({ sessionId, onClose }: { sessionId: string; onClose: (
           </button>
         </div>
         {loadError !== null && (
-          <p className="border-b border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300">
+          <p className="border-t border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300">
             {loadError}
           </p>
         )}
         {saveError !== null && (
-          <p className="border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+          <p className="border-t border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
             {saveError}
           </p>
         )}
-        <canvas
-          ref={canvasRef}
-          className="h-[60vh] w-full touch-none bg-amber-50 dark:bg-slate-700"
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerLeave={onPointerUp}
-        />
       </div>
+      <p className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full bg-slate-900/60 px-4 py-1.5 text-xs text-white/90">
+        整页已变暗，可直接在页面任意位置用鼠标画；关闭后笔迹保留
+      </p>
     </div>
   );
 }

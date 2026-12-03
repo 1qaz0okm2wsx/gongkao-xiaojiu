@@ -26,6 +26,7 @@ const WORK_PACKS = join(CACHE, 'packs');
 const PACK_DIR = join(WORK_PACKS, 'recovery-stress');
 const DB_PATH = join(CACHE, 'corrupt.db');
 const USER_DATA = join(CACHE, 'userdata');
+const PERSONAL_DATA = join(CACHE, 'personal-data');
 const TEMP_DIR = join(APP, '.cache', 'tmp');
 const SHOTS = join(TOOLS_DIR, 'shots', 'live');
 const PORT = 9348;
@@ -148,6 +149,15 @@ async function waitCdp(timeoutMs) {
   throw new Error('等待 CDP 超时');
 }
 
+async function shot(page, file) {
+  // 截图只是诊断产物；无头窗口下 Playwright 截图偶发超时，不应让恢复逻辑断言失败。
+  try {
+    await page.screenshot({ path: file, timeout: 5000 });
+  } catch (error) {
+    console.warn(`WARN 截图失败 ${file}：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 async function main() {
   if (!existsSync(ELECTRON)) throw new Error(`找不到 Electron: ${ELECTRON}`);
   mkdirSync(SHOTS, { recursive: true });
@@ -155,6 +165,7 @@ async function main() {
   rmSync(CACHE, { recursive: true, force: true });
   mkdirSync(CACHE, { recursive: true });
   mkdirSync(USER_DATA, { recursive: true });
+  mkdirSync(PERSONAL_DATA, { recursive: true });
 
   const pack = buildStressPack();
   writeFileSync(DB_PATH, 'this is definitely not a sqlite database\n'.repeat(4000), 'utf-8');
@@ -169,7 +180,11 @@ async function main() {
   env['GONGKAO_DEBUG_PORT'] = String(PORT);
   env['GONGKAO_DB_PATH'] = DB_PATH;
   env['GONGKAO_USER_DATA_DIR'] = USER_DATA;
+  env['GONGKAO_PERSONAL_DATA_DIR'] = PERSONAL_DATA;
   env['GONGKAO_CONTENT_PACK_ROOT'] = WORK_PACKS;
+  // 自动化恢复测试会故意制造损坏库并跑 6 万题压力包；窗口必须隐藏，
+  // 否则用户会看到恢复页/导入进度，误以为真实应用坏了。
+  env['GONGKAO_HEADLESS'] = '1';
 
   const child = spawn(
     ELECTRON,
@@ -215,7 +230,7 @@ async function main() {
         recoveryText.includes(String(pack.total)),
       recoveryText.includes('corrupt') ? '含隔离说明' : '缺少隔离说明'
     );
-    await page.screenshot({ path: join(SHOTS, 'recovery-01-page.png') });
+    await shot(page, join(SHOTS, 'recovery-01-page.png'));
 
     const restoreBtn = page.getByRole('button', { name: /从内置内容包恢复/ }).first();
     await restoreBtn.waitFor({ state: 'visible' });
@@ -243,7 +258,7 @@ async function main() {
         { timeout: 20_000 }
       );
       progressSeen = true;
-      await page.screenshot({ path: join(SHOTS, 'recovery-02-progress.png') });
+      await shot(page, join(SHOTS, 'recovery-02-progress.png'));
     } catch {
       progressSeen = false;
     }
@@ -253,7 +268,10 @@ async function main() {
     check('4. 恢复完成并给出明确提示', alertText.includes('题库恢复'), alertText.slice(0, 80));
 
     await page.waitForFunction(
-      () => (document.body.innerText ?? '').includes('题库工作台'),
+      () => {
+        const text = document.body.innerText ?? '';
+        return text.includes('快速练习') && text.includes('专项练习');
+      },
       null,
       { timeout: 60_000 }
     );
@@ -261,7 +279,7 @@ async function main() {
       window.api.invoke('question:list', { page: 1, pageSize: 1, filters: {} }).then((r) => r.total)
     );
     check('5. 恢复后题库数量与内容包一致', Number(total) === pack.total, `total=${total}/${pack.total}`);
-    await page.screenshot({ path: join(SHOTS, 'recovery-03-restored.png') });
+    await shot(page, join(SHOTS, 'recovery-03-restored.png'));
 
     const quarantined = readdirSync(CACHE).filter((f) => f.includes('.corrupt-'));
     check('6. 旧数据库只改名隔离、未删除', quarantined.length >= 1, quarantined.join(', '));
@@ -279,7 +297,7 @@ async function main() {
     for (const suffix of ['', '-wal', '-shm']) rmSync(`${DB_PATH}${suffix}`, { force: true });
     writeFileSync(DB_PATH, 'corrupted again: not a sqlite database\n'.repeat(4000), 'utf-8');
 
-    const env2 = { ...env, GONGKAO_USER_DATA_DIR: CANCEL_USER_DATA };
+    const env2 = { ...env, GONGKAO_USER_DATA_DIR: CANCEL_USER_DATA, GONGKAO_PERSONAL_DATA_DIR: join(CACHE, 'personal-cancel') };
     const child2 = spawn(
       ELECTRON,
       [
@@ -350,7 +368,7 @@ async function main() {
       midImportSeen && cancelText.includes('已取消恢复'),
       midImportSeen ? '取消时已显示导入进度' : '未捕获导入进度'
     );
-    await page.screenshot({ path: join(SHOTS, 'recovery-04-cancelled.png') });
+    await shot(page, join(SHOTS, 'recovery-04-cancelled.png'));
     await delay(500);
     check('9. 取消后不出现“恢复完成”提示', unexpectedDialog === null, unexpectedDialog ?? '无弹窗');
 
@@ -363,7 +381,10 @@ async function main() {
 
     await page.getByRole('button', { name: /重新检测/ }).click();
     await page.waitForFunction(
-      () => (document.body.innerText ?? '').includes('题库工作台'),
+      () => {
+        const text = document.body.innerText ?? '';
+        return text.includes('快速练习') && text.includes('专项练习');
+      },
       null,
       { timeout: 60_000 }
     );

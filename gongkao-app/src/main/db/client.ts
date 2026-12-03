@@ -121,7 +121,11 @@ CREATE TABLE IF NOT EXISTS practice_sessions (
   correct_count INTEGER NOT NULL DEFAULT 0,
   total_time_seconds INTEGER NOT NULL DEFAULT 0,
   duration_seconds INTEGER,
-  study_mode INTEGER NOT NULL DEFAULT 0
+  study_mode INTEGER NOT NULL DEFAULT 0,
+  grading_mode TEXT NOT NULL DEFAULT 'immediate',
+  last_active_at INTEGER,
+  paused_total_ms INTEGER NOT NULL DEFAULT 0,
+  paused_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS practice_sessions_started_idx ON practice_sessions (started_at);
 
@@ -137,7 +141,8 @@ CREATE TABLE IF NOT EXISTS answer_records (
   marked_favorite INTEGER NOT NULL DEFAULT 0,
   redo_count INTEGER NOT NULL DEFAULT 0,
   last_redo_at INTEGER,
-  answered_at INTEGER NOT NULL
+  answered_at INTEGER NOT NULL,
+  graded_at INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS answer_records_session_question_uq ON answer_records (session_id, question_id);
 CREATE INDEX IF NOT EXISTS answer_records_session_idx ON answer_records (session_id);
@@ -146,6 +151,10 @@ CREATE INDEX IF NOT EXISTS answer_records_answered_at_idx ON answer_records (ans
 CREATE INDEX IF NOT EXISTS answer_records_error_reason_idx ON answer_records (is_correct, error_reason_tag);
 CREATE INDEX IF NOT EXISTS answer_records_favorite_idx ON answer_records (marked_favorite);
 
+CREATE TABLE IF NOT EXISTS data_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS notes (
   id TEXT PRIMARY KEY,
   target_type TEXT NOT NULL,
@@ -255,6 +264,13 @@ CREATE TABLE IF NOT EXISTS question_latest_flags (
 );
 CREATE INDEX IF NOT EXISTS question_latest_flags_favorite_idx ON question_latest_flags (marked_favorite, favorite_at);
 CREATE INDEX IF NOT EXISTS question_latest_flags_uncertain_idx ON question_latest_flags (marked_uncertain, uncertain_at);
+
+CREATE TABLE IF NOT EXISTS wrong_book_overrides (
+  question_id TEXT PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,
+  state TEXT NOT NULL CHECK (state IN ('kept', 'removed')),
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS wrong_book_overrides_state_idx ON wrong_book_overrides (state, updated_at);
 
 CREATE TABLE IF NOT EXISTS source_question_index (
   external_id TEXT PRIMARY KEY,
@@ -391,7 +407,7 @@ function initFts(raw: Database.Database): boolean {
  * - 结构性变更（建表 + 回填数据 + 重建索引）登记在 MIGRATIONS，按 version 递增执行；
  * - 执行前记录 user_version，成功后才推进，失败会抛出并保持原版本（下次启动重试）。
  */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 14;
 const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
   // 登记格式（发布后加列时追加，勿删历史条目）：
   // v2 -> v3：导入批次关联（老库补列，新导入的题目可追溯到批次）
@@ -403,7 +419,15 @@ const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> =
   { table: 'questions', column: 'image_count', ddl: 'ALTER TABLE questions ADD COLUMN image_count INTEGER NOT NULL DEFAULT 0' },
   // v6 -> v7：题目唯一来源 id（回源修复）与地区（专题筛选）
   { table: 'questions', column: 'external_id', ddl: 'ALTER TABLE questions ADD COLUMN external_id TEXT' },
-  { table: 'questions', column: 'region', ddl: "ALTER TABLE questions ADD COLUMN region TEXT NOT NULL DEFAULT ''" }
+  { table: 'questions', column: 'region', ddl: "ALTER TABLE questions ADD COLUMN region TEXT NOT NULL DEFAULT ''" },
+  // v9 -> v10：真题卷交卷后统一判分（grading_mode）与判分定稿标记（graded_at）
+  { table: 'practice_sessions', column: 'grading_mode', ddl: "ALTER TABLE practice_sessions ADD COLUMN grading_mode TEXT NOT NULL DEFAULT 'immediate'" },
+  { table: 'answer_records', column: 'graded_at', ddl: 'ALTER TABLE answer_records ADD COLUMN graded_at INTEGER' },
+  // v10 -> v11：最近活动时间（恢复未完成会话时排除离线墙钟时间）
+  { table: 'practice_sessions', column: 'last_active_at', ddl: 'ALTER TABLE practice_sessions ADD COLUMN last_active_at INTEGER' },
+  // v11 -> v12：暂停状态持久化（离开做题页/重开应用后仍能恢复暂停与累计时长）
+  { table: 'practice_sessions', column: 'paused_total_ms', ddl: 'ALTER TABLE practice_sessions ADD COLUMN paused_total_ms INTEGER NOT NULL DEFAULT 0' },
+  { table: 'practice_sessions', column: 'paused_at', ddl: 'ALTER TABLE practice_sessions ADD COLUMN paused_at INTEGER' }
 ];
 
 interface Migration {
@@ -437,11 +461,45 @@ CREATE INDEX IF NOT EXISTS question_latest_flags_favorite_idx ON question_latest
 CREATE INDEX IF NOT EXISTS question_latest_flags_uncertain_idx ON question_latest_flags (marked_uncertain, uncertain_at);
 `;
 
+const WRONG_BOOK_OVERRIDES_DDL = `
+CREATE TABLE IF NOT EXISTS wrong_book_overrides (
+  question_id TEXT PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,
+  state TEXT NOT NULL CHECK (state IN ('kept', 'removed')),
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS wrong_book_overrides_state_idx ON wrong_book_overrides (state, updated_at);
+`;
+
 /**
  * 版本迁移表（按 version 升序执行；新增迁移追加到末尾并提升 SCHEMA_VERSION）。
  * 每个 up() 必须幂等——迁移失败或并发启动时可重跑。
  */
 const MIGRATIONS: readonly Migration[] = [
+  {
+    version: 14,
+    description: '移除背题模式：历史 study_mode 场次统一转为普通做题',
+    up: (raw) => {
+      raw.exec('UPDATE practice_sessions SET study_mode = 0 WHERE study_mode <> 0');
+    }
+  },
+  {
+    version: 13,
+    description: '错题本逐题保留/移出覆盖表',
+    up: (raw) => {
+      raw.exec(WRONG_BOOK_OVERRIDES_DDL);
+    }
+  },
+  {
+    version: 11,
+    description: '练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间',
+    up: (raw) => {
+      raw.exec(`
+        UPDATE practice_sessions
+        SET last_active_at = COALESCE(finished_at, started_at)
+        WHERE last_active_at IS NULL
+      `);
+    }
+  },
   {
     version: 4,
     description: '新增 question_latest_outcome 物化表并从 answer_records 回填',
@@ -645,6 +703,62 @@ const MIGRATIONS: readonly Migration[] = [
         ) WHERE rn = 1
       `);
     }
+  },
+  {
+    version: 10,
+    description: '真题卷延期判分：回填 graded_at 并按已判分口径重建物化表',
+    up: (raw) => {
+      // 只给「已作答」记录回填 graded_at；仅浏览记录保持 NULL，不进入错题/统计。
+      raw.exec(`
+        UPDATE answer_records SET graded_at = answered_at
+        WHERE graded_at IS NULL
+          AND (is_correct IS NOT NULL OR (user_answer IS NOT NULL AND length(trim(user_answer)) > 2));
+        CREATE INDEX IF NOT EXISTS answer_records_graded_idx ON answer_records (graded_at);
+        CREATE TABLE IF NOT EXISTS data_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      `);
+      // 物化表按「已判分」口径重建，未交卷真题卷的原始答案不进入错题本/全局统计。
+      raw.exec('DELETE FROM question_latest_outcome');
+      raw.exec(`
+        INSERT INTO question_latest_outcome (question_id, is_correct, answered_at, answered_count)
+        SELECT question_id, is_correct, answered_at, cnt FROM (
+          SELECT ar.question_id AS question_id,
+                 ar.is_correct AS is_correct,
+                 ar.answered_at AS answered_at,
+                 ROW_NUMBER() OVER (PARTITION BY ar.question_id ORDER BY ar.answered_at DESC, ar.id DESC) AS rn,
+                 COUNT(*) OVER (PARTITION BY ar.question_id) AS cnt
+          FROM answer_records ar
+          WHERE ar.question_id IN (SELECT id FROM questions)
+            AND ar.graded_at IS NOT NULL
+        ) WHERE rn = 1
+      `);
+    }
+  },
+  {
+    version: 9,
+    description: '题目笔记按题目去重：保留最新一条并加唯一索引',
+    up: (raw) => {
+      // 同一道题历史上可能因为旧编辑器/重复点击保存产生多条题目笔记；
+      // 保留 updated_at 最新的一条（同时间按 id 倒序），其余删除。
+      raw.exec(`
+        DELETE FROM notes
+        WHERE target_type = 'question'
+          AND target_id IS NOT NULL
+          AND id NOT IN (
+            SELECT id FROM (
+              SELECT id,
+                     ROW_NUMBER() OVER (
+                       PARTITION BY target_id
+                       ORDER BY updated_at DESC, id DESC
+                     ) AS rn
+              FROM notes
+              WHERE target_type = 'question' AND target_id IS NOT NULL
+            ) WHERE rn = 1
+          );
+        CREATE UNIQUE INDEX IF NOT EXISTS notes_question_target_uq
+          ON notes (target_id)
+          WHERE target_type = 'question' AND target_id IS NOT NULL;
+      `);
+    }
   }
 ];
 
@@ -665,7 +779,7 @@ function migrateSchema(raw: Database.Database): void {
   const current = raw.pragma('user_version', { simple: true }) as number;
   if (current >= SCHEMA_VERSION) return;
 
-  for (const migration of MIGRATIONS) {
+  for (const migration of [...MIGRATIONS].sort((a, b) => a.version - b.version)) {
     if (migration.version <= current) continue;
     try {
       raw.transaction(() => {

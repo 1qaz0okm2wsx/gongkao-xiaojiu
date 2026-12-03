@@ -5,17 +5,20 @@
 import { create } from 'zustand';
 import { invoke } from '@renderer/lib/ipc';
 import { hasAnswerValue } from '@shared/text';
-import type {
-  AnswerRecordView,
-  ErrorReasonTag,
-  PracticeSession,
-  Question,
-  SessionFinishRes
+import {
+  isSubjectiveQuestionType,
+  type AnswerRecordView,
+  type ErrorReasonTag,
+  type PracticeSession,
+  type Question,
+  type SessionFinishRes
 } from '@shared/types';
 
 export interface PerQuestionState {
   userAnswer: string | readonly string[] | null;
   submitted: boolean;
+  /** 真题卷延期判分：已答但未判分，交卷前不显示对错/解析，可修改答案 */
+  deferred: boolean;
   isCorrect: boolean | null;
   correctAnswer: string | readonly string[] | null;
   timeSpentSeconds: number; // 累计作答用时
@@ -46,7 +49,7 @@ interface SessionState {
   /** 最近一次写库/交卷失败的可展示原因（页面顶部提示；成功后清空） */
   actionError: string | null;
 
-  loadSession: (sessionId: string) => Promise<void>;
+  loadSession: (sessionId: string) => Promise<boolean>;
   setCurrentIndex: (index: number) => Promise<void>; // 切题前先落盘上一题
   selectOption: (letter: string) => void;
   toggleMultiOption: (letter: string) => void;
@@ -68,6 +71,7 @@ function emptyQuestionState(): PerQuestionState {
   return {
     userAnswer: null,
     submitted: false,
+    deferred: false,
     isCorrect: null,
     correctAnswer: null,
     timeSpentSeconds: 0,
@@ -92,7 +96,8 @@ function answerForSave(): null {
 function hydrate(
   questions: Question[],
   records: AnswerRecordView[],
-  flags: Record<string, { favorite: boolean; uncertain: boolean }> = {}
+  flags: Record<string, { favorite: boolean; uncertain: boolean }> = {},
+  examMode = false
 ): Record<string, PerQuestionState> {
   const map: Record<string, PerQuestionState> = {};
   for (const q of questions) {
@@ -113,10 +118,13 @@ function hydrate(
     // 主观题（subjective/essay）没有自动判分（isCorrect 恒为 null）：
     // 有非空文本答案即视为已提交，否则恢复后会误定位回该题
     const q = questions.find((item) => item.id === qid);
-    const subjective = q !== undefined && (q.type === 'subjective' || q.type === 'essay');
+    const subjective = q !== undefined && isSubjectiveQuestionType(q.type);
+    const graded = r.isCorrect !== null || r.gradedAt !== null;
+    const deferred = examMode && !graded && hasAnswerValue(r.userAnswer);
     map[qid] = {
       userAnswer: r.userAnswer,
-      submitted: r.isCorrect !== null || (subjective && hasAnswerValue(r.userAnswer)),
+      submitted: graded || deferred || (subjective && hasAnswerValue(r.userAnswer)),
+      deferred,
       isCorrect: r.isCorrect,
       correctAnswer:
         questions.find((q) => q.id === qid)?.correctAnswer ?? null,
@@ -132,6 +140,33 @@ function hydrate(
 function describeError(error: unknown): string {
   if (error instanceof Error && error.message.trim() !== '') return error.message.trim();
   return typeof error === 'string' && error.trim() !== '' ? error.trim() : '未知错误';
+}
+
+/**
+ * 标记类请求的字段版本号。
+ * 收藏/存疑/错因失败时只能回滚本次操作的字段；若用户在该请求期间又改了同一字段，
+ * 旧请求失败不能覆盖更新的值。
+ */
+const fieldMutationVersions = new Map<string, number>();
+
+function fieldMutationKey(sessionId: string, questionId: string, field: string): string {
+  return `${sessionId}:${questionId}:${field}`;
+}
+
+function beginFieldMutation(sessionId: string, questionId: string, field: string): number {
+  const key = fieldMutationKey(sessionId, questionId, field);
+  const next = (fieldMutationVersions.get(key) ?? 0) + 1;
+  fieldMutationVersions.set(key, next);
+  return next;
+}
+
+function isLatestFieldMutation(
+  sessionId: string,
+  questionId: string,
+  field: string,
+  version: number
+): boolean {
+  return (fieldMutationVersions.get(fieldMutationKey(sessionId, questionId, field)) ?? 0) === version;
 }
 
 /** 会话加载请求序号：同一实例快速切换 sessionId 时丢弃过期响应。 */
@@ -165,8 +200,15 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     set({ loading: true, sessionId, finished: null, actionError: null });
     try {
       const res = await invoke('session:get', { id: sessionId });
-      if (seq !== loadSeq) return;
-      const perQuestion = hydrate(res.questions, res.records, res.flags);
+      if (seq !== loadSeq) return false;
+      const perQuestion = hydrate(
+        res.questions,
+        res.records,
+        res.flags,
+        res.session.gradingMode === 'deferred' &&
+          res.session.finishedAt === null &&
+          !res.session.studyMode
+      );
       // 崩溃/退出后恢复：定位到第一个未提交的题，而不是总是回到第 1 题
       const firstUnsubmitted = res.questions.findIndex(
         (q) => perQuestion[q.id]?.submitted !== true
@@ -177,15 +219,21 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
         perQuestion,
         index: firstUnsubmitted >= 0 ? firstUnsubmitted : 0,
         enteredAt: Date.now(),
+        // 暂停状态由主进程持久化：离开做题页/重开应用后仍能恢复暂停界面与累计时长
+        paused: typeof res.session.pausedAt === 'number',
+        pausedAtMs: typeof res.session.pausedAt === 'number' ? res.session.pausedAt : null,
+        pausedTotalMs: res.session.pausedTotalMs ?? 0,
         // 已交卷的会话重开 → 只读复盘：不计时、不可再作答
         reviewMode: res.session.finishedAt !== null,
         loading: false
       });
+      return true;
     } catch (error) {
       console.error('[session] load failed:', error);
       if (seq === loadSeq) {
         set({ loading: false, actionError: `加载会话失败：${describeError(error)}` });
       }
+      return false;
     }
   },
 
@@ -220,11 +268,21 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
       };
       return { perQuestion: { ...prev.perQuestion, [currentQ.id]: mergedForSave } };
     });
+    // 延期判分题允许交卷前修改答案；此时切题/答题卡跳转必须把修改后的答案
+    // 一起落库，否则交卷仍按旧答案判分，finish 后界面还会被旧值覆盖。
+    const persistDeferred =
+      state.session.gradingMode === 'deferred' &&
+      state.session.finishedAt === null &&
+      !state.session.studyMode &&
+      mergedForSave.deferred;
+    const persistClear = persistDeferred && !hasAnswerValue(mergedForSave.userAnswer);
     try {
       await invoke('session:saveAnswer', {
         sessionId: state.session.id,
         questionId: currentQ.id,
-        userAnswer: answerForSave(),
+        userAnswer: persistDeferred ? mergedForSave.userAnswer : answerForSave(),
+        deferGrading: persistDeferred,
+        clearAnswer: persistClear,
         timeSpentSeconds: mergedForSave.timeSpentSeconds,
         markedUncertain: mergedForSave.uncertain,
         markedFavorite: mergedForSave.favorite,
@@ -246,7 +304,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     // 提交请求在途时不接受新的选项：否则响应回来会用「提交时的旧答案」覆盖刚点的选项。
     if (state.session !== null && submittingQuestions.has(submitKey(state.session.id, q.id))) return;
     const per = state.perQuestion[q.id] ?? emptyQuestionState();
-    if (per.submitted) return;
+    if (per.submitted && !per.deferred) return;
     set({ perQuestion: { ...state.perQuestion, [q.id]: { ...per, userAnswer: letter } } });
   },
 
@@ -257,7 +315,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     if (q === undefined) return;
     if (state.session !== null && submittingQuestions.has(submitKey(state.session.id, q.id))) return;
     const per = state.perQuestion[q.id] ?? emptyQuestionState();
-    if (per.submitted) return;
+    if (per.submitted && !per.deferred) return;
     const current = Array.isArray(per.userAnswer) ? [...per.userAnswer] : [];
     const i = current.indexOf(letter);
     if (i >= 0) current.splice(i, 1);
@@ -273,7 +331,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     if (state.session !== null && submittingQuestions.has(submitKey(state.session.id, q.id))) return;
     const per = state.perQuestion[q.id] ?? emptyQuestionState();
     // 已提交的文本答案不可再改（UI 已 disable，store 层再兜底一次）
-    if (per.submitted) return;
+    if (per.submitted && !per.deferred) return;
     set({ perQuestion: { ...state.perQuestion, [q.id]: { ...per, userAnswer: text } } });
   },
 
@@ -285,10 +343,12 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     if (q === undefined || session === null) return false;
     const per = state.perQuestion[q.id] ?? emptyQuestionState();
     const lockKey = submitKey(session.id, q.id);
-    if (per.submitted || submittingQuestions.has(lockKey)) return false;
+    if ((per.submitted && !per.deferred) || submittingQuestions.has(lockKey)) return false;
     // 空提交拦截：未作答不允许提交（主进程对空答案也不判分，避免把没做过的题记成答错）
     if (!hasAnswerValue(per.userAnswer)) return false;
 
+    const deferGrading =
+      session.gradingMode === 'deferred' && session.finishedAt === null && !session.studyMode;
     const delta =
       state.enteredAt !== null ? Math.max(0, Math.round((Date.now() - state.enteredAt) / 1000)) : 0;
     submittingQuestions.add(lockKey);
@@ -297,6 +357,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
         sessionId: session.id,
         questionId: q.id,
         userAnswer: per.userAnswer,
+        deferGrading,
         // 提交只写本题作答；收藏/存疑的时间戳由显式切换维护，提交不应刷新
         favoriteChanged: false,
         uncertainChanged: false,
@@ -316,7 +377,8 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
         return {
           // 提交成功即重置本题计时基准：思考时间已经在上面的 delta 里落库，
           // 若继续沿用旧 enteredAt，切题时会再把同一段时长计入一次（本题用时翻倍）。
-          enteredAt: Date.now(),
+          // 只在仍停留在提交题时重置计时基准；用户已翻到下一题时不能把新题起点推后。
+          enteredAt: prev.questions[prev.index]?.id === q.id ? Date.now() : prev.enteredAt,
           actionError: null,
           perQuestion: {
             ...prev.perQuestion,
@@ -325,6 +387,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
               // 答案以实际提交给主进程的那一份为准（判分结果对应它）
               userAnswer: per.userAnswer,
               submitted: true,
+              deferred: deferGrading,
               isCorrect: res.isCorrect,
               correctAnswer: res.correctAnswer,
               timeSpentSeconds: Math.max(latest.timeSpentSeconds, sentTime)
@@ -370,6 +433,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     const session = state.session;
     if (q === undefined || session === null) return;
     const per = state.perQuestion[q.id] ?? emptyQuestionState();
+    const version = beginFieldMutation(session.id, q.id, 'uncertain');
     const next = { ...per, uncertain: !per.uncertain };
     set({ perQuestion: { ...state.perQuestion, [q.id]: next }, actionError: null });
     try {
@@ -388,10 +452,18 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     } catch (error) {
       console.warn('[session] uncertain toggle failed:', error);
       if (get().sessionId !== session.id) return;
-      set((prev) => ({
-        perQuestion: { ...prev.perQuestion, [q.id]: per },
-        actionError: `保存「不确定」标记失败：${describeError(error)}`
-      }));
+      if (!isLatestFieldMutation(session.id, q.id, 'uncertain', version)) return;
+      set((prev) => {
+        const current = prev.perQuestion[q.id];
+        if (current === undefined) return prev;
+        return {
+          perQuestion: {
+            ...prev.perQuestion,
+            [q.id]: { ...current, uncertain: per.uncertain }
+          },
+          actionError: `保存「不确定」标记失败：${describeError(error)}`
+        };
+      });
     }
   },
 
@@ -402,6 +474,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     const session = state.session;
     if (q === undefined || session === null) return;
     const per = state.perQuestion[q.id] ?? emptyQuestionState();
+    const version = beginFieldMutation(session.id, q.id, 'favorite');
     const next = { ...per, favorite: !per.favorite };
     set({ perQuestion: { ...state.perQuestion, [q.id]: next }, actionError: null });
     try {
@@ -420,41 +493,67 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     } catch (error) {
       console.warn('[session] favorite toggle failed:', error);
       if (get().sessionId !== session.id) return;
-      set((prev) => ({
-        perQuestion: { ...prev.perQuestion, [q.id]: per },
-        actionError: `保存收藏失败：${describeError(error)}`
-      }));
+      if (!isLatestFieldMutation(session.id, q.id, 'favorite', version)) return;
+      set((prev) => {
+        const current = prev.perQuestion[q.id];
+        if (current === undefined) return prev;
+        return {
+          perQuestion: {
+            ...prev.perQuestion,
+            [q.id]: { ...current, favorite: per.favorite }
+          },
+          actionError: `保存收藏失败：${describeError(error)}`
+        };
+      });
     }
   },
 
   setErrorReason: async (tag) => {
     const state = get();
-    if (state.paused || state.reviewMode || state.session?.studyMode === true) return;
+    if (state.paused || state.session?.studyMode === true) return;
     const q = state.questions[state.index];
     const session = state.session;
     if (q === undefined || session === null) return;
     const per = state.perQuestion[q.id] ?? emptyQuestionState();
+    const version = beginFieldMutation(session.id, q.id, 'errorReasonTag');
     const next = { ...per, errorReasonTag: per.errorReasonTag === tag ? null : tag };
     set({ perQuestion: { ...state.perQuestion, [q.id]: next }, actionError: null });
     try {
-      await invoke('session:saveAnswer', {
-        sessionId: session.id,
-        questionId: q.id,
-        userAnswer: answerForSave(),
-        timeSpentSeconds: next.timeSpentSeconds,
-        markedUncertain: next.uncertain,
-        markedFavorite: next.favorite,
-        errorReasonTag: next.errorReasonTag,
-        favoriteChanged: false,
-        uncertainChanged: false
-      });
+      if (state.reviewMode) {
+        // 已交卷复盘：只改错因标记，不经过 saveAnswer（后者会拒绝 finished 会话）。
+        await invoke('session:setErrorReason', {
+          sessionId: session.id,
+          questionId: q.id,
+          errorReasonTag: next.errorReasonTag as ErrorReasonTag | null
+        });
+      } else {
+        await invoke('session:saveAnswer', {
+          sessionId: session.id,
+          questionId: q.id,
+          userAnswer: answerForSave(),
+          timeSpentSeconds: next.timeSpentSeconds,
+          markedUncertain: next.uncertain,
+          markedFavorite: next.favorite,
+          errorReasonTag: next.errorReasonTag,
+          favoriteChanged: false,
+          uncertainChanged: false
+        });
+      }
     } catch (error) {
       console.warn('[session] error reason failed:', error);
       if (get().sessionId !== session.id) return;
-      set((prev) => ({
-        perQuestion: { ...prev.perQuestion, [q.id]: per },
-        actionError: `保存错因标记失败：${describeError(error)}`
-      }));
+      if (!isLatestFieldMutation(session.id, q.id, 'errorReasonTag', version)) return;
+      set((prev) => {
+        const current = prev.perQuestion[q.id];
+        if (current === undefined) return prev;
+        return {
+          perQuestion: {
+            ...prev.perQuestion,
+            [q.id]: { ...current, errorReasonTag: per.errorReasonTag }
+          },
+          actionError: `保存错因标记失败：${describeError(error)}`
+        };
+      });
     }
   },
 
@@ -463,16 +562,58 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     const session = state.session;
     if (session === null) return null;
     try {
+      // 延期判分：交卷前把当前题最后一刻的修改也落库，避免用户改完直接交卷
+      // 仍按上一次确认的旧答案判分。
+      const currentQuestion = state.questions[state.index];
+      const currentPer =
+        currentQuestion === undefined ? undefined : state.perQuestion[currentQuestion.id];
+      if (
+        currentQuestion !== undefined &&
+        currentPer !== undefined &&
+        currentPer.deferred &&
+        session.gradingMode === 'deferred' &&
+        session.finishedAt === null &&
+        !session.studyMode
+      ) {
+        const clearAnswer = !hasAnswerValue(currentPer.userAnswer);
+        await invoke('session:saveAnswer', {
+          sessionId: session.id,
+          questionId: currentQuestion.id,
+          userAnswer: clearAnswer ? null : currentPer.userAnswer,
+          deferGrading: true,
+          clearAnswer,
+          timeSpentSeconds: currentPer.timeSpentSeconds,
+          markedUncertain: currentPer.uncertain,
+          markedFavorite: currentPer.favorite,
+          errorReasonTag: currentPer.errorReasonTag,
+          favoriteChanged: false,
+          uncertainChanged: false
+        });
+      }
+      const currentPauseMs =
+        state.paused && state.pausedAtMs !== null
+          ? Math.max(0, Date.now() - state.pausedAtMs)
+          : 0;
       const res = await invoke('session:finish', {
         sessionId: session.id,
-        pausedTotalMs: state.pausedTotalMs
+        pausedTotalMs: state.pausedTotalMs + currentPauseMs
       });
       // 交卷结果必须合并回 session：复盘计时/“查看成绩”直接读 session 的聚合字段；
       // 只存 finished 会让交卷后立即复盘显示 00:00 与旧计数。
       if (get().sessionId !== session.id) return res;
+      // 真题卷交卷时主进程统一判分：重新 hydrate 一次，结果页的逐题对错/错题清单
+      // 才能拿到 gradePendingAnswers 后的 isCorrect，而不是答题阶段的 null。
+      const hadDeferred = Object.values(get().perQuestion).some((per) => per.deferred);
+      let reloaded = true;
+      if (hadDeferred) {
+        reloaded = await get().loadSession(session.id);
+        if (get().sessionId !== session.id) return res;
+      }
       set((prev) => ({
         finished: res,
-        actionError: null,
+        actionError: reloaded
+          ? null
+          : '成绩已保存，但逐题解析刷新失败；请返回练习历史重新打开本场复盘。',
         session:
           prev.session === null
             ? null
@@ -524,22 +665,35 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     // 复盘 / 背题模式：会话不可暂停（背题不计时）
     if (reviewMode || session?.studyMode === true) return;
     if (paused || pausedAtMs !== null) return;
-    set({ paused: true, pausedAtMs: Date.now() });
+    const at = Date.now();
+    set({ paused: true, pausedAtMs: at });
+    if (session !== null) {
+      void invoke('session:setPaused', { id: session.id, paused: true }).catch((error) => {
+        console.warn('[session] persist pause failed:', error);
+      });
+    }
   },
 
   resumeSession: () => {
-    const { paused, pausedAtMs, pausedTotalMs, enteredAt } = get();
+    const { paused, pausedAtMs, pausedTotalMs, enteredAt, session } = get();
     if (!paused) return;
-    const add = pausedAtMs !== null ? Math.max(0, Date.now() - pausedAtMs) : 0;
+    const now = Date.now();
+    const add = pausedAtMs !== null ? Math.max(0, now - pausedAtMs) : 0;
     // 本题计时基准顺延暂停段：切题/提交落盘的 delta = now - enteredAt 自动扣除暂停时间，
     // 与顶部计时器（elapsed 减 pausedTotalMs）口径一致；多次暂停多次顺延，数学正确。
     const shifted = enteredAt !== null && add > 0 ? enteredAt + add : enteredAt;
     set({ paused: false, pausedAtMs: null, pausedTotalMs: pausedTotalMs + add, enteredAt: shifted });
+    if (session !== null) {
+      void invoke('session:setPaused', { id: session.id, paused: false }).catch((error) => {
+        console.warn('[session] persist resume failed:', error);
+      });
+    }
   },
 
   reset: () => {
     loadSeq += 1;
     submittingQuestions.clear();
+    fieldMutationVersions.clear();
     set({
       sessionId: null,
       session: null,

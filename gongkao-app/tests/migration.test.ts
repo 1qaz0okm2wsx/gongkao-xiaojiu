@@ -85,9 +85,9 @@ describe('迁移框架：v3 老库升级到最新版本（真实 SQLite）', () 
     process.env['GONGKAO_DB_PATH'] = dbPath;
     const ctx = getDb();
 
-    // 版本推进到最新（当前 SCHEMA_VERSION = 8）
+    // 版本推进到最新（当前 SCHEMA_VERSION = 14）
     const version = ctx.raw.pragma('user_version', { simple: true }) as number;
-    expect(version).toBe(8);
+    expect(version).toBe(14);
 
     // 老库补列：背题模式标记默认 0（做题模式）
     const sessionCols = ctx.raw.pragma('table_info(practice_sessions)') as Array<{ name: string }>;
@@ -141,7 +141,7 @@ describe('迁移框架：v3 老库升级到最新版本（真实 SQLite）', () 
     process.env['GONGKAO_DB_PATH'] = path.join(tmpDir, 'fresh.db');
 
     const ctx = getDb();
-    expect(ctx.raw.pragma('user_version', { simple: true })).toBe(8);
+    expect(ctx.raw.pragma('user_version', { simple: true })).toBe(14);
     const sessionCols = ctx.raw.pragma('table_info(practice_sessions)') as Array<{ name: string }>;
     expect(sessionCols.some((c) => c.name === 'study_mode')).toBe(true);
     const row = ctx.raw.prepare('SELECT COUNT(*) AS c FROM question_latest_outcome').get() as { c: number };

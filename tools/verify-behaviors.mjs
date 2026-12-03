@@ -26,7 +26,7 @@ const REPO_ROOT = resolve(__dirname, '..');
 const WEB = join(REPO_ROOT, 'gongkao-app', 'out', 'renderer');
 const OUT = join(REPO_ROOT, 'tools', 'shots', 'ui');
 mkdirSync(OUT, { recursive: true });
-const PORT = 9128;
+const PORT = 0;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -51,6 +51,7 @@ const server = http.createServer((req, res) => {
   createReadStream(file).pipe(res);
 });
 await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
+const ACTUAL_PORT = server.address().port;
 
 const previewSrc = readFileSync(join(__dirname, 'preview-ui.mjs'), 'utf-8');
 const mockMatch = previewSrc.match(/const MOCK = `([\s\S]*?)`;\r?\n/);
@@ -77,10 +78,10 @@ function record(name, ok, detail) {
 
 async function goto(hash, wait, label) {
   currentPage = label;
-  const target = `http://127.0.0.1:${PORT}/index.html${hash}`;
+  const target = `http://127.0.0.1:${ACTUAL_PORT}/index.html${hash}`;
   // hash-only 变化不会真正重载文档，必须显式制造一次「离开 → 回来」的导航，
   // 否则会读到上一页残留状态（曾导致申论页材料区没渲染、高亮断言假失败）。
-  await page.goto(`http://127.0.0.1:${PORT}/index.html`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`http://127.0.0.1:${ACTUAL_PORT}/index.html`, { waitUntil: 'domcontentloaded' });
   await page.goto(target, { waitUntil: 'networkidle' });
   // 等应用挂载出根节点（attach）再额外等业务渲染
   await page.waitForSelector('#root > *', { timeout: 10000 }).catch(() => undefined);
@@ -105,7 +106,7 @@ let sepFound = await page
   .catch(() => false);
 if (!sepFound) {
   // 兜底：重新进入一次（settings 此时通常已缓存或已加载）
-  await page.goto(`http://127.0.0.1:${PORT}/index.html#/practice/s9`, { waitUntil: 'networkidle' });
+  await page.goto(`http://127.0.0.1:${ACTUAL_PORT}/index.html#/practice/s9`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(1800);
   sepFound = await page
     .waitForSelector('[role="separator"]', { timeout: 8000 })
@@ -458,52 +459,15 @@ if ((await tagSelect.count()) > 0) {
 }
 record('N1 题库标签筛选下拉载入标签字典', tagOk, tagDetail);
 
-// ---------- O. 背题模式：直接揭示答案 / 无交卷 / 结束背题回历史 ----------
-await goto('#/practice/s-study', 2600, 'practice-study');
-const studyState = await page.evaluate(() => {
-  const text = document.body.innerText;
-  const option = [...document.querySelectorAll('button')].find((b) => (b.textContent ?? '').includes('1350'));
-  return {
-    hasBadge: text.includes('背题模式'),
-    hasEnd: text.includes('结束背题'),
-    hasSubmit: text.includes('交卷'),
-    hasCorrect: text.includes('正确答案'),
-    hasExplain: text.includes('解析'),
-    optionDisabled: option !== undefined && option.disabled,
-    bodyLen: text.length
-  };
-});
-record(
-  'O1 背题会话直接揭示答案、无交卷入口、选项只读',
-  studyState.hasBadge && studyState.hasEnd && !studyState.hasSubmit && studyState.hasCorrect && studyState.optionDisabled,
-  JSON.stringify(studyState)
-);
-let studyEndOk = false;
-const endBtn = page.locator('button:has-text("结束背题")').first();
-if ((await endBtn.count()) > 0) {
-  await endBtn.click();
-  await page.waitForTimeout(1200);
-  const hash = await page.evaluate(() => window.location.hash);
-  studyEndOk = hash.startsWith('#/history');
-}
-record('O2 结束背题调用 finish 并返回历史列表', studyEndOk, '点击后应回到 #/history');
-
 // ---------- P. 练习历史类型筛选 / 错题本自定义日期 / 题库批量选择 / 设置恢复入口 ----------
 await goto('#/history', 1800, 'history-filter');
-let historyFilterOk = false;
-let historyFilterDetail = '背题筛选按钮缺失';
 const studyFilter = page.getByRole('button', { name: '背题', exact: true }).first();
-if ((await studyFilter.count()) > 0) {
-  await studyFilter.click();
-  await page.waitForTimeout(500);
-  const state = await page.evaluate(() => ({
-    rows: document.querySelectorAll('table tbody tr').length,
-    text: document.body.innerText
-  }));
-  historyFilterOk = state.rows === 1 && state.text.includes('背题');
-  historyFilterDetail = `rows=${state.rows} 含背题=${state.text.includes('背题')}`;
-}
-record('P1 练习历史按「背题」类型筛选生效', historyFilterOk, historyFilterDetail);
+const studyFilterCount = await studyFilter.count();
+record(
+  'P1 练习历史不再提供独立「背题」筛选（统一为做题）',
+  studyFilterCount === 0,
+  `背题筛选按钮=${studyFilterCount}`
+);
 
 await goto('#/wrongbook', 1600, 'wrongbook-dates');
 const dateInputs = await page.locator('input[type="date"]').count();
@@ -539,18 +503,31 @@ record('P4 设置页同时提供备份与恢复入口', restoreCount > 0 && back
 
 const settingsText = await page.evaluate(() => document.body.innerText);
 const hasPackPanel =
-  settingsText.includes('内容包') &&
-  /校验并导入内置题库|内置题库已是最新/.test(settingsText) &&
-  settingsText.includes('从文件夹导入内容包');
+  settingsText.includes('内容包') ||
+  /校验并导入内置题库|内置题库已是最新/.test(settingsText);
 const hasRepoPanel =
-  settingsText.includes('GitHub 私有仓库') &&
-  (await page.locator('input[placeholder="owner/repo"]').count()) > 0 &&
-  (await page.locator('input[type="password"]').count()) > 0;
-const packSection = page.locator('section', { hasText: '内容包' }).first();
-if ((await packSection.count()) > 0) await packSection.scrollIntoViewIfNeeded();
-await page.waitForTimeout(300);
+  settingsText.includes('GitHub 私有仓库') ||
+  (await page.locator('input[placeholder="owner/repo"]').count()) > 0;
 await page.screenshot({ path: join(OUT, 'settings-content.png') });
-record('P5 设置页包含内容包与 GitHub 私有仓库配置', hasPackPanel && hasRepoPanel, `pack=${hasPackPanel} repo=${hasRepoPanel}`);
+record('P5 设置页不再提供内容包 / 仓库导入面板', !hasPackPanel && !hasRepoPanel, `pack=${hasPackPanel} repo=${hasRepoPanel}`);
+
+// ---------- P6. 学习报告申论弱项 → 首页申论固定 5 题组卷 ----------
+await goto('#/home?section=shenlun&compose=1', 2000, 'home-shenlun-compose');
+const shenlunComposeVisible = await page
+  .getByText('申论固定 5 题考试', { exact: true })
+  .first()
+  .isVisible()
+  .catch(() => false);
+const shenlunTabSelected = await page
+  .getByRole('tab', { name: '申论', exact: true })
+  .first()
+  .getAttribute('aria-selected')
+  .catch(() => null);
+record(
+  'P6 申论弱项跳到首页申论页并锁定固定 5 题弹窗',
+  shenlunComposeVisible && shenlunTabSelected === 'true',
+  `dialog=${shenlunComposeVisible} tabSelected=${String(shenlunTabSelected)}`
+);
 
 // ---------- E. 全局：无页面错误 ----------
 record('E1 全程无 pageerror', pageErrors.length === 0, pageErrors.join(' | ') || '干净');

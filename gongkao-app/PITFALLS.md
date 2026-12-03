@@ -53,6 +53,47 @@ cmd /c "set ELECTRON_RUN_AS_NODE=&& <你的命令>"
 ```
 **识别技巧**：报错堆栈末尾显示 `Node.js v20.18.3`（而非 Electron）＝几乎一定是这个原因。
 
+
+### P5. 空数据库仍无条件导出 → 删除 sessions/*.json、空 manifest 覆盖真源
+**现象**：manifest 损坏/半同步/导入失败后启动，1.5 秒后 user-data 被清空，旧会话文件全部消失。
+**根因**：`ensureUserDataReady()` 吞掉导入异常返回 none，`register.ts` 仍无条件 `exportAllUserData()`；
+空库导出时 `knownFiles` 为空，`exportSessions()` 会删除 sessions 下所有旧 JSON。
+**正确做法**：
+- 启动导入失败/版本冲突必须返回 failed/conflict，并跳过后台导出；
+- 导出前检查「DB 为空但 manifest 有数据」，拒绝覆盖；
+- 导出写 staging 目录，校验通过后目录级切换，并保留上一版 `user-data.backup-*`。
+**验证方式**：`tests/userDataSafety.test.ts`；隔离损坏 manifest 启动后旧会话文件保持 7 个。
+
+### P6. 关闭只导出 SQLite，不等渲染层 2–3 秒防抖 → 最后一段笔记/草稿丢失
+**现象**：输入笔记/申论草稿后马上点 X，保存弹窗成功，但最后几秒内容不在 SQLite/JSON 中。
+**根因**：主进程 close 事件直接同步导出，没有通知渲染层 flush；窗口最小化不保证 textarea blur/卸载。
+**正确做法**：关闭前执行 `window.__gongkaoFlushAll()`，渲染层注册笔记/申论/草稿纸 flush；
+超时才继续导出，并在失败对话框提供重试/强制退出。
+**验证方式**：关闭隔离实例时注入 flush 回调，日志确认它先于 `exportAllUserData` 执行。
+
+### P7. 延期判分只把答案存在 React 内存，切题即丢
+**现象**：真题卷多选/填空/申论修改后直接翻题或交卷，成绩按旧答案判分。
+**根因**：`setCurrentIndex()` 固定发送 `userAnswer:null`，只有 `submitCurrent()` 才发送真实答案。
+**正确做法**：deferred 且未交卷时，切题/交卷前发送修改后的答案和 `deferGrading`；
+主进程以 `grading_mode` 为权威，不依赖渲染层传参。
+**验证方式**：`tests/renderer/sessionStore.test.ts` 的 deferred 切题落库用例。
+
+### P8. 64KiB 按 UTF-16 code unit 切分 → emoji 代理对变成两个 U+FFFD
+**现象**：导出的笔记/题干在 65536 边界上的 emoji 或 CJK 扩展字被静默替换，manifest 仍校验通过。
+**根因**：`writeSync(text.slice(...), 'utf8')` 切开代理对，Node 对孤立代理编码为替换字符。
+**正确做法**：先把 JSON 编成 UTF-8 Buffer，再按字节分片；会话文件逐题流式写。
+**验证方式**：`tests/userDataSafety.test.ts` 的 65535 个 a + 😀 往返。
+
+### P9. ⭐打包/端到端测试产物无限堆在 `.cache`（曾堆到 27GB）
+**现象**：`.cache/package-out-final*`、`inspect-*`、`live-verify`、旧 release 副本越积越多，一个 `package-out-*` 约 1.8GB，`live-verify` 约 0.9GB。
+**根因**：反复手动执行 `electron-builder -c.directories.output=.cache/package-out-xxx` 绕锁；`verify:live` 每轮新建约 840MB 的测试 SQLite 且不清理。
+**正确做法**：
+1. 正式打包只输出到 `release/`；不要再用 `.cache/package-out-*`。
+2. `npm run package` 会在打包前后自动执行 `node scripts/clean-cache.mjs --package-cache`。
+3. `verify:live` 默认在结束后删除 `.cache/live-verify`；排障时加 `--keep-data` 保留。
+4. 定期 `npm run cache:clean` 查看可释放空间，`npm run cache:clean:apply` 清理；`db-archive`、`pdf-userdata*` 默认保留。
+**验证方式**：清理后 `.cache` 从 27GB 降到约 2.9GB；`npm run cache:clean` 可重复执行不报错。
+
 ---
 
 ## 二、环境与工具链
@@ -380,6 +421,11 @@ npm run package
 ```
 不要为了绕过而手动设置 `win.signAndEditExecutable=false`：那会保留 Electron 默认 exe 图标/版本。
 若 `winCodeSign` 解压卡在 darwin 符号链接权限，直接复用已有的完整 `.cache/electron-builder` 目录。
+2026-12-02 最终重建补充：系统 Electron 缓存仍不可写时，可加
+`--config.electronDist=node_modules/electron/dist` 复用本地 Electron 33.4.11，避免下载 115MB；
+若 7za 报 `Cannot create symbolic link ... darwin/10.12/lib/libcrypto.dylib`，这是 Windows 构建不需要的
+macOS 符号链接，使用项目内已解压的 `winCodeSign-2.6.0`，或提供无符号链接的 winCodeSign 7z；不要因此关闭
+`signAndEditExecutable`。
 
 ### G2. verify-package / verify-packaged-main 使用项目内 TEMP
 这两个脚本解包安装包 / asar 时如果直接用系统 `tmpdir()`，在受控环境会报「解包失败」或
@@ -553,3 +599,33 @@ npm run package
 4. **试卷关联/溯源仍会二次展开全部分片**：`importPackPapers`/`backfillProvenance` 原来遍历 shards 重新计算指纹。修复：导入时顺手收集 `externalId → fingerprint`，最后只用轻量 Map/rows。
 5. **单包 version 不能代表所有内置包**：`content:status.bundledPack` 只是最大的一个包，`lastPack` 匹配它时另一包可能还在导入。修复：状态增加 `bundledPacks/importedPacks/bundledImportRunning`；启动测试按「全部包 state 匹配 + running=false」或题目总数稳定判断。
 6. **恢复测试会留下“数据库恢复”窗口**：`verify-recovery` 中断时 Electron 主进程可能脱离启动器进程树，`taskkill /T child.pid` 杀不到；用户会误以为自己的库坏了（路径 `.cache/recovery-verify/corrupt.db`、recovery-stress 60000 题）。修复：`killRecoveryElectron()` 按命令行 `recovery-verify` 清理测试专用 Electron，启动前和 finally 都调用。
+
+## 2026-12-02 个人数据 JSON / 笔记去重 / 专题树轮
+
+1. **同一道题反复保存笔记会不断新增行**：笔记编辑器保存后没回填 id 的历史问题，叠加「无 id 即 insert」路径，导致一题多条笔记；个人数据 JSON 也会出现重复。修复：schema v9 用 `ROW_NUMBER()` 清理同一 `target_id` 的重复 question 笔记（只留 `updated_at` 最新），再加 partial unique index `notes_question_target_uq`；`saveNote` 对 question 先查最新一条并 update，无 id 调用也不会重复插入。验证：`tests/notesSearch.test.ts` 新增用例。
+2. **「桌面」不是稳定的绝对路径**：企业 OneDrive / 重定向桌面 / 受控环境可能让 `app.getPath('desktop')` 不可写。修复：`resolvePersonalDataRoot()` 按「桌面 → 文档 → userData → 项目 .cache」逐级尝试，全部失败才抛错；`GONGKAO_PERSONAL_DATA_DIR` 可强制覆盖；写文件用同目录临时文件 + `renameSync` 原子替换，避免半截 JSON。
+3. **启动就同步大 JSON 会拖慢主进程**：错题/收藏/笔记/练习历史可能很大。修复：创建目录是同步且轻量；集合/历史同步延迟 1.5 秒执行并 `.unref()`，交卷/删除/笔记保存后才触发对应同步，不在启动关键路径阻塞窗口。
+4. **0 题考点被 `disabled` 会让人以为功能坏了**：用户明确要求「再细的模块都要能点，没有题库就提示没有」。修复：`HomeTopicTree` 所有节点都保留「去练习」按钮；`HomePage.startPractice` 对 0 题设置明确文案「「X」暂无专项题目」并滚到顶部，不置灰、不静默。
+5. **展开/收起状态每次重置**：树组件原先用局部 state，切页即全展开。修复：`ui.topicTree.collapsed.v1` 存折叠集合（不是展开集合），模块键 `module:<section>:<module>`、节点键 `node:<section>:<module>:<path>`，跨页面/重启保持上次状态。
+6. **统计口径混用「源卷总数」与「真实卷数」**：`catalog.json` 全量 7,474 套含 6,706 套模拟卷；旧文档只统计 768 套真实卷。两者都不是错，但必须写清范围。当前 UI 的 `source:library.totalPapers` 返回 7,474；文档同时列「全部」与「仅真实卷」，不要让用户以为数据丢了。
+7. **自动化环境里 Electron 主进程可能是 Low Integrity，桌面 mkdir 报 EPERM**：这不是代码权限写错——同一路径用系统 Node/PowerShell 可创建，Electron 进程令牌为 `S-1-16-4096`（Low），无法在 Medium 的 Desktop/Documents 下创建目录；日志会显示「无法创建个人数据目录 … EPERM」。正常从桌面快捷方式/Explorer 启动的安装版是 Medium。兜底措施：①NSIS `customInstall` 安装时先创建 `$DESKTOP\gongkao-xiaojiu` 及子目录；②应用启动仍调用 `ensurePersonalDataLayout()` 补建；③自动化测试可预先创建目录（必要时用 `icacls /setintegritylevel (OI)(CI)L` 让 Low 进程可写）再启动。不要把它误判成用户磁盘只读。
+
+## 2026-12-02 方案 A（JSON 真源 / SQLite 缓存）轮
+
+1. **每答一题重写整套 JSON**：`session:saveAnswer` 同时调用 `schedulePersonalSync`，300ms 后重写该卷、400ms 后重写错题/收藏/笔记；正常答题节奏下等于每题整文件重写。修复：答题路径只写 SQLite，收藏/笔记显式操作、交卷、启动检查、关闭应用时才导出。
+2. **manifest 把自己算进 sha256**：导出时 `walk()` 扫到旧 `manifest.json` 并写入 `files`，随后覆盖 manifest，校验永远「sha256 不一致」。修复：`walk()` 明确跳过 `manifest.json`；manifest 最后写。此坑导致关闭保存误报失败，必须保留回归测试。
+3. **JSON 导入必须放事务里**：导入会话/作答/笔记/收藏是多表写入；中途失败留下半套库比不导入更糟。修复：`importAllUserData` 用 `ctx.raw.transaction` 包住，最后才写 `data_meta.userdata.rev`。
+4. **真题卷实时判分会提前进错题**：`saveAnswer` 每次 `refreshLatestOutcome`，答错立刻进 `question_latest_outcome`，与「交卷后统一对答案」冲突。修复：`grading_mode='deferred'` 时只存原始答案、`is_correct`/`graded_at` 留空且不刷新物化表；`finishSession` 先 `gradePendingAnswers` 再计数/写快照。
+5. **`ATTEMPTED_SQL` 与 `RAW_ATTEMPTED_SQL` 不能混用**：全局统计/错题/预测分只看 `graded_at`，会话答题卡/已答计数看原始答案。混用会让未交卷真题卷提前进统计，或答题卡答了不计数。
+6. **JSON 不是 SQLite 的同步镜像**：方案 A 下 `user-data` 是权威源，`gongkao.db` 可删除重建；`行测/申论/错题/收藏/笔记/练习历史` 只是派生视图。文档和 UI 不能再说「SQLite 主库 + JSON 备份」。
+
+## 2026-12-02 桌面交付 / 题库导出轮
+
+1. **`release/win-unpacked` 不完整时双击 exe 报「找不到 ffmpeg.dll」**：这是 electron-builder 中断/文件被占用后留下的半成品目录（缺 `ffmpeg.dll`、`libEGL.dll`、`icudtl.dat`、`locales/` 等 Electron 运行时），不是安装包坏。安装包 `setup.exe` 内的 `$PLUGINSDIR/app-64.7z` 是完整的。修复：不要直接运行半成品 `win-unpacked`；用 `7z x setup.exe` + `7z x $PLUGINSDIR/app-64.7z` 重新解出完整目录，或直接安装 setup。交付前用 `verify:package` 检查运行时文件清单。
+2. **整库导出 JSON 一次 `JSON.stringify` 会 2GB 堆 OOM**：内容包题库含 base64 图片，9,000+ 题整库约 700MB+；旧实现先 `listQuestionsForExport` 全量读入、再 `buildExportJson` 复制一份，实测 `FATAL ERROR: Reached heap limit`。修复：`question:export` 改为 COUNT → 保存对话框 → SQLite `iterate()` 逐题 `JSON.stringify` 写入同目录临时文件 → `fsync` → rename；取消时只做 COUNT，不读题目内容。CSV 同样流式写，失败/不可表达时删除临时文件。
+3. **同 source 不同 id 撞 `papers.source` 唯一索引**：内容包/源题库/旧版包的同一套卷可能以不同 db id 入库（catalog 重复 source、历史 id 方案），`INSERT ... ON CONFLICT(id)` 不会处理 source 冲突，整包导入报 `UNIQUE constraint failed: papers.source`。修复：导入前按 source 查已有行并复用其 id（manifest id 只作别名），`paper:startSource` 在传了 paperId 但库内不存在时按 source 兜底解析。回归：`tests/contentPack.test.ts`「试卷 source 唯一冲突」。
+4. **启动 `.cmd` 里直接写中文 exe 名会「找不到文件」**：Windows cmd 按当前 ANSI 代码页读取批处理，UTF-8 无 BOM 的中文文件名会乱码；换行用 LF 也可能让 `goto/label` 失效。修复：启动器内容保持纯 ASCII + CRLF，用 `for %%F in ("...\win-unpacked\*.exe")` 通配拿到真实路径，并在启动前检查 `ffmpeg.dll` 是否存在；`.cache/launch-app.cmd` 等旧快捷方式统一转调同一逻辑。
+5. **成绩不能用「答对/已答×100」统一计算**：不同试卷模块题量不同（130/135 题、资料 20/25 题），每题分值也不相等。修复：新增 `services/scoring.ts`——行测优先用 `chapters.presetScore`（39 套真题每套合计 100）按章节实际题量逐题分摊；申论解析题干「（10分）」等声明分后折算为 100 分制（行测/申论统一 100 分卷）；无固定卷面的练习按模块权重折算为 100 分制。结果页同时显示百分制与「卷面得分/100」。
+6. **验证用的假数据不能进默认个人目录**：`verify:live`/手工调试曾把 E2E 会话、`智能组卷（历史自动关联）`测试卷写入默认 `%APPDATA%/公考小究` 或桌面 `gongkao-xiaojiu`，用户会看到假题。修复：测试统一使用 `.cache/...` 隔离目录；本次已将受污染目录整体备份到 `gongkao-app/.cache/fake-data-backup-*` 后移除，正式应用重新生成干净数据。以后排查不得把测试数据写进默认目录。
+7. **直接双击 `win-unpacked\公考小究.exe` 时 cwd 是 `win-unpacked`，源题库找不到**：`resolveSourceRoot` 原先只查 `app.getAppPath()` 与 cwd 直下，导致只有从项目根启动器打开才看得到 7,474 套；直接双击 exe 会显示「没有找到可用的源题库目录」。修复：从 exe 所在目录和 cwd 逐级向上（最多 5 层）查找 `历年试卷/题库`，设置 / 环境变量仍优先；安装版仍只带两个内容包，文档已注明要用全量源卷请运行项目内 `release/win-unpacked`。
+8. **每次进入历年试卷页都重新传输 8.68MB 源卷明细，越用越卡**：`source:library` 把 7,474 套卷的章节描述全部传给渲染层，PapersPage 每次挂载都重新分配；组卷 / 快速练习弹窗也各拉一次。修复：①主进程缓存概览（按 catalog mtime + 入库签名失效）；②列表不再传 `chapters` 描述（8.68MB → 3.6MB）；③弹窗改用轻量 `source:stats`（约 28ms）；④试卷页 60 秒渲染层缓存，导入后主动失效；⑤Electron 加 `disable-http-cache` 与 100MB 磁盘缓存上限。实测连续 6 轮「首页 ↔ 历年试卷」导航后 JS 堆 26.3MB 不增长、DOM 节点数稳定。

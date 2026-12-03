@@ -471,11 +471,11 @@ export function CatalogPage(): JSX.Element {
         <div className="p-10 text-center text-sm text-slate-500">加载考点数据…</div>
       ) : rows.length === 0 ? (
         <div className="card p-10 text-center text-sm text-slate-500">
-          题库还是空的。先到「题库」导入题目，或到「地区题库」导入项目内的真实省考/市考/选调源卷，
-          这里会自动按知识点归类成考点。
+          还没有可用的考点。请确认 历年试卷/题库 目录存在后重新加载，
+          题目会自动从文件夹读取并按知识点归类成考点。
           <div className="mt-4">
-            <button type="button" className="btn-primary" onClick={() => navigate('/questions')}>
-              去导入题库
+            <button type="button" className="btn-primary" onClick={() => window.location.reload()}>
+              重新加载
             </button>
           </div>
         </div>

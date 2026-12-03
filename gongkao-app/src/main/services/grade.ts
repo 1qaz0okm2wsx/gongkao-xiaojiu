@@ -1,7 +1,11 @@
 /**
  * services/grade.ts — 判分纯函数（提示词 4：主进程计算 is_correct，不信任渲染进程）。
  */
-import type { QuestionOptions, QuestionType } from '@shared/types';
+import {
+  isSubjectiveQuestionType,
+  type QuestionOptions,
+  type QuestionType
+} from '@shared/types';
 
 // 全角标点 -> 半角（填空判分防误判：用户答半角逗号而题库为全角应视为相同）
 const FULL_TO_HALF: Record<string, string> = {
@@ -63,7 +67,7 @@ export function gradeAnswer(
   correctAnswer: string | readonly string[],
   options?: QuestionOptions | null
 ): boolean | null {
-  if (type === 'subjective' || type === 'essay') return null;
+  if (isSubjectiveQuestionType(type)) return null;
 
   switch (type) {
     case 'single_choice': {

@@ -4,7 +4,7 @@
  */
 import type { IpcMainInvokeEvent } from 'electron';
 import { dialog } from 'electron';
-import { readFileSync, existsSync, writeFileSync, statSync } from 'node:fs';
+import { readFileSync, existsSync, statSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync } from 'node:fs';
 import type { ExportQuestionsReq, ExportQuestionsRes, IpcContract } from '../contract';
 import type { ImportProgress } from '@shared/types';
 import {
@@ -18,14 +18,15 @@ import {
   saveQuestion
 } from '@main/services/questionService';
 import {
-  buildExportCsv,
-  buildExportJson,
-  listQuestionsForExport,
+  countQuestionsForExport,
+  streamExportCsv,
+  streamExportJson,
   suggestExportCsvMapping
 } from '@main/services/questionExport';
 import { executeImportAsync, scanDuplicates, listImportBatches, deleteImportBatch } from '@main/services/importer';
 import { deleteQuestions as deleteQuestionsService } from '@main/services/questionService';
 import { stageCsvContent, stageJsonRows, peekStaged, takeStagedCsv, takeStagedJson } from '@main/services/importStaging';
+import { consumeFileToken } from '@main/services/fileAccessToken';
 import {
   csvRowsToDtos,
   jsonValueToDto,
@@ -34,6 +35,7 @@ import {
 import { getDb } from '@main/db/client';
 import { latestRepairLogs, repairQuestionIfNeeded } from '@main/services/sourceLibraryService';
 import { IMPORT_PREVIEW_LIMIT } from '@shared/constants';
+import { scheduleUserDataExport } from '@main/services/userDataService';
 import type { QuestionImportDto } from '@shared/types';
 
 type Handler<K extends keyof IpcContract> = (
@@ -55,19 +57,22 @@ function exportTimestamp(date: Date = new Date()): string {
 }
 
 /**
- * 题库导出：查询 -> 序列化（纯函数）-> 保存对话框 -> 写文件。
- * 先序列化再弹框：CSV 对 >6 选项等不可表达数据会尽早抛错，避免用户白选路径。
+ * 题库导出：COUNT -> 保存对话框 -> 流式写临时文件 -> fsync -> rename。
+ *
+ * 为什么不再「先序列化再弹框」：整库含大量 base64 图片，9,000 题一次性
+ * JSON.stringify 会超过主进程 2GB 堆上限（实测 OOM）。现在内存只保留当前一题，
+ * 用户点击取消时也完全不读题目内容（只做 COUNT）。
+ * 写入先落到同目录临时文件，失败/CSV 不可表达时删除临时文件，绝不留下半截导出。
  * savedPath = null 表示用户取消（正常返回，不是错误）。
  */
 export async function exportQuestionsToFile(
   payload: ExportQuestionsReq
 ): Promise<ExportQuestionsRes> {
   const scope = payload.scope ?? 'all';
-  const dtos = listQuestionsForExport(
-    getDb(),
-    scope === 'filtered' ? payload.filters : undefined
-  );
-  const content = payload.format === 'json' ? buildExportJson(dtos) : buildExportCsv(dtos);
+  const filters = scope === 'filtered' ? payload.filters : undefined;
+  const ctx = getDb();
+  // count 必须在对话框前算：取消时也要返回数量；同时提前拦截超过上限的导出。
+  const count = countQuestionsForExport(ctx, filters);
   const extension = payload.format;
   const result = await dialog.showSaveDialog({
     title: payload.format === 'json' ? '导出题库为 JSON' : '导出题库为 CSV',
@@ -79,10 +84,51 @@ export async function exportQuestionsToFile(
   });
   const filePath = result.filePath;
   if (result.canceled || filePath === undefined) {
-    return { savedPath: null, count: dtos.length };
+    return { savedPath: null, count };
   }
-  writeFileSync(filePath, content, 'utf-8');
-  return { savedPath: filePath, count: dtos.length };
+
+  const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  let fd: number | null = null;
+  try {
+    fd = openSync(tempPath, 'w');
+    const write = (chunk: string): void => {
+      if (fd === null) throw new Error('导出文件已关闭');
+      writeSync(fd, chunk, null, 'utf8');
+    };
+    const written =
+      payload.format === 'json'
+        ? streamExportJson(ctx, filters, write)
+        : streamExportCsv(ctx, filters, write);
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = null;
+    if (written !== count) {
+      throw new Error(`导出过程中题库发生变化（预期 ${count} 题，实际 ${written} 题），请重试`);
+    }
+    try {
+      renameSync(tempPath, filePath);
+    } catch (error) {
+      // Windows 上目标文件被其它程序占用时 rename 会失败：先删旧文件再重试。
+      // 临时文件已完整写入并 fsync，删除目标后立刻 rename，不会留下半截文件。
+      if (existsSync(filePath)) {
+        rmSync(filePath, { force: true });
+        renameSync(tempPath, filePath);
+      } else {
+        throw error;
+      }
+    }
+    return { savedPath: filePath, count: written };
+  } catch (error) {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // 已关闭/无效句柄：继续清理临时文件
+      }
+    }
+    rmSync(tempPath, { force: true });
+    throw error;
+  }
 }
 
 export const questionHandlers: Partial<{
@@ -121,11 +167,15 @@ export const questionHandlers: Partial<{
     if (result === 'duplicate') {
       throw new Error('题库中已存在相同题干的题目（查重指纹冲突）');
     }
+    scheduleUserDataExport(ctx, 1500, { collections: ['questions'] });
     return result;
   },
 
   'question:delete': (payload) => {
-    return { deleted: deleteQuestions(getDb(), payload.ids) };
+    const ctx = getDb();
+    const result = { deleted: deleteQuestions(ctx, payload.ids) };
+    scheduleUserDataExport(ctx, 1500, { collections: ['questions', 'notes', 'flags', 'tags'] });
+    return result;
   },
 
   'question:history': (payload) => {
@@ -148,10 +198,21 @@ export const questionHandlers: Partial<{
   },
 
   'tag:create': (payload) => {
-    return { tag: createTag(getDb(), payload.name, payload.category) };
+    const ctx = getDb();
+    const result = { tag: createTag(ctx, payload.name, payload.category) };
+    scheduleUserDataExport(ctx, 1500, { collections: ['tags'] });
+    return result;
   },
 
-  'import:parseFile': (payload) => {
+  'import:parseFile': (payload, event) => {
+    // E2E 脚本无法操作原生文件对话框，显式测试模式下才允许固定 fixture token；
+    // 生产运行（未设置 GONGKAO_E2E）必须走主进程 dialog 签发的单次凭证。
+    const e2eFixtureToken =
+      process.env['GONGKAO_E2E'] === '1' && payload.fileToken === 'e2e-fixture';
+    if (!e2eFixtureToken) {
+      // 只允许读取主进程 dialog 刚签发凭证的那个文件，渲染层不能自行指定任意路径。
+      consumeFileToken(payload.fileToken, payload.path, event.sender.id);
+    }
     if (!existsSync(payload.path)) {
       throw new Error(`文件不存在: ${payload.path}`);
     }
@@ -290,7 +351,7 @@ export const questionHandlers: Partial<{
         reason: `CSV 行解析失败：${item.reason}`
       }));
     }
-    return await executeImportAsync(
+    const result = await executeImportAsync(
       ctx,
       dtos,
       payload.strategy,
@@ -299,6 +360,8 @@ export const questionHandlers: Partial<{
       { sourceFile: staged.fileName, format: staged.kind },
       preFailed
     );
+    scheduleUserDataExport(ctx, 1500, { collections: ['questions', 'tags', 'import-batches'] });
+    return result;
   },
 
   'import:batches': (payload) => {
@@ -307,6 +370,8 @@ export const questionHandlers: Partial<{
 
   'import:deleteBatch': (payload) => {
     const ctx = getDb();
-    return { deleted: deleteImportBatch(ctx, payload.batchId, deleteQuestionsService) };
+    const result = { deleted: deleteImportBatch(ctx, payload.batchId, deleteQuestionsService) };
+    scheduleUserDataExport(ctx, 1500, { collections: ['questions', 'tags', 'import-batches'] });
+    return result;
   }
 };

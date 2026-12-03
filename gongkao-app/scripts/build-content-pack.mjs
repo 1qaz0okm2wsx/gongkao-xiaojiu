@@ -73,6 +73,22 @@ function parseArgs(argv) {
 }
 
 const args = parseArgs(process.argv.slice(2));
+
+function parseIntegerArg(name, fallback, min, max) {
+  const raw = args[name];
+  if (raw === undefined) return fallback;
+  if (!/^\d+$/.test(raw.trim())) {
+    console.error(`--${name} 必须是非负整数，收到：${raw}`);
+    process.exit(1);
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    console.error(`--${name} 必须在 ${min}..${max} 之间，收到：${raw}`);
+    process.exit(1);
+  }
+  return value;
+}
+
 const source = args['source'];
 const sourceDir = args['source-dir'];
 const packId = args['pack-id'];
@@ -96,12 +112,12 @@ process.on('exit', () => {
 });
 rmSync(buildingDir, { recursive: true, force: true });
 mkdirSync(buildingDir, { recursive: true });
-const shardSize = Math.max(1, Math.min(5000, Number.parseInt(args['shard-size'] ?? '1000', 10)));
+const shardSize = parseIntegerArg('shard-size', 1000, 1, 5000);
 const seedOnly = args['seed-only'] === 'true';
 const papersFile = args['papers'];
 const pdfDir = args['pdf-dir'];
 /** 单份原卷 PDF 的最小体积校验；申论小模考只有 1 题，PDF 天然小于行测整卷。 */
-const minPdfBytes = Math.max(1024, Number.parseInt(args['min-pdf-bytes'] ?? '100000', 10));
+const minPdfBytes = parseIntegerArg('min-pdf-bytes', 100000, 1024, Number.MAX_SAFE_INTEGER);
 
 if ((source === undefined) === (sourceDir === undefined)) {
   console.error('必须且只能指定 --source <file.json> 或 --source-dir <目录>');
@@ -258,6 +274,21 @@ for (let offset = 0; offset < rows.length; offset += shardSize) {
   const sha256 = createHash('sha256').update(content, 'utf-8').digest('hex');
   shards.push({ file, count: part.length, sha256 });
   console.log(`  ${file}: ${part.length} 题 (${(content.length / 1024).toFixed(1)} KB)`);
+}
+
+// 提交前做与导入器一致的基本完整性校验；失败保留旧包，绝不把空分片/题量不一致的包推上去。
+if (rows.length === 0) {
+  console.error('内容包不能为空：source 中没有题目');
+  process.exit(1);
+}
+if (shards.length === 0 || shards.some((shard) => !Number.isInteger(shard.count) || shard.count <= 0)) {
+  console.error('内容包校验失败：存在空分片或非法分片题量');
+  process.exit(1);
+}
+const shardTotal = shards.reduce((sum, shard) => sum + shard.count, 0);
+if (shardTotal !== rows.length) {
+  console.error(`内容包校验失败：分片合计 ${shardTotal} != 题目总数 ${rows.length}`);
+  process.exit(1);
 }
 
 const manifest = {

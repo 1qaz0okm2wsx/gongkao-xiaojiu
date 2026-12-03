@@ -50,6 +50,30 @@ describe('笔记全文搜索', () => {
     expect(search('GROWTH')).toBe(1); // trigram 不区分大小写
   });
 
+  it('同一道题重复保存笔记只保留一条（无 id 调用也走更新）', () => {
+    const targetId = 'dedupe-question-1';
+    const first = saveNote(getDb(), {
+      targetType: 'question',
+      targetId,
+      title: '题目笔记',
+      contentMarkdown: '第一次笔记'
+    });
+    const second = saveNote(getDb(), {
+      targetType: 'question',
+      targetId,
+      title: '题目笔记',
+      contentMarkdown: '第二次笔记'
+    });
+    expect(second).toBe(first);
+    const res = listNotes(getDb(), {
+      page: 1,
+      pageSize: 20,
+      filters: { targetType: 'question', questionId: targetId }
+    });
+    expect(res.total).toBe(1);
+    expect(res.items[0]?.excerpt).toBe('第二次笔记');
+  });
+
   it('含双引号 / FTS 特殊字符的关键字不报错', () => {
     addNote('特殊符号', '所谓“中心理解”，其实就是找主旨句（注意引号）');
     expect(search('“中心理解”')).toBe(1);

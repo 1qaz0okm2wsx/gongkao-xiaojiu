@@ -38,6 +38,10 @@
 - [ ] `moduleSummary` 的 module 聚合仍走 answer_records 全量 JOIN（`GROUP BY` 已在 SQL 侧，但扫描量随作答数线性增长）；10 万+ 可考虑日粒度汇总表。
 ## 已修复（保留记录）
 
+- [x] **2026-12-02 方案 A：JSON 真源 + SQLite 可重建缓存 + 关闭保存**：`user-data/` 保存 sessions/answers/notes/flags/settings/goals/drills/essays/stats/ai/manual-questions/tags + manifest；SQLite 只做缓存；删除 DB 可重建。答题不再每题重写 JSON；真题卷延期判分（未交卷不显示对错/不进错题）；关闭 X 先最小化、导出+sha256 校验、弹「保存完成」才允许退出。验证：`npm test` 302 通过、`verify:ui` 26/26，删库重建 6 场/13 条作答实测通过。
+
+- [x] **2026-12-02 个人数据 JSON + 一题一笔记 + 首页专题树**：安装器与启动时创建桌面 `gongkao-xiaojiu`，试卷/错题/收藏/笔记/练习历史镜像为 JSON；schema v9 清理重复笔记并加唯一索引；练习历史过滤空白卷；首页行测 6 / 申论 5 模块多级考点可点（0 题提示暂无）；快速练习固定历年试卷 + 单模块。验证：`npm test` 301 通过、`verify:ui` 26/26。完整口径见 `gongkao-app/docs/2026-12-02-变更与文档冲突.md`。
+
 - [x] **2026-11-27 0.3.0-test.1 发布前验证**：`tests/contentPack.test.ts` 用 `cpSync(recursive)` 复制 starter 内容包时，本机 Vitest worker 直接退出，导致 8 个用例整体未执行；改为逐文件 `copyFileSync` 的 `copyDirSync` 后 33/33 文件、242/242 用例全通过，typecheck / lint / build 同时全绿。
 - [x] **2026-11-27 晚 真实题库内容包 + 损坏恢复 + GitHub 私有仓库**：内置 36 套国考行测真题（3,280 道去重题；省考 765 套源数据另存）
   （粉笔报告页 UIA 导出，答案与解析交叉校验，缺图题跳过，绝不猜题）；首启幂等导入、损坏库隔离恢复页

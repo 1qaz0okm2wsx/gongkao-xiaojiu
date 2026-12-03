@@ -262,9 +262,25 @@ function buildMaterial(payload, question, htmlToMarkdown) {
 /* ============================== 主流程 ============================== */
 
 const catalog = readJson(CATALOG);
+function cleanPaperSource(source) {
+  return String(source)
+    .replace(/^(\d{4})年国家公务员录用考试《行测》题/, '$1 国考')
+    .replace(/[（(]([^）)]*?)(?:网友|考生)?回忆版[）)]/g, (_match, prefix) =>
+      prefix === '' ? '' : ` ${prefix}`
+    )
+    .replace(/[（(]([^）)]*)[）)]/g, ' $1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 const nationalPapers = Array.isArray(catalog.papers)
-  ? catalog.papers.filter((paper) => paper.group === '国考')
+  ? catalog.papers.filter(
+      (paper) => paper.group === '国考' && paper.category === '国考'
+    )
   : [];
+for (const paper of nationalPapers) {
+  paper.source = cleanPaperSource(paper.source);
+}
 if (nationalPapers.length === 0) {
   fail('题库 catalog 中没有国考卷');
 }
@@ -282,15 +298,17 @@ for (const paper of nationalPapers) {
   if (!Array.isArray(keypoints) || keypoints.length !== paper.questionCount) {
     fail(`${paper.source} 考点数量不符`);
   }
-  // 内容包内的 PDF 统一放到 .build/pdf/（与 papers-meta.pdfFile 对应），不复制题目内容到题库外。
+  // 内容包内的 PDF 统一放到 .build/pdf/；源目录没有 PDF 时不影响题目/答案/解析打包，
+  // 只在 manifest 中标记 pdfFile=null（桌面端会显示“无 PDF”，不会假装有文件）。
   const pdfName = basename(String(paper.pdfFile));
   const srcPdf = join(paperDir, String(paper.pdfFile));
   const dstPdf = join(PDF_DIR, pdfName);
-  if (!existsSync(dstPdf)) {
-    if (!existsSync(srcPdf)) fail(`${paper.source} 缺少 PDF: ${srcPdf}`);
-    copyFileSync(srcPdf, dstPdf);
+  if (existsSync(srcPdf)) {
+    if (!existsSync(dstPdf)) copyFileSync(srcPdf, dstPdf);
+    paper.pdfFile = `pdf/${pdfName}`;
+  } else {
+    paper.pdfFile = null;
   }
-  paper.pdfFile = `pdf/${pdfName}`;
   payloads.push({ paper, payload, keypoints });
 }
 

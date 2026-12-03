@@ -9,6 +9,7 @@ import { getDb } from '@main/db/client';
 import {
   auditQuestions,
   getSourceLibraryOverview,
+  getSourceLibraryStats,
   importSourcePapers,
   refreshSourceIndex,
   setSourceRoot
@@ -24,6 +25,10 @@ export const sourceHandlers: Partial<{
 }> = {
   'source:library': () => {
     return getSourceLibraryOverview(getDb());
+  },
+
+  'source:stats': () => {
+    return getSourceLibraryStats(getDb());
   },
 
   'source:setRoot': (payload) => {

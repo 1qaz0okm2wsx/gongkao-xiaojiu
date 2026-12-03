@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { registerFlush } from '@renderer/lib/flushRegistry';
 import { invoke } from '@renderer/lib/ipc';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
 import { countEssayWords, summarizeStem } from '@shared/text';
@@ -124,7 +125,6 @@ export function EssayPage(): JSX.Element {
     if (
       previousQuestionId !== undefined &&
       previousQuestionId !== questionId &&
-      previousText !== '' &&
       previousText !== lastSavedRef.current
     ) {
       void invoke('essay:saveDraft', {
@@ -206,7 +206,7 @@ export function EssayPage(): JSX.Element {
 
   // 草稿自动保存（debounce 2s，写入 essay_drafts 版本快照）
   useEffect(() => {
-    if (!hydrated || questionId === undefined || draftText === '') return;
+    if (!hydrated || questionId === undefined) return;
     if (draftText === lastSavedRef.current) return;
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     const epoch = questionEpochRef.current;
@@ -241,13 +241,30 @@ export function EssayPage(): JSX.Element {
       const qid = questionIdRef.current;
       if (qid === undefined) return;
       const text = draftTextRef.current;
-      if (text === '' || text === lastSavedRef.current) return;
+      if (text === lastSavedRef.current) return;
       void invoke('essay:saveDraft', {
         questionId: qid,
         draftContent: text,
         selfAssessmentScore: undefined
       }).catch(() => undefined);
     },
+    []
+  );
+
+  // 关闭应用前主进程会调用 flush 桥：把 2 秒防抖窗口内的草稿立即落库。
+  useEffect(
+    () =>
+      registerFlush(async () => {
+        const qid = questionIdRef.current;
+        const text = draftTextRef.current;
+        if (qid === undefined || text === lastSavedRef.current) return;
+        await invoke('essay:saveDraft', {
+          questionId: qid,
+          draftContent: text,
+          selfAssessmentScore: undefined
+        });
+        lastSavedRef.current = text;
+      }),
     []
   );
 

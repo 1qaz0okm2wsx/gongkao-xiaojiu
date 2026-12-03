@@ -26,6 +26,7 @@ import {
   auditQuestions,
   ensurePaperIntegrity,
   getSourceLibraryOverview,
+  getSourceLibraryStats,
   importSourcePapers,
   setSourceRoot
 } from '@main/services/sourceLibraryService';
@@ -154,6 +155,24 @@ describe('地区源题库', () => {
     expect(overview.papers[0]?.jsonAvailable).toBe(true);
   });
 
+  it('概览缓存与轻量统计：列表不传章节明细，重复调用复用缓存', () => {
+    const ctx = getDb();
+    setSourceRoot(ctx, sourceRoot);
+    const first = getSourceLibraryOverview(ctx);
+    const second = getSourceLibraryOverview(ctx);
+    expect(second).toBe(first);
+    expect(first.papers[0]?.chapters).toEqual([]);
+    const stats = getSourceLibraryStats(ctx);
+    expect(stats).toEqual({
+      available: true,
+      totalPapers: 1,
+      importedPapers: 0,
+      optionalPapers: 1,
+      totalQuestionSlots: 2,
+      uniqueQuestions: 2
+    });
+  });
+
   it('导入源卷：真实题干/答案/解析入库，建立卷面顺序与地区', async () => {
     const ctx = getDb();
     setSourceRoot(ctx, sourceRoot);
@@ -186,6 +205,8 @@ describe('地区源题库', () => {
     const overview = getSourceLibraryOverview(ctx);
     expect(overview.importedPapers).toBe(1);
     expect(overview.papers[0]?.status).toBe('imported');
+    // 源目录是只读真源：运行期导入不得在题库目录下创建 .build / 图片缓存。
+    expect(existsSync(path.join(sourceRoot, '.build'))).toBe(false);
   });
 
   it('删除保护：属于真题卷的题不允许直接删除，避免整卷缺题', async () => {

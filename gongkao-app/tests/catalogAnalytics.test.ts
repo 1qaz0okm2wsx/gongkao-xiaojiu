@@ -195,7 +195,7 @@ describe('个人历史得分分布', () => {
     }
     finishSession(ctx, full.sessionId);
 
-    // 第二场：3 题只答对 1 题 -> 33 分（两题答错）
+    // 第二场：3 题只答对 1 题 -> 33.3 分（两题答错；模块权重归一化）
     const partial = startSession(ctx, {
       mode: 'paper',
       title: '部分对',
@@ -234,9 +234,9 @@ describe('个人历史得分分布', () => {
 
     const dist = scoreDistribution(ctx, partial.sessionId);
     expect(dist.total).toBe(2);
-    expect(dist.average).toBe(66.5); // (100 + 33) / 2
+    expect(dist.average).toBe(66.7); // (100 + 33.3) / 2，按模块权重归一化
     expect(dist.best).toBe(100);
-    expect(dist.current).toBe(33);
+    expect(dist.current).toBe(33.3);
     expect(dist.buckets.length).toBe(10);
     expect(dist.buckets[3]?.count).toBe(1); // 33 分落在 30–39
     expect(dist.buckets[9]?.count).toBe(1); // 100 分落在 90–100

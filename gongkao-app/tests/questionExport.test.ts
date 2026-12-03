@@ -28,12 +28,15 @@ import {
   buildExportJson,
   listQuestionsForExport,
   questionsToExportDtos,
+  streamExportCsv,
+  streamExportJson,
   suggestExportCsvMapping,
   type ExportQuestionRow,
   type QuestionExportDto
 } from '@main/services/questionExport';
 import { csvRowsToDtos, jsonValueToDto, parseCsv } from '@main/services/csv';
 import { exportQuestionsToFile, questionHandlers } from '@main/ipc/handlers/questionHandlers';
+import { issueFileToken } from '@main/services/fileAccessToken';
 import type { SaveQuestionReq } from '@main/ipc/contract';
 
 const STEM_CHOICE = 'JSON 往返：下列说法正确的一项是？';
@@ -199,6 +202,16 @@ describe('JSON 导出（QuestionImportDto 往返）', () => {
     const parsed = JSON.parse(text.slice(1)) as unknown[];
     expect(parsed).toHaveLength(all.length);
   });
+  it('streamExportJson 与 buildExportJson 内容等价（流式不改变导入格式）', () => {
+    const all = listQuestionsForExport(getDb());
+    let streamed = '';
+    const written = streamExportJson(getDb(), undefined, (chunk) => {
+      streamed += chunk;
+    });
+    expect(written).toBe(all.length);
+    expect(streamed.charCodeAt(0)).toBe(0xfeff);
+    expect(JSON.parse(streamed.slice(1))).toEqual(JSON.parse(buildExportJson(all).slice(1)));
+  });
 });
 
 describe('CSV 导出（转义 + 反向解析）', () => {
@@ -285,8 +298,8 @@ describe('CSV 导出（转义 + 反向解析）', () => {
     const parseFile = questionHandlers['import:parseFile'];
     expect(parseFile).toBeDefined();
     const preview = await parseFile!(
-      { path: csvPath },
-      {} as IpcMainInvokeEvent
+      { path: csvPath, fileToken: issueFileToken(csvPath, 7) },
+      { sender: { id: 7 } } as unknown as IpcMainInvokeEvent
     );
     expect(preview.format).toBe('csv');
     expect(preview.totalCount).toBe(all.length);
@@ -349,6 +362,16 @@ describe('CSV 导出（转义 + 反向解析）', () => {
       tags: []
     };
     expect(() => buildExportCsv([dto])).toThrow(/最多支持 A-F/);
+  });
+  it('streamExportCsv 与 buildExportCsv 内容等价（流式不改变 CSV 转义）', () => {
+    const all = listQuestionsForExport(getDb());
+    let streamed = '';
+    const written = streamExportCsv(getDb(), undefined, (chunk) => {
+      streamed += chunk;
+    });
+    expect(written).toBe(all.length);
+    expect(streamed.charCodeAt(0)).toBe(0xfeff);
+    expect(parseCsv(streamed)).toEqual(parseCsv(buildExportCsv(all)));
   });
 });
 

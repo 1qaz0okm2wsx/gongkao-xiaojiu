@@ -195,7 +195,15 @@ export const practiceSessions = sqliteTable(
     /** 倒计时总时长；null = 正计时 */
     durationSeconds: integer('duration_seconds'),
     /** 背题模式（只浏览题目与答案，不判分、不写作答记录） */
-    studyMode: integer('study_mode', { mode: 'boolean' }).notNull().default(false)
+    studyMode: integer('study_mode', { mode: 'boolean' }).notNull().default(false),
+    /** 判分模式：immediate=答一题判一题；deferred=真题卷交卷后统一判分 */
+    gradingMode: text('grading_mode').$type<'immediate' | 'deferred'>().notNull().default('immediate'),
+    /** 最近一次真实活动时间：恢复未完成会话时用它排除关机/离线期间的墙钟时间 */
+    lastActiveAt: integer('last_active_at'),
+    /** 已累计的暂停时长（毫秒）；离开做题页/重开应用后仍保留 */
+    pausedTotalMs: integer('paused_total_ms').notNull().default(0),
+    /** 当前暂停开始时间；null = 未暂停 */
+    pausedAt: integer('paused_at')
   },
   (t) => ({
     startedIdx: index('practice_sessions_started_idx').on(t.startedAt)
@@ -229,7 +237,9 @@ export const answerRecords = sqliteTable(
     /** 二刷次数：作答该题的历史会话数（不含当前会话） */
     redoCount: integer('redo_count').notNull().default(0),
     lastRedoAt: integer('last_redo_at'),
-    answeredAt: integer('answered_at').notNull()
+    answeredAt: integer('answered_at').notNull(),
+    /** 判分定稿时间；null = 未判分（真题卷未交卷 / 主观题 / 仅浏览） */
+    gradedAt: integer('graded_at')
   },
   (t) => ({
     sessionQuestionUnique: uniqueIndex('answer_records_session_question_uq').on(

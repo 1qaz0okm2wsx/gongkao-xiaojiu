@@ -7,6 +7,9 @@ import { readFileSync } from 'node:fs';
 import type { IpcContract } from '../contract';
 import { getDb } from '@main/db/client';
 import { restoreDatabaseFromFile } from '@main/services/dbRestore';
+import { resolvePersonalDataRoot } from '@main/services/personalDataService';
+import { issueFileToken } from '@main/services/fileAccessToken';
+import { scheduleUserDataExport } from '@main/services/userDataService';
 import { appKv } from '@main/db/schema';
 import { eq } from 'drizzle-orm';
 
@@ -35,6 +38,7 @@ export const settingsHandlers: Partial<{
         target: appKv.key
       })
       .run();
+    scheduleUserDataExport(ctx, 1500, { collections: ['settings'] });
     return { ok: true };
   },
 
@@ -57,28 +61,30 @@ export const settingsHandlers: Partial<{
         target: appKv.key
       })
       .run();
+    scheduleUserDataExport(ctx, 1500, { collections: ['settings'] });
     return { ok: true };
   },
 
-  'dialog:openFile': async (payload) => {
+  'dialog:openFile': async (payload, event) => {
     const result = await dialog.showOpenDialog({
       title: payload.title,
       properties: ['openFile'],
       filters: [{ name: '支持格式', extensions: payload.extensions }]
     });
     if (result.canceled || result.filePaths.length === 0) {
-      return { path: null, content: null };
+      return { path: null, content: null, fileToken: null };
     }
     const filePath = result.filePaths[0];
-    if (filePath === undefined) return { path: null, content: null };
+    if (filePath === undefined) return { path: null, content: null, fileToken: null };
+    const fileToken = issueFileToken(filePath, event.sender.id);
     // includeContent 缺省 false：大文件（导入场景）由主进程按 path 自行读取，
     // 内容不再经 IPC 回传渲染层（避免 20MB 文本过桥）。
     if (payload.includeContent !== true) {
-      return { path: filePath, content: null };
+      return { path: filePath, content: null, fileToken };
     }
     try {
       const content = readFileSync(filePath, 'utf-8');
-      return { path: filePath, content };
+      return { path: filePath, content, fileToken };
     } catch (error) {
       throw new Error(
         `读取文件失败: ${error instanceof Error ? error.message : String(error)}`
@@ -117,7 +123,13 @@ export const settingsHandlers: Partial<{
     }
     // 校验、建立安全副本、替换、重开与回滚都在 service 内完成；
     // 失败时抛出可读中文错误，当前数据保持可用。
-    return restoreDatabaseFromFile(ctx, backupPath);
+    const restored = restoreDatabaseFromFile(ctx, backupPath);
+    if (restored.restored) {
+      // 恢复的是 SQLite 缓存，不代表 user-data 真源也跟着回退。
+      // 清掉版本标记，下一次启动/关闭会检测到 JSON 更新，拒绝用旧缓存覆盖。
+      getDb().raw.prepare("DELETE FROM data_meta WHERE key = 'userdata.rev'").run();
+    }
+    return restored;
   },
 
   'app:openDataDir': async () => {
@@ -137,13 +149,20 @@ export const settingsHandlers: Partial<{
 
   'app:info': () => {
     const ctx = getDb();
+    let personalDataPath = '';
+    try {
+      personalDataPath = resolvePersonalDataRoot();
+    } catch {
+      personalDataPath = '（无法创建个人数据目录）';
+    }
     return {
       info: {
         version: app.getVersion(),
         dbPath: ctx.dbPath,
         ftsAvailable: ctx.ftsAvailable,
         platform: process.platform,
-        userDataPath: app.getPath('userData')
+        userDataPath: app.getPath('userData'),
+        personalDataPath
       }
     };
   }

@@ -845,9 +845,10 @@ function importPackPapers(
   manifest: ContentPackManifest,
   externalToFingerprint: ReadonlyMap<string, string>,
   packRoot: string
-): void {
+): Map<string, string> {
   const manifestPapers = manifest.papers ?? [];
-  if (manifestPapers.length === 0) return;
+  const resolvedPaperIds = new Map<string, string>();
+  if (manifestPapers.length === 0) return resolvedPaperIds;
   const pdfByPaper = persistPackPdfs(packRoot, manifest);
 
   const fingerprints = [...new Set(externalToFingerprint.values())];
@@ -885,13 +886,24 @@ function importPackPapers(
   }
 
   const now = Date.now();
+  const paperIdBySource = ctx.raw.prepare('SELECT id FROM papers WHERE source = ?');
   ctx.orm.transaction(() => {
     for (const paper of manifestPapers) {
       const pdfFile = pdfByPaper.get(paper.id) ?? paper.pdfFile ?? null;
+      // source 有唯一索引：若同 source 已由**另一个 id**入库（旧版包 id 方案 /
+      // 源题库先导入 / 用户数据恢复），直接插 manifest id 会撞唯一约束、整包导入失败。
+      // 同一 source 就是同一套卷，复用已有行，绝不新建重复行；manifest id 仅作别名。
+      const sourceOwner = paperIdBySource.get(paper.source) as { id: string } | undefined;
+      const paperDbId =
+        sourceOwner !== undefined && sourceOwner.id !== paper.id ? sourceOwner.id : paper.id;
+      if (paperDbId !== paper.id) {
+        console.warn(`[content] 试卷 ${paper.id} 复用同 source 的已有行 ${paperDbId}`);
+      }
+      resolvedPaperIds.set(paper.id, paperDbId);
       ctx.orm
         .insert(papers)
         .values({
-          id: paper.id,
+          id: paperDbId,
           source: paper.source,
           year: paper.year,
           region: paper.region,
@@ -926,7 +938,7 @@ function importPackPapers(
         })
         .run();
 
-      ctx.orm.delete(paperQuestions).where(eq(paperQuestions.paperId, paper.id)).run();
+      ctx.orm.delete(paperQuestions).where(eq(paperQuestions.paperId, paperDbId)).run();
 
       // 按章节题量还原 sectionIndex / 卷面题号；chapterCounts 必须与 questionIds 数量一致。
       const sectionByQuestion: Array<{ sectionIndex: number; questionNumber: number }> = [];
@@ -954,7 +966,7 @@ function importPackPapers(
         ctx.orm
           .insert(paperQuestions)
           .values({
-            paperId: paper.id,
+            paperId: paperDbId,
             questionId,
             sectionIndex: position.sectionIndex,
             questionNumber: position.questionNumber
@@ -968,7 +980,7 @@ function importPackPapers(
       ctx.orm
         .update(papers)
         .set({ imageQuestionCount: imageQuestions, updatedAt: now })
-        .where(eq(papers.id, paper.id))
+        .where(eq(papers.id, paperDbId))
         .run();
       if (linked === 0) {
         throw new Error(`试卷「${paper.source}」没有关联到任何题目`);
@@ -980,6 +992,7 @@ function importPackPapers(
       }
     }
   });
+  return resolvedPaperIds;
 }
 
 /**
@@ -1775,14 +1788,14 @@ export function importPackPaperById(
     }
     const summary = executeImport(ctx, dtos, 'skip', null, true);
     // 复用整包导入的试卷/卷面关联逻辑，但只传这一套卷；PDF 会复制到 userData/content-assets。
-    importPackPapers(
+    const resolved = importPackPapers(
       ctx,
       { ...manifest, papers: [paper] },
       new Map(dtos.map((dto) => [dto.externalId ?? '', dto.fingerprintKey ?? ''])),
       dir
     );
     return {
-      paperId: paper.id,
+      paperId: resolved.get(paper.id) ?? paper.id,
       imported: summary.imported,
       skipped: summary.skipped,
       total: dtos.length,

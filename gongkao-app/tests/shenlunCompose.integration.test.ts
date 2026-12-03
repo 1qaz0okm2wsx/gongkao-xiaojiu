@@ -1,0 +1,82 @@
+/**
+ * tests/shenlunCompose.integration.test.ts — 申论真实源题库智能组卷。
+ *
+ * 固定 5 模块各 1 题；只导入最终选中的 5 题；无重复；固定分值结构由 scoring 单测覆盖。
+ */
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+vi.mock('electron', () => ({
+  app: {
+    isPackaged: false,
+    getAppPath: () => process.cwd(),
+    getPath: () => '',
+    getVersion: () => 'test'
+  },
+  dialog: { showOpenDialog: vi.fn(), showSaveDialog: vi.fn() }
+}));
+
+import { closeDb, getDb } from '@main/db/client';
+import { composeShenlunSourceQuestions } from '@main/services/sourceLibraryService';
+
+const sourceRoot = path.resolve(process.cwd(), '历年试卷', '题库');
+const hasSource = existsSync(path.join(sourceRoot, '申论', 'catalog.json'));
+// 真实申论卷可能带大量图片，首次会下载图片缓存（本机实测约 2 分钟）；
+// 默认跳过，发布前用 GONGKAO_RUN_SLOW_SOURCE_TESTS=1 跑一次。
+const describeIfSource =
+  hasSource && process.env['GONGKAO_RUN_SLOW_SOURCE_TESTS'] === '1' ? describe : describe.skip;
+
+let tmpDir = '';
+
+beforeAll(() => {
+  tmpDir = mkdtempSync(path.join(tmpdir(), 'gongkao-shenlun-compose-'));
+  process.env['GONGKAO_DB_PATH'] = path.join(tmpDir, 'compose.db');
+  process.env['GONGKAO_SOURCE_LIBRARY_ROOT'] = sourceRoot;
+  process.env['GONGKAO_ASSET_CACHE_DIR'] = path.join(tmpDir, 'assets');
+});
+
+afterAll(() => {
+  closeDb();
+  delete process.env['GONGKAO_DB_PATH'];
+  delete process.env['GONGKAO_SOURCE_LIBRARY_ROOT'];
+  delete process.env['GONGKAO_ASSET_CACHE_DIR'];
+  if (tmpDir !== '') rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describeIfSource('申论真实源题库智能组卷', () => {
+  it('固定 5 题、5 个模块各 1 题、只写入选中的题', async () => {
+    const ctx = getDb();
+    const result = await composeShenlunSourceQuestions(ctx, {
+      mode: 'module_balance',
+      moduleCounts: {
+        shenlun_summary: 1,
+        shenlun_analysis: 1,
+        shenlun_countermeasure: 1,
+        shenlun_practical_writing: 1,
+        shenlun_essay: 1
+      },
+      avoidDone: true,
+      strictCount: true,
+      excludeRecentDays: 0,
+      seed: 20261203
+    });
+    expect(result.questionIds).toHaveLength(5);
+    expect(new Set(result.questionIds).size).toBe(5);
+    expect(Object.keys(result.meta.moduleDistribution).sort()).toEqual(
+      [
+        'shenlun_analysis',
+        'shenlun_countermeasure',
+        'shenlun_essay',
+        'shenlun_practical_writing',
+        'shenlun_summary'
+      ].sort()
+    );
+    expect(Object.values(result.meta.moduleDistribution)).toEqual([1, 1, 1, 1, 1]);
+    const count = ctx.raw
+      .prepare("SELECT COUNT(*) AS c FROM questions WHERE module LIKE 'shenlun_%'")
+      .get() as { c: number };
+    expect(count.c).toBe(5);
+  }, 180_000);
+});

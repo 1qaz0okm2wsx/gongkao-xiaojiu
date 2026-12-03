@@ -11,6 +11,7 @@ import type { PaperDetail, PaperDetailQuestion, PaperChapter } from '@shared/typ
 import { getDb } from '@main/db/client';
 import { paperSources } from '@main/services/analytics';
 import { inspectPaperQuestionFields, resolvePaperPdf } from '@main/services/sourceLibraryService';
+import { syncPersonalPaper } from '@main/services/personalDataService';
 
 type Handler<K extends keyof IpcContract> = (
   payload: IpcContract[K]['req'],
@@ -106,6 +107,13 @@ export const paperHandlers: Partial<{
             : fieldCheck.message
       }
     };
+    // 点击打开试卷时就把个人数据 JSON 落到桌面 gongkao-xiaojiu（按题库目录镜像）。
+    // 写盘失败不影响只读详情，错误只写主进程日志。
+    try {
+      syncPersonalPaper(ctx, payload.paperId);
+    } catch (error) {
+      console.warn('[personal] sync on detail failed:', error);
+    }
     return detail;
   },
 

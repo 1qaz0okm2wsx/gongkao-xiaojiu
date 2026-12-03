@@ -15,6 +15,7 @@ import {
   XINGCE_MODULES
 } from '@shared/constants';
 import type { ComposeConfig, ComposePoolScope, ComposeResult } from '@shared/types';
+import { buildSubModuleCounts } from '@renderer/lib/composeTargets';
 import { Plus, Minus } from 'lucide-react';
 
 type Mode = ComposeConfig['mode'];
@@ -43,24 +44,38 @@ const COMPOSE_PAGE_MODES: Mode[] = (Object.keys(COMPOSE_MODE_LABELS) as Mode[]).
   (m) => m !== 'sub_module' && m !== 'topic'
 );
 
+/** 智能组卷默认题量：完全按粉笔行测卷面（政治 20 / 常识 15 / 言语 30 / 数量 10 / 判断 35 / 资料 20） */
+const XINGCE_FULL_COUNTS: Record<string, number> = {
+  political_theory: 20,
+  common_knowledge: 15,
+  verbal: 30,
+  quantitative: 10,
+  judgment: 35,
+  data_analysis: 20
+};
+
 export function ComposePage(): JSX.Element {
   const navigate = useNavigate();
   // 支持从分析页薄弱卡跳转预选模块（/compose?module=xxx）
   const [searchParams] = useSearchParams();
-  const preModule = searchParams.get('module');
+  const preModuleRaw = searchParams.get('module');
+  // 本页只组行测卷；申论弱项卡会跳到首页申论智能组卷，URL 里即使带 shenlun_* 也不能
+  // 在行测页留下隐藏模块题量。
+  const preModule =
+    preModuleRaw !== null && (XINGCE_MODULES as readonly string[]).includes(preModuleRaw)
+      ? preModuleRaw
+      : null;
   const [mode, setMode] = useState<Mode>('module_balance');
-  // 背题模式：只浏览题目与答案，不判分、不记录作答（与粉笔「做题 / 背题」对齐）
-  const [studyMode, setStudyMode] = useState(false);
   const [moduleCounts, setModuleCounts] = useState<Record<string, number>>(
-    preModule !== null && preModule !== '' ? { [preModule]: 15 } : { verbal: 15 }
+    preModule !== null ? { [preModule]: 15 } : { ...XINGCE_FULL_COUNTS }
   );
   const [total, setTotal] = useState(20);
   const [ratio, setRatio] = useState({ easy: 3, medium: 5, hard: 2 });
   const [gradientModules, setGradientModules] = useState<string[]>([...XINGCE_MODULES]);
   const [excludeDays, setExcludeDays] = useState<string>('30');
   const [yearRange, setYearRange] = useState<'all' | '3y' | '5y' | '10y'>('all');
-  /** 题源：专题题库 / 历年试卷 / 自动（专题有题用专题，否则历年试卷） */
-  const [poolScope, setPoolScope] = useState<ComposePoolScope>('auto');
+  /** 题源：默认历年试卷（全部源卷 JSON 直接抽题）；用户可显式切专题或自动 */
+  const [poolScope, setPoolScope] = useState<ComposePoolScope>('paper');
   const [poolCounts, setPoolCounts] = useState<{ topic: number; paper: number } | null>(null);
   const [seed, setSeed] = useState('');
   const [mixOriginal, setMixOriginal] = useState(false);
@@ -98,11 +113,18 @@ export function ComposePage(): JSX.Element {
     let cancelled = false;
     void (async () => {
       try {
-        const [topic, paper] = await Promise.all([
+        const [topic, paper, library] = await Promise.all([
           invoke('question:list', { page: 1, pageSize: 1, filters: { scope: 'topic' } }),
-          invoke('question:list', { page: 1, pageSize: 1, filters: { scope: 'paper' } })
+          invoke('question:list', { page: 1, pageSize: 1, filters: { scope: 'paper' } }),
+          invoke('source:stats', {}).catch(() => null)
         ]);
-        if (!cancelled) setPoolCounts({ topic: Number(topic.total), paper: Number(paper.total) });
+        if (!cancelled) {
+          const sourcePapers = library?.available === true ? Number(library.totalPapers) : 0;
+          setPoolCounts({
+            topic: Number(topic.total),
+            paper: Math.max(Number(paper.total), sourcePapers)
+          });
+        }
       } catch {
         // 数量只是展示增强；失败时按 auto 处理
       }
@@ -121,7 +143,6 @@ export function ComposePage(): JSX.Element {
     setBusy(false);
   }, [
     mode,
-    studyMode,
     moduleCounts,
     total,
     ratio,
@@ -144,8 +165,21 @@ export function ComposePage(): JSX.Element {
     const days = Number.parseInt(daysRaw, 10);
     const yearFrom = YEAR_FROM_BY_RANGE[yearRange];
     switch (mode) {
-      case 'module_balance':
-        return { mode, moduleCounts, yearFrom, excludeRecentDays: Number.isFinite(days) ? days : 0, seed: seedNum, poolScope };
+      case 'module_balance': {
+        const subModuleCounts = buildSubModuleCounts(moduleCounts);
+        return {
+          mode,
+          moduleCounts,
+          yearFrom,
+          excludeRecentDays: Number.isFinite(days) ? days : 0,
+          seed: seedNum,
+          poolScope,
+          // 与首页新的智能组卷弹窗保持一致：题量精确、尽量避开做过的题、子模块分布。
+          avoidDone: true,
+          strictCount: true,
+          ...(Object.keys(subModuleCounts).length === 0 ? {} : { subModuleCounts })
+        };
+      }
       case 'difficulty_gradient':
         return {
           mode,
@@ -173,7 +207,7 @@ export function ComposePage(): JSX.Element {
         };
       case 'real_paper': {
         if (source.trim() === '') {
-          throw new Error('题库中没有可用的真题卷来源，请先导入带来源的题目');
+          throw new Error('题库中没有可用的真题卷来源，请确认 历年试卷/题库 目录存在并重新加载');
         }
         const base = {
           mode,
@@ -209,7 +243,7 @@ export function ComposePage(): JSX.Element {
     if (mode === 'weakness') {
       const res = await invoke('analytics:moduleSummary', {});
       const weaknesses = res.summaries
-        .filter((s) => s.answered > 0)
+        .filter((s) => s.answered > 0 && !s.module.startsWith('shenlun_'))
         .map((s) => ({
           module: s.module,
           accuracy: s.accuracy,
@@ -264,18 +298,20 @@ export function ComposePage(): JSX.Element {
     setBusy(true);
     try {
       const config = await buildServerConfig();
-      const minutes = studyMode || duration === '' ? undefined : Number.parseInt(duration, 10);
+      const isSmartCompose = config.mode === 'module_balance';
+      const minutes = isSmartCompose || duration === '' ? undefined : Number.parseInt(duration, 10);
       if (minutes !== undefined && Number.isFinite(minutes) && minutes > 0 && minutes < 2) {
         throw new Error('倒计时最低 2 分钟');
       }
-      const durationSeconds =
-        minutes !== undefined && Number.isFinite(minutes) && minutes > 0
+      const durationSeconds = isSmartCompose
+        ? 120 * 60
+        : minutes !== undefined && Number.isFinite(minutes) && minutes > 0
           ? minutes * 60
           : undefined;
       const res = await invoke('paper:composeAndStart', {
         ...config,
         durationSeconds,
-        studyMode
+        ...(isSmartCompose ? { gradingMode: 'deferred' as const } : {})
       });
       // 组卷警告（题量不足/突破软上限/避重排除等）不能静默丢弃：
       // 开卷前让用户确认，取消则删除刚创建的空会话，避免历史里留下孤儿记录。
@@ -336,8 +372,8 @@ export function ComposePage(): JSX.Element {
                 {(
                   [
                     ['auto', `自动（${(poolCounts?.topic ?? 0) > 0 ? '专题题库' : '历年试卷'}）`],
-                    ['topic', `专题题库${poolCounts !== null ? ` ${poolCounts.topic}` : ''}`],
-                    ['paper', `历年试卷${poolCounts !== null ? ` ${poolCounts.paper}` : ''}`]
+                    ['topic', `专题题库${poolCounts !== null ? ` ${poolCounts.topic} 题` : ''}`],
+                    ['paper', `历年试卷${poolCounts !== null ? ` ${poolCounts.paper} 套` : ''}`]
                   ] as const
                 ).map(([value, label]) => (
                   <button
@@ -362,34 +398,6 @@ export function ComposePage(): JSX.Element {
               </span>
             </div>
           )}
-
-          {/* 出题模式：做题（默认）/ 背题（直接展示答案与解析，不判分、不计时） */}
-          <div className="flex flex-wrap items-center gap-3 text-sm">
-            <span className="w-20 shrink-0">出题模式</span>
-            <div className="flex gap-2" role="group" aria-label="出题模式">
-              <button
-                type="button"
-                aria-pressed={!studyMode}
-                className={`chip px-4 py-1.5 ${!studyMode ? 'border-blue-500 bg-blue-50 text-blue-600 dark:bg-blue-900/40' : 'border-slate-300 text-slate-500 dark:border-slate-600'}`}
-                onClick={() => setStudyMode(false)}
-              >
-                做题
-              </button>
-              <button
-                type="button"
-                aria-pressed={studyMode}
-                className={`chip px-4 py-1.5 ${studyMode ? 'border-blue-500 bg-blue-50 text-blue-600 dark:bg-blue-900/40' : 'border-slate-300 text-slate-500 dark:border-slate-600'}`}
-                onClick={() => setStudyMode(true)}
-              >
-                背题
-              </button>
-            </div>
-            <span className="text-xs text-slate-400">
-              {studyMode
-                ? '直接展示正确答案与解析，不判分、不计时、不记录作答'
-                : '按正常做题流程作答、判分并记录统计'}
-            </span>
-          </div>
 
           {/* 出题年份（对标粉笔自定义刷题面板；对按模块 / 难度 / 弱项模式生效） */}
           {(mode === 'module_balance' || mode === 'difficulty_gradient' || mode === 'weakness') && (
@@ -679,23 +687,20 @@ export function ComposePage(): JSX.Element {
                 onChange={(e) => setSeed(e.target.value.replace(/\D/g, ''))}
               />
             </label>
-            {!studyMode && (
-              <label className="flex items-center gap-2">
-                <span className="text-slate-500">倒计时</span>
-                <input
-                  className="input w-24"
-                  placeholder="分钟"
-                  value={duration}
-                  onChange={(e) =>
-                    setDuration(
-                      String(Math.max(0, Math.min(1440, Number.parseInt(e.target.value, 10) || 0)))
-                    )
-                  }
-                />
-                <span className="text-xs text-slate-400">（留空正计时；最低 2 分钟）</span>
-              </label>
-            )}
-            {studyMode && <span className="text-xs text-slate-400">背题模式不计时</span>}
+            <label className="flex items-center gap-2">
+              <span className="text-slate-500">倒计时</span>
+              <input
+                className="input w-24"
+                placeholder="分钟"
+                value={duration}
+                onChange={(e) =>
+                  setDuration(
+                    String(Math.max(0, Math.min(1440, Number.parseInt(e.target.value, 10) || 0)))
+                  )
+                }
+              />
+              <span className="text-xs text-slate-400">（留空正计时；最低 2 分钟）</span>
+            </label>
           </div>
         </div>
       </div>
@@ -745,7 +750,7 @@ export function ComposePage(): JSX.Element {
           预览组卷
         </button>
         <button type="button" className="btn-primary" disabled={busy} onClick={() => void doStart()}>
-          {studyMode ? '开始背题' : '直接开始练习'}
+          直接开始练习
         </button>
       </div>
     </div>

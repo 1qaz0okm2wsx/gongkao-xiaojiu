@@ -50,9 +50,15 @@ export const AI_DEFAULT_BASE_URLS: Record<string, string> = {
 export const KV_KEY_APPEARANCE = 'appearance';
 /** 启动时是否自动导入内置内容包（'1' = 开启；缺省关闭）。关闭后仍可在设置页手动导入。 */
 export const KV_KEY_AUTO_IMPORT_BUNDLED = 'ui.autoImportBundled';
+/** 做题页题目下方是否显示「做题思路 / 笔记」折叠面板（'0' = 关闭；缺省开启）。 */
+export const KV_KEY_SHOW_QUESTION_NOTES = 'ui.showQuestionNotes';
+/** 专项练习「自定义做题设置」（题量 / 年份 / 难度 / 做题模式） */
+export const KV_KEY_CUSTOM_PRACTICE = 'ui.customPractice';
 /** app_kv 中 AI 配置的键 */
 export const KV_KEY_AI_CONFIG = 'ai.config';
 export const KV_KEY_AI_KEY_ENC = 'ai.apiKey.enc';
+/** 按 provider + endpoint origin 保存的密钥表（JSON）；旧单键仅用于迁移 */
+export const KV_KEY_AI_KEYS = 'ai.apiKeys';
 /** 草稿纸笔迹键前缀（draft:{sessionId}） */
 export const KV_KEY_DRAFT_PREFIX = 'draft:';
 /** 申论材料高亮键前缀（essay:highlights:{questionId}） */

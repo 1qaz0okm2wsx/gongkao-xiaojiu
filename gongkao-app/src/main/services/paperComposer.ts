@@ -76,6 +76,13 @@ function filterByYear(
   return filtered;
 }
 
+/** 智能组卷年份权重：近 10 年优先，越近权重越高；10 年前降为 1。 */
+function recencyWeight(year: number | null): number {
+  if (year === null || !Number.isFinite(year)) return 1;
+  const age = Math.max(0, new Date().getFullYear() - year);
+  return age <= 10 ? 12 - age : 1;
+}
+
 function computeExcluded(input: ComposeInput): ReadonlySet<string> {
   const days =
     input.config.excludeRecentDays !== undefined ? input.config.excludeRecentDays : undefined;
@@ -120,8 +127,9 @@ function composeModuleBalance(
   for (const [module, countStr] of Object.entries(moduleCounts)) {
     const count = Math.floor(Number(countStr));
     if (!Number.isFinite(count) || count <= 0) continue;
-    const modulePool = seededShuffle(
+    const modulePool = weightedShuffle(
       pool.filter((q) => q.module === module),
+      (q) => recencyWeight(q.year),
       rng
     );
     if (modulePool.length === 0) {

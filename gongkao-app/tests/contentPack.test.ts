@@ -555,6 +555,52 @@ describe('数据库损坏恢复', () => {
   });
 });
 
+describe('试卷 source 唯一冲突', () => {
+  it('同 source 已有另一个 id 时复用已有行，不抛 UNIQUE 约束错误', async () => {
+    const ctx = getDb();
+    const { shards } = verifyContentPackDirectory(STARTER_DIR);
+    const all = shards.flat().slice(0, 2);
+    if (all.length !== 2) throw new Error('starter 题目不足');
+    const packDir = path.join(tmpDir, 'paper-conflict-pack');
+    const manifest = writePack(packDir, [all], { packId: 'paper-conflict-pack' });
+    manifest.papers = [
+      {
+        id: 'fenbi-xingce-999999',
+        source: '冲突验证卷',
+        year: 2026,
+        region: '国考',
+        examType: '国考',
+        variant: '测试',
+        difficulty: 3,
+        questionCount: all.length,
+        chapters: [{ name: '政治理论', questionCount: all.length }],
+        pdfFile: null,
+        questionIds: all.map((dto) => dto.externalId ?? '')
+      }
+    ];
+    writeFileSync(path.join(packDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+
+    // 模拟旧版包/源题库已用另一个 db id 入库了同一 source。
+    const now = Date.now();
+    ctx.raw
+      .prepare('INSERT INTO papers (id, source, created_at, updated_at) VALUES (?, ?, ?, ?)')
+      .run('legacy-paper', '冲突验证卷', now, now);
+
+    const result = await importContentPackFromDirectory(ctx, packDir, { source: 'directory' });
+    expect(result.failures).toEqual([]);
+    expect(result.imported).toBe(2);
+
+    const rows = ctx.raw
+      .prepare('SELECT id, source FROM papers WHERE source = ?')
+      .all('冲突验证卷') as Array<{ id: string; source: string }>;
+    expect(rows).toEqual([{ id: 'legacy-paper', source: '冲突验证卷' }]);
+    const linked = ctx.raw
+      .prepare('SELECT COUNT(*) AS c FROM paper_questions WHERE paper_id = ?')
+      .get('legacy-paper') as { c: number };
+    expect(linked.c).toBe(2);
+  });
+});
+
 describe('恢复完成后文件系统状态', () => {
   it('隔离文件仍存在且新库可读（不删除旧库）', async () => {
     const dbPath = process.env['GONGKAO_DB_PATH'];

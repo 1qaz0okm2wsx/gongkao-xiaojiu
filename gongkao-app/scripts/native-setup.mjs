@@ -17,9 +17,9 @@
  */
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createHash } from 'node:crypto';
 
 const args = new Set(process.argv.slice(2));
 const onlyNode = args.has('--node');
@@ -38,14 +38,51 @@ const tmpRoot = join(root, '.cache', 'tmp');
 const log = (msg) => console.log(`[native] ${msg}`);
 const warn = (msg) => console.warn(`[native] 警告：${msg}`);
 
-function sha256(file) {
-  return createHash('sha256').update(readFileSync(file)).digest('hex');
-}
-
 /** 在子进程里试加载：避免本进程加载后把 .node 文件锁住（Windows 下随后无法覆盖） */
 function isLoadableInNode(file) {
   if (!existsSync(file)) return false;
   const res = spawnSync(process.execPath, ['-e', 'require(process.argv[1])', file], { encoding: 'utf8' });
+  return res.status === 0;
+}
+
+/**
+ * 用项目实际的 Electron 二进制（ELECTRON_RUN_AS_NODE 模式，无 GUI）加载并创建内存数据库。
+ * 仅靠“Node 加载失败 + 哈希不同”无法排除旧 Electron ABI / 错误架构 / 损坏文件。
+ */
+function isLoadableInElectron() {
+  if (!existsSync(defaultBin)) return false;
+  let electronPath;
+  try {
+    const require = createRequire(import.meta.url);
+    electronPath = require('electron');
+  } catch (error) {
+    warn(`无法定位 Electron 可执行文件：${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
+  const probe = [
+    'try {',
+    `  const Database = require(${JSON.stringify(bsDir)});`,
+    "  const db = new Database(':memory:');",
+    "  db.exec('CREATE TABLE t (x INTEGER)');",
+    '  db.close();',
+    '} catch (error) {',
+    '  console.error(error && error.stack ? error.stack : String(error));',
+    '  process.exit(1);',
+    '}'
+  ].join('\n');
+  const res = spawnSync(electronPath, ['-e', probe], {
+    encoding: 'utf8',
+    timeout: 30_000,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+  });
+  if (res.status !== 0) {
+    const detail = `${res.stdout ?? ''}\n${res.stderr ?? ''}`
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .slice(-3)
+      .join(' | ');
+    warn(`Electron ABI 加载失败${detail === '' ? '' : `：${detail}`}`);
+  }
   return res.status === 0;
 }
 
@@ -119,8 +156,8 @@ if (onlyNode && !onlyElectron) process.exit(0);
 // 2) 默认位置 = Electron ABI（开发运行 / 打包用）
 try {
   const electronVersion = JSON.parse(readFileSync(join(root, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
-  if (existsSync(defaultBin) && existsSync(nodeBin) && sha256(defaultBin) !== sha256(nodeBin) && !isLoadableInNode(defaultBin)) {
-    log(`Electron ${electronVersion} 二进制已就位`);
+  if (existsSync(defaultBin) && isLoadableInElectron()) {
+    log(`Electron ${electronVersion} 二进制已就位（已实际加载验证）`);
   } else {
     downloadPrebuild('electron', electronVersion, defaultBin);
   }

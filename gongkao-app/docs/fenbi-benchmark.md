@@ -1,5 +1,7 @@
 # 粉笔题库网页版对标分析（2026-11-27 实录）
 
+> **2026-12-02 现状注记**：本文是 2026-11-27 的对标快照，正文里的「共 36 套」「765 套 / 89,313 题位」是当时口径。当前行测 `catalog.json` 为 **7,474 套 / 887,538 题位**（含 6,706 套模拟卷），申论 **1,652 套 / 5,987 题位**；首页专项练习已改为固定 6/5 模块 + 多级考点树，题库管理入口已移除。最新口径见 `docs/2026-12-02-变更与文档冲突.md`。
+
 > 调研方式：Windows UI Automation（`tools/uia-act.ps1` + `tools/uia-select-tab.ps1`）读取用户**已打开、已登录**的 Edge。
 > 全程：未关闭/未重启/未新开 Edge，未动鼠标键盘，点击全走 UIA InvokePattern（无障碍默认动作），离开时每页都原样退回。
 > 素材：`tools/shots/fenbi-home.png` / `fenbi-papers.png` / `fenbi-report.png` / `fenbi-wrongbook.png` + 对应 `*-tree.txt` 完整无障碍树。

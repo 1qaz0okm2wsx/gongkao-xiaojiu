@@ -28,6 +28,7 @@ import {
   type QuestionRow
 } from '@main/db/schema';
 import { computeDtoFingerprint, computeFingerprint } from './fingerprint';
+import { rememberDeletedQuestions } from './deletedQuestionsService';
 import { hasAnswerValue, summarizeStem } from '@shared/text';
 import { deleteNoteFts } from '@main/db/client';
 import { deleteHighlightsForQuestions } from './essayService';
@@ -181,6 +182,49 @@ export function buildListFilters(filters: ListQuestionsReq['filters']): { whereS
     clauses.push(
       'EXISTS (SELECT 1 FROM question_latest_outcome qlo WHERE qlo.question_id = q.id AND qlo.is_correct = 0)'
     );
+  }
+  // 错题本 / 收藏 / 笔记页的「录入时间」筛选：按各自最新事件时间过滤
+  if (filters.knowledgeKind !== undefined) {
+    if (filters.knowledgeKind === 'wrong') {
+      if (filters.activitySinceMs !== undefined) {
+        clauses.push(
+          'EXISTS (SELECT 1 FROM question_latest_outcome qlo WHERE qlo.question_id = q.id AND qlo.is_correct = 0 AND qlo.answered_at >= ?)'
+        );
+        params.push(filters.activitySinceMs);
+      }
+      if (filters.activityUntilMs !== undefined) {
+        clauses.push(
+          'EXISTS (SELECT 1 FROM question_latest_outcome qlo WHERE qlo.question_id = q.id AND qlo.is_correct = 0 AND qlo.answered_at <= ?)'
+        );
+        params.push(filters.activityUntilMs);
+      }
+    } else if (filters.knowledgeKind === 'favorite') {
+      if (filters.activitySinceMs !== undefined) {
+        clauses.push(
+          'EXISTS (SELECT 1 FROM question_latest_flags qf WHERE qf.question_id = q.id AND qf.marked_favorite = 1 AND qf.favorite_at >= ?)'
+        );
+        params.push(filters.activitySinceMs);
+      }
+      if (filters.activityUntilMs !== undefined) {
+        clauses.push(
+          'EXISTS (SELECT 1 FROM question_latest_flags qf WHERE qf.question_id = q.id AND qf.marked_favorite = 1 AND qf.favorite_at <= ?)'
+        );
+        params.push(filters.activityUntilMs);
+      }
+    } else {
+      if (filters.activitySinceMs !== undefined) {
+        clauses.push(
+          "EXISTS (SELECT 1 FROM notes n WHERE n.target_type = 'question' AND n.target_id = q.id AND n.updated_at >= ?)"
+        );
+        params.push(filters.activitySinceMs);
+      }
+      if (filters.activityUntilMs !== undefined) {
+        clauses.push(
+          "EXISTS (SELECT 1 FROM notes n WHERE n.target_type = 'question' AND n.target_id = q.id AND n.updated_at <= ?)"
+        );
+        params.push(filters.activityUntilMs);
+      }
+    }
   }
   return { whereSql: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }
@@ -526,7 +570,9 @@ export function deleteQuestions(ctx: DbContext, ids: string[]): number {
     ctx.raw,
     `SELECT DISTINCT p.source AS source
      FROM paper_questions pq JOIN papers p ON p.id = pq.paper_id
-     WHERE pq.question_id IN (${placeholdersForCheck})`,
+     WHERE pq.question_id IN (${placeholdersForCheck})
+       AND p.id NOT LIKE 'fenbi-compose-%'
+       AND p.source NOT LIKE '智能组卷%'`,
     [...ids]
   );
   if (linkedPapers.length > 0) {
@@ -559,6 +605,14 @@ export function deleteQuestions(ctx: DbContext, ids: string[]): number {
     deleteHighlightsForQuestions(ctx, ids);
     // 1c) 「每题最近一次作答」物化表无外键，显式清理死题行
     dropLatestOutcomes(ctx, ids);
+    // 1d) 记录软墓碑：内容包/源题库重新导入时不得把用户明确删除的题带回来。
+    const deletedRows = queryAll<{ externalId: string | null; fingerprint: string }>(
+      ctx.raw,
+      `SELECT external_id AS externalId, fingerprint FROM questions
+       WHERE id IN (${placeholders})`,
+      ids
+    );
+    rememberDeletedQuestions(ctx, deletedRows);
     // 2) 删除题目本体（先删以触发外键级联清理作答记录，后续计数重算才准确）
     deleted = ctx.orm.delete(questions).where(inArray(questions.id, ids)).run().changes;
 
@@ -730,7 +784,11 @@ export function mergeDuplicates(ctx: DbContext, keepId: string, removeIds: strin
           markedFavorite: conflict.markedFavorite || record.markedFavorite,
           redoCount: Math.max(conflict.redoCount, record.redoCount),
           lastRedoAt,
-          answeredAt: source.answeredAt
+          answeredAt: source.answeredAt,
+          gradedAt:
+            source.gradedAt !== null && other.gradedAt !== null
+              ? Math.max(source.gradedAt, other.gradedAt)
+              : (source.gradedAt ?? other.gradedAt ?? (source.isCorrect !== null ? Date.now() : null))
         })
         .where(eq(answerRecords.id, conflict.id))
         .run();

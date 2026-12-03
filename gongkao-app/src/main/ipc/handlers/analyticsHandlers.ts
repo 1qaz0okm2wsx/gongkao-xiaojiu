@@ -24,8 +24,11 @@ import {
 } from '@main/services/drillService';
 import { startSession } from '@main/services/sessionService';
 import { getStudyGoal, moduleGoalGaps, saveStudyGoal, scoreTrend } from '@main/services/goalService';
+import { scoreSession } from '@main/services/scoring';
 import { applyAlignments, scanBankAlignments, taxonomyByModule } from '@main/services/taxonomyService';
 import { getDb } from '@main/db/client';
+import { scheduleUserDataExport } from '@main/services/userDataService';
+import { setWrongBookOverride } from '@main/services/wrongBookService';
 import { questions } from '@main/db/schema';
 
 type Handler<K extends keyof IpcContract> = (
@@ -52,6 +55,13 @@ export const analyticsHandlers: Partial<{
     return { rows: subModuleCatalog(getDb()) };
   },
 
+  'wrongbook:setOverride': (payload) => {
+    const ctx = getDb();
+    setWrongBookOverride(ctx, payload.questionId, payload.state);
+    scheduleUserDataExport(ctx, 1500, { collections: ['wrong-book-overrides'] });
+    return { ok: true };
+  },
+
   'analytics:knowledgeCounts': (payload) => {
     return {
       rows: knowledgeCounts(getDb(), payload.kind, {
@@ -64,6 +74,12 @@ export const analyticsHandlers: Partial<{
 
   'analytics:scoreDistribution': (payload) => {
     return scoreDistribution(getDb(), payload.sessionId);
+  },
+
+  'analytics:sessionScore': (payload) => {
+    const score = scoreSession(getDb(), payload.sessionId);
+    if (score === null) throw new Error('会话不存在或没有题目');
+    return score;
   },
 
   'analytics:radar': (payload) => {
@@ -88,7 +104,10 @@ export const analyticsHandlers: Partial<{
   },
 
   'goals:set': (payload) => {
-    return { goal: saveStudyGoal(getDb(), payload) };
+    const ctx = getDb();
+    const goal = saveStudyGoal(ctx, payload);
+    scheduleUserDataExport(ctx, 1500, { collections: ['goals'] });
+    return { goal };
   },
 
   'taxonomy:alignSuggestions': () => {
@@ -116,6 +135,7 @@ export const analyticsHandlers: Partial<{
         console.warn(`[drill] AI 降级：${result.message ?? 'unknown'}`);
       }
       // 降级原因并入 warnings，UI 可透出
+      scheduleUserDataExport(getDb(), 1500, { collections: ['drills'] });
       const warnings =
         result.message !== null ? [...result.warnings, result.message] : result.warnings;
       return { drill: result.drill, warnings };
@@ -127,6 +147,7 @@ export const analyticsHandlers: Partial<{
       useAi: false,
       answerScope: payload.answerScope
     });
+    scheduleUserDataExport(getDb(), 1500, { collections: ['drills'] });
     return { drill: rule.drill, warnings: rule.warnings };
   },
 
@@ -168,12 +189,16 @@ export const analyticsHandlers: Partial<{
   },
 
   'drill:updateStatus': (payload) => {
-    updateDrillStatus(getDb(), payload.id, payload.status);
+    const ctx = getDb();
+    updateDrillStatus(ctx, payload.id, payload.status);
+    scheduleUserDataExport(ctx, 1500, { collections: ['drills'] });
     return { ok: true };
   },
 
   'drill:delete': (payload) => {
-    deleteDrill(getDb(), payload.id);
+    const ctx = getDb();
+    deleteDrill(ctx, payload.id);
+    scheduleUserDataExport(ctx, 1500, { collections: ['drills'] });
     return { ok: true };
   },
 

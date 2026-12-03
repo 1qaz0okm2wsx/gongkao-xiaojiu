@@ -123,6 +123,7 @@ describe('暂停计时口径（sessionStore 单测）', () => {
         'q-1': {
           userAnswer: ['A'],
           submitted: true,
+          deferred: false,
           isCorrect: true,
           correctAnswer: ['A'],
           timeSpentSeconds: 120,
@@ -171,6 +172,92 @@ describe('暂停计时口径（sessionStore 单测）', () => {
     expect(finished?.totalTimeSeconds).toBe(120);
     expect(invokeMock).not.toHaveBeenCalled();
   });
+  it('延期判分修改答案后切题：把修改后的答案和 deferGrading 一起落库', async () => {
+    const s = useSessionStore;
+    const question = (id: string): never =>
+      ({
+        id,
+        type: 'multiple_choice',
+        stem: id,
+        options: { A: '甲', B: '乙', C: '丙' },
+        correctAnswer: ['A'],
+        explanation: '',
+        module: 'verbal',
+        subModule: '主旨概括',
+        difficulty: 2,
+        source: '',
+        year: 2025,
+        hasImages: false,
+        imageCount: 0,
+        cognitiveLevel: null,
+        material: null,
+        groupId: null,
+        fingerprint: `fp-${id}`,
+        tags: [],
+        createdAt: 0,
+        updatedAt: 0
+      }) as never;
+    s.setState({
+      sessionId: 's-deferred',
+      session: {
+        id: 's-deferred',
+        mode: 'paper',
+        title: '延期判分卷',
+        paperConfig: null,
+        startedAt: 0,
+        finishedAt: null,
+        totalQuestions: 2,
+        answeredCount: 1,
+        correctCount: 0,
+        totalTimeSeconds: 0,
+        durationSeconds: null,
+        studyMode: false,
+        gradingMode: 'deferred'
+      },
+      questions: [question('q1'), question('q2')],
+      index: 0,
+      perQuestion: {
+        q1: {
+          userAnswer: ['B', 'C'],
+          submitted: true,
+          deferred: true,
+          isCorrect: null,
+          correctAnswer: ['A'],
+          timeSpentSeconds: 5,
+          uncertain: false,
+          favorite: false,
+          errorReasonTag: null
+        },
+        q2: {
+          userAnswer: null,
+          submitted: false,
+          deferred: false,
+          isCorrect: null,
+          correctAnswer: ['A'],
+          timeSpentSeconds: 0,
+          uncertain: false,
+          favorite: false,
+          errorReasonTag: null
+        }
+      },
+      enteredAt: 0,
+      reviewMode: false,
+      paused: false
+    });
+    vi.mocked(invoke).mockClear();
+    await s.getState().setCurrentIndex(1);
+    const call = vi
+      .mocked(invoke)
+      .mock.calls.find(([channel]) => channel === 'session:saveAnswer');
+    expect(call).toBeDefined();
+    expect(call?.[1]).toMatchObject({
+      sessionId: 's-deferred',
+      questionId: 'q1',
+      userAnswer: ['B', 'C'],
+      deferGrading: true
+    });
+  });
+
   it('快速连续切题：index 立即前进，不因异步落盘回到旧题', () => {
     const s = useSessionStore;
     const makeQuestion = (id: string): never =>
@@ -290,6 +377,7 @@ describe('暂停计时口径（sessionStore 单测）', () => {
         'q-submit': {
           userAnswer: ['A'],
           submitted: false,
+          deferred: false,
           isCorrect: null,
           correctAnswer: null,
           timeSpentSeconds: 5,
@@ -354,7 +442,7 @@ describe('暂停计时口径（sessionStore 单测）', () => {
       questions: [question],
       perQuestion: {
         'q-draft': {
-          userAnswer: ['A'], submitted: false, isCorrect: null, correctAnswer: null,
+          userAnswer: ['A'], submitted: false, deferred: false, isCorrect: null, correctAnswer: null,
           timeSpentSeconds: 5, uncertain: false, favorite: false, errorReasonTag: null
         }
       },
@@ -372,6 +460,178 @@ describe('暂停计时口径（sessionStore 单测）', () => {
       | undefined;
     expect(favoriteCall?.[1].userAnswer).toBeNull();
     expect(favoriteCall?.[1].favoriteChanged).toBe(true);
+  });
+
+  it('延期判分题清空全部选项后切题，发送 clearAnswer 而不是让主进程保留旧答案', async () => {
+    const s = useSessionStore;
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockImplementation(async () => ({} as never));
+    const q1 = {
+      id: 'q-clear-1',
+      type: 'multiple_choice',
+      stem: '清空题',
+      options: { A: '甲', B: '乙' },
+      correctAnswer: ['A'],
+      explanation: '',
+      module: 'verbal',
+      subModule: '',
+      difficulty: 2,
+      source: '',
+      year: 2026,
+      hasImages: false,
+      imageCount: 0,
+      cognitiveLevel: null,
+      material: null,
+      groupId: null,
+      fingerprint: 'fp-clear-1',
+      tags: [],
+      createdAt: 0,
+      updatedAt: 0
+    } as never;
+    const q2 = {
+      ...(q1 as unknown as Record<string, unknown>),
+      id: 'q-clear-2',
+      fingerprint: 'fp-clear-2'
+    } as never;
+    s.setState({
+      sessionId: 's-clear',
+      session: {
+        id: 's-clear',
+        mode: 'paper',
+        title: '清空测试',
+        paperConfig: null,
+        startedAt: 0,
+        finishedAt: null,
+        totalQuestions: 2,
+        answeredCount: 1,
+        correctCount: 0,
+        totalTimeSeconds: 0,
+        durationSeconds: null,
+        studyMode: false,
+        gradingMode: 'deferred'
+      } as never,
+      questions: [q1, q2],
+      index: 0,
+      perQuestion: {
+        'q-clear-1': {
+          userAnswer: [],
+          submitted: true,
+          deferred: true,
+          isCorrect: null,
+          correctAnswer: ['A'],
+          timeSpentSeconds: 5,
+          uncertain: false,
+          favorite: false,
+          errorReasonTag: null
+        }
+      },
+      enteredAt: Date.now() - 2000,
+      reviewMode: false,
+      loading: false,
+      finished: null,
+      paused: false
+    });
+
+    await s.getState().setCurrentIndex(1);
+    const saveCall = vi
+      .mocked(invoke)
+      .mock.calls.find((call) => call[0] === 'session:saveAnswer') as
+      | [string, { userAnswer: unknown; clearAnswer?: boolean; deferGrading?: boolean }]
+      | undefined;
+    expect(saveCall?.[1].userAnswer).toEqual([]);
+    expect(saveCall?.[1].clearAnswer).toBe(true);
+    expect(saveCall?.[1].deferGrading).toBe(true);
+  });
+
+  it('收藏保存失败只回滚收藏字段，不覆盖请求期间的新答案', async () => {
+    const s = useSessionStore;
+    vi.mocked(invoke).mockReset();
+    let rejectSave: ((error: unknown) => void) | null = null;
+    vi.mocked(invoke).mockImplementationOnce(
+      (() =>
+        new Promise((_resolve, reject) => {
+          rejectSave = reject;
+        })) as never
+    );
+    const q = {
+      id: 'q-flag-rollback',
+      type: 'multiple_choice',
+      stem: '标记回滚题',
+      options: { A: '甲', B: '乙' },
+      correctAnswer: ['A'],
+      explanation: '',
+      module: 'verbal',
+      subModule: '',
+      difficulty: 2,
+      source: '',
+      year: 2026,
+      hasImages: false,
+      imageCount: 0,
+      cognitiveLevel: null,
+      material: null,
+      groupId: null,
+      fingerprint: 'fp-flag-rollback',
+      tags: [],
+      createdAt: 0,
+      updatedAt: 0
+    } as never;
+    s.setState({
+      sessionId: 's-flag-rollback',
+      session: {
+        id: 's-flag-rollback',
+        mode: 'paper',
+        title: '标记回滚测试',
+        paperConfig: null,
+        startedAt: 0,
+        finishedAt: null,
+        totalQuestions: 1,
+        answeredCount: 0,
+        correctCount: 0,
+        totalTimeSeconds: 0,
+        durationSeconds: null,
+        studyMode: false,
+        gradingMode: 'deferred'
+      } as never,
+      questions: [q],
+      index: 0,
+      perQuestion: {
+        'q-flag-rollback': {
+          userAnswer: ['A'],
+          submitted: false,
+          deferred: false,
+          isCorrect: null,
+          correctAnswer: ['A'],
+          timeSpentSeconds: 5,
+          uncertain: false,
+          favorite: false,
+          errorReasonTag: null
+        }
+      },
+      enteredAt: Date.now() - 2000,
+      reviewMode: false,
+      loading: false,
+      finished: null,
+      paused: false
+    });
+
+    const pending = s.getState().toggleFavorite();
+    s.setState((prev) => {
+      const current = prev.perQuestion['q-flag-rollback'];
+      if (current === undefined) return prev;
+      return {
+        perQuestion: {
+          ...prev.perQuestion,
+          'q-flag-rollback': { ...current, userAnswer: ['A', 'B'] }
+        }
+      };
+    });
+    expect(rejectSave).not.toBeNull();
+    (rejectSave as unknown as (error: unknown) => void)(new Error('收藏接口失败'));
+    await pending;
+
+    const per = s.getState().perQuestion['q-flag-rollback'];
+    expect(per?.userAnswer).toEqual(['A', 'B']);
+    expect(per?.favorite).toBe(false);
   });
 
 });

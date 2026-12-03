@@ -11,6 +11,16 @@
 !macro customInstall
   StrCpy $0 "--no-sandbox --disable-gpu --disable-breakpad"
 
+  ; 安装完成即创建桌面个人数据目录（不等到第一次做题）。
+  ; 应用启动时还会再检查一次；目录已存在时只补缺失子目录，不覆盖用户文件。
+  CreateDirectory "$DESKTOP\gongkao-xiaojiu"
+  CreateDirectory "$DESKTOP\gongkao-xiaojiu\行测"
+  CreateDirectory "$DESKTOP\gongkao-xiaojiu\申论"
+  CreateDirectory "$DESKTOP\gongkao-xiaojiu\错题"
+  CreateDirectory "$DESKTOP\gongkao-xiaojiu\收藏"
+  CreateDirectory "$DESKTOP\gongkao-xiaojiu\笔记"
+  CreateDirectory "$DESKTOP\gongkao-xiaojiu\练习历史"
+
   ; 桌面快捷方式（用户可能选择不创建）
   !ifndef DO_NOT_CREATE_DESKTOP_SHORTCUT
   ${ifNot} ${isNoDesktopShortcut}

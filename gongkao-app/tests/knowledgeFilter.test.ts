@@ -18,6 +18,7 @@ import { closeDb, getDb } from '@main/db/client';
 import { deleteQuestions, saveQuestion } from '@main/services/questionService';
 import { saveAnswer, startSession } from '@main/services/sessionService';
 import { knowledgeCounts } from '@main/services/analytics';
+import { setWrongBookOverride } from '@main/services/wrongBookService';
 
 let tmpDir: string;
 
@@ -89,6 +90,39 @@ describe('错题本口径开关与时间筛选（真实 SQLite）', () => {
     // 关闭自动移除：曾经错过 → 仍保留
     expect(wrongCount(knowledgeCounts(ctx, 'wrong', { wrongAutoRemove: false }))).toBe(1);
 
+    deleteQuestions(ctx, [q]);
+  });
+
+  it('逐题覆盖：答对后可选择保留或移出错题本', () => {
+    const ctx = getDb();
+    const q = mustSave(saveQuestion(ctx, choiceReq({ stem: '逐题覆盖：先错后对' })));
+    const s1 = startSession(ctx, { mode: 'sequential', title: '覆盖首错', questionIds: [q] });
+    saveAnswer(ctx, {
+      sessionId: s1.sessionId, questionId: q, userAnswer: 'B',
+      timeSpentSeconds: 10, markedUncertain: false, markedFavorite: false
+    });
+    const s2 = startSession(ctx, { mode: 'sequential', title: '覆盖订正', questionIds: [q] });
+    saveAnswer(ctx, {
+      sessionId: s2.sessionId, questionId: q, userAnswer: 'A',
+      timeSpentSeconds: 10, markedUncertain: false, markedFavorite: false
+    });
+    // 答对后默认自动移出
+    expect(wrongCount(knowledgeCounts(ctx, 'wrong'))).toBe(0);
+    // 选择保留：即使最近一次答对，仍在错题本
+    setWrongBookOverride(ctx, q, 'kept');
+    expect(wrongCount(knowledgeCounts(ctx, 'wrong'))).toBe(1);
+    expect(wrongCount(knowledgeCounts(ctx, 'wrong', { wrongAutoRemove: false }))).toBe(1);
+    // 选择移出：即使关闭自动移除，也不再出现
+    setWrongBookOverride(ctx, q, 'removed');
+    expect(wrongCount(knowledgeCounts(ctx, 'wrong'))).toBe(0);
+    expect(wrongCount(knowledgeCounts(ctx, 'wrong', { wrongAutoRemove: false }))).toBe(0);
+    // 再答错：覆盖自动失效，重新进错题本
+    const s3 = startSession(ctx, { mode: 'sequential', title: '覆盖再错', questionIds: [q] });
+    saveAnswer(ctx, {
+      sessionId: s3.sessionId, questionId: q, userAnswer: 'B',
+      timeSpentSeconds: 10, markedUncertain: false, markedFavorite: false
+    });
+    expect(wrongCount(knowledgeCounts(ctx, 'wrong'))).toBe(1);
     deleteQuestions(ctx, [q]);
   });
 

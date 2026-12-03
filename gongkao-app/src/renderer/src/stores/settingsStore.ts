@@ -5,7 +5,7 @@
 import { create } from 'zustand';
 import { invoke } from '@renderer/lib/ipc';
 import { KV_KEY_APPEARANCE } from '@shared/constants';
-import type { QuestionType } from '@shared/types';
+import { isSubjectiveQuestionType, type QuestionType } from '@shared/types';
 
 export type FontSize = 'sm' | 'md' | 'lg';
 export type ThemeMode = 'light' | 'dark';
@@ -99,5 +99,5 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
 
 /** 当前做题模式用到的工具：按类型判断是否进入“多题/材料分屏” */
 export function preferMultiView(type: QuestionType): boolean {
-  return type === 'essay' || type === 'subjective';
+  return isSubjectiveQuestionType(type);
 }
