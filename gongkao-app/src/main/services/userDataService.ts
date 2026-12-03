@@ -1433,12 +1433,19 @@ export function verifyUserDataCounts(
     essays: count('SELECT COUNT(*) AS c FROM essay_drafts'),
     stats: count('SELECT COUNT(*) AS c FROM stats_snapshots'),
     analyses: count('SELECT COUNT(*) AS c FROM ai_analyses'),
-    batches: count('SELECT COUNT(*) AS c FROM import_batches')
+    batches: count('SELECT COUNT(*) AS c FROM import_batches'),
+    // 与 exportAllUserData / collectUserDataCounts 保持同一口径：
+    // 漏掉这张表会让「关闭前校验」永远发现不了错题覆盖丢失。
+    wrongOverrides: count('SELECT COUNT(*) AS c FROM wrong_book_overrides')
   };
   const errors: string[] = [];
   for (const [key, value] of Object.entries(actual)) {
-    if ((manifestCounts[key] ?? -1) !== value) {
-      errors.push(`${key}: manifest=${String(manifestCounts[key] ?? '缺失')} db=${value}`);
+    const expected = manifestCounts[key];
+    // 升级兼容：旧版 manifest 没有 wrongOverrides 计数。实际为 0 时视为一致，
+    // 避免升级后第一次关闭因「缺失 vs 0」被误判为保存失败；实际 > 0 仍必须报错。
+    if (expected === undefined && key === 'wrongOverrides' && value === 0) continue;
+    if ((expected ?? -1) !== value) {
+      errors.push(`${key}: manifest=${String(expected ?? '缺失')} db=${value}`);
     }
   }
   return { ok: errors.length === 0, errors };

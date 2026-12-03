@@ -196,6 +196,28 @@ function composeTitle(config: IpcContract['paper:compose']['req'], count: number
   }
 }
 
+/**
+ * 严格题量校验：组卷预览（paper:compose）与真正开练（paper:composeAndStart）必须同口径。
+ * 旧实现只在开练时校验，预览会显示「共 130 题」，点开始却报题量不足。
+ */
+export function assertStrictComposeCount(
+  config: IpcContract['paper:compose']['req'],
+  result: { questionIds: string[]; meta: { warnings: string[] } }
+): void {
+  const strictCount = (config as { strictCount?: boolean }).strictCount === true;
+  if (!strictCount || config.mode !== 'module_balance') return;
+  const requested = Object.values(config.moduleCounts).reduce(
+    (sum, count) => sum + Math.max(0, Math.floor(Number(count) || 0)),
+    0
+  );
+  if (result.questionIds.length < requested) {
+    throw new Error(
+      `题量不足：需要 ${requested} 题，当前只能抽取 ${result.questionIds.length} 题。` +
+        (result.meta.warnings.length > 0 ? `原因：${result.meta.warnings.join('；')}` : '')
+    );
+  }
+}
+
 export const sessionHandlers: Partial<{
   [K in keyof IpcContract]: Handler<K>;
 }> = {
@@ -278,7 +300,10 @@ export const sessionHandlers: Partial<{
 
   'paper:compose': async (payload) => {
     if (shouldUseSourceCompose(payload)) {
-      return composeSourceQuestions(getDb(), payload, false);
+      const result = await composeSourceQuestions(getDb(), payload, false);
+      // 预览与开练同口径：题量不足时立即报错，不能先显示 130 再在开始时失败。
+      assertStrictComposeCount(payload, result);
+      return result;
     }
     return composePaper(buildComposeInput(payload));
   },
@@ -331,16 +356,7 @@ export const sessionHandlers: Partial<{
     }
     const strictCount = (config as { strictCount?: boolean }).strictCount === true;
     if (strictCount && config.mode === 'module_balance') {
-      const requested = Object.values(config.moduleCounts).reduce(
-        (sum, count) => sum + Math.max(0, Math.floor(Number(count) || 0)),
-        0
-      );
-      if (result.questionIds.length < requested) {
-        throw new Error(
-          `题量不足：需要 ${requested} 题，当前只能抽取 ${result.questionIds.length} 题。` +
-            (result.meta.warnings.length > 0 ? `原因：${result.meta.warnings.join('；')}` : '')
-        );
-      }
+      assertStrictComposeCount(config as IpcContract['paper:compose']['req'], result);
     }
     // 会话类型必须与组卷入口语义一致：
     // - 真题卷 → paper（历史「试卷」筛选、试卷完成次数/最高分）

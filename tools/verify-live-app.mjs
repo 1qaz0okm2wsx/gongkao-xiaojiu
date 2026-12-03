@@ -702,7 +702,7 @@ async function main() {
     });
 
     /* ---------- 3. 组卷 → 做题 → 交卷 ---------- */
-    const practiceState = { started: false, sessionHash: '', optionCount: 0 };
+    const practiceState = { started: false, sessionHash: '', optionCount: 0, wrongCount: 0 };
 
     await run('组卷：模块均衡 + 政治理论 5 题 + 开始练习', async () => {
       await clickNav('组卷练习');
@@ -894,10 +894,73 @@ async function main() {
       const match = text.match(/共\s*(\d+)\s*道/);
       assert(match !== null, '错题本未显示「共 N 道」统计');
       const wrongCount = Number.parseInt(match[1], 10);
+      practiceState.wrongCount = wrongCount;
       assert(wrongCount > 0, `刚才答错后错题数仍为 0（错题本共 ${wrongCount} 道）`);
       await page.getByRole('button', { name: /错题训练/ }).first().waitFor({ state: 'visible' });
       await shot('08-wrongbook.png');
       return `页签齐全；错题 ${wrongCount} 道，按题目卡片展示并提供「错题训练」`;
+    });
+
+    /* ---------- 5b. 错题训练答对 → 移出错题本确认（回归：弹窗曾永不出现） ---------- */
+    await run('错题训练：答对后弹出「是否移出错题本」并选择保留', async () => {
+      assert(practiceState.wrongCount > 0, '错题本为空，无法验证答对后的移出确认');
+      await page.getByRole('button', { name: /错题训练/ }).first().click();
+      await waitHashPrefix('#/practice/', 60_000);
+
+      const sessionId = (await page.evaluate(() => location.hash)).split('/').pop() ?? '';
+      const detail = await page.evaluate(
+        (id) => window.api.invoke('session:get', { id }),
+        sessionId
+      );
+      assert(detail.session?.paperConfig?.collectionKind === 'wrong', '错题训练会话缺少 collectionKind=wrong');
+
+      const question = detail.questions[0];
+      assert(question !== undefined, '错题训练会话没有题目');
+      const rawCorrect = question.correctAnswer;
+      const correctLetters = (Array.isArray(rawCorrect) ? rawCorrect : [String(rawCorrect)]).map(
+        (value) => String(value).toUpperCase()
+      );
+      const options = page.locator('ul.mt-4 li button');
+      await options.first().waitFor({ state: 'visible' });
+      for (const letter of correctLetters) {
+        const index = 'ABCD'.indexOf(letter);
+        assert(index >= 0, `正确答案不是 ABCD 选项：${correctLetters.join('/')}`);
+        await options.nth(index).click();
+      }
+      if (question.type === 'multiple_choice') {
+        await page.getByRole('button', { name: '确认答案（Enter）', exact: true }).click();
+      }
+
+      const dialog = page.getByRole('alertdialog');
+      await dialog.waitFor({ state: 'visible', timeout: WAIT_TIMEOUT });
+      const dialogText = await dialog.innerText();
+      assert(dialogText.includes('这道题已答对'), `弹窗标题不正确：${dialogText.slice(0, 120)}`);
+      assert(dialogText.includes('是否从错题本移出'), '弹窗没有询问是否移出错题本');
+      await dialog.getByRole('button', { name: '保留', exact: true }).click();
+      await dialog.waitFor({ state: 'detached', timeout: WAIT_TIMEOUT });
+      // 覆盖状态由 IPC 异步写入；等一拍再回到错题本，避免读到写入前的计数。
+      await page.waitForTimeout(800);
+
+      // 选择「保留」后错题应仍在错题本（逐题覆盖 kept），而不是被自动移除。
+      await page.evaluate(() => {
+        window.location.hash = '#/wrongbook';
+      });
+      await waitHash('#/wrongbook');
+      await waitText('我的错题');
+      await page.waitForTimeout(1200);
+      const afterText = await bodyText();
+      const countMatch = afterText.match(/共\s*(\d+)\s*道/);
+      const keptCounts = await page.evaluate(async () => {
+        const res = await window.api.invoke('analytics:knowledgeCounts', { kind: 'wrong' });
+        return (res.rows ?? []).reduce((sum, row) => sum + Number(row.count), 0);
+      });
+      assert(
+        countMatch !== null && Number.parseInt(countMatch[1], 10) === practiceState.wrongCount,
+        `选择保留后错题数变化：之前 ${practiceState.wrongCount}，现在 ${
+          countMatch?.[1] ?? '未找到'
+        }；knowledgeCounts=${keptCounts}；页面=${afterText.slice(0, 200).replace(/\n/g, ' ')}`
+      );
+      return `答对后弹出「是否从错题本移出」，选择保留后错题仍为 ${practiceState.wrongCount} 道`;
     });
 
     /* ---------- 6. 我的笔记：按题展示 → 3 秒自动保存 → 删除 ---------- */
@@ -1602,6 +1665,16 @@ async function main() {
       const text = await bodyText();
       assert(!text.includes('图片题'), '历年试卷仍显示「图片题」统计');
       assert(!text.includes('PDF 可用'), '历年试卷仍显示「PDF 可用」标记');
+      // 源目录已没有 PDF：overview 不能再报告可用，也不能保留悬空 pdfFile。
+      const sourceOverview = await page.evaluate(() => window.api.invoke('source:library', {}));
+      assert(
+        sourceOverview.papers.every((paper) => paper.pdfAvailable === false),
+        '源题库仍把不存在的 PDF 报告为可用'
+      );
+      assert(
+        sourceOverview.papers.every((paper) => paper.pdfFile === ''),
+        '源题库 catalog 仍保留悬空 pdfFile'
+      );
       await shot('20-image-filter.png');
       return `试卷 ${papers.papers.length} 套，名称来自源 JSON；图片题/PDF 标记未显示`;
     });
@@ -1639,6 +1712,10 @@ async function main() {
       assert(detail.questions.length === detail.paper.questionCount, `卷内题数 ${detail.questions.length} != ${detail.paper.questionCount}`);
       assert(detail.paper.chapters.length > 0, '试卷缺少章节结构');
       assert(detail.integrity.missing === 0, `试卷缺题 ${detail.integrity.missing}`);
+      assert(
+        detail.paper.pdfAvailable === false,
+        `没有原卷 PDF 的试卷仍报告 pdfAvailable=true（pdfFile=${String(detail.paper.pdfFile)}）`
+      );
       assert(
         detail.questions.every((q, index) => index === 0 || q.questionNumber >= detail.questions[index - 1].questionNumber),
         '卷内题目未按题号排序'

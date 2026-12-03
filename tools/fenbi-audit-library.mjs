@@ -112,7 +112,7 @@ lines.push('');
 lines.push('| 年份 | 卷别 | paperId | 题库文件 |');
 lines.push('| --- | --- | --- | --- |');
 for (const p of catalog.papers.filter((x) => x.group === '国考').sort((a, b) => a.year - b.year || a.variant.localeCompare(b.variant))) {
-  lines.push(`| ${p.year} | ${p.variant || '未分卷'} | ${p.paperId} | \`${p.folder}/${p.pdfFile}\` |`);
+  lines.push(`| ${p.year} | ${p.variant || '未分卷'} | ${p.paperId} | \`${p.folder}/${p.jsonFile ?? p.pdfFile}\` |`);
 }
 lines.push('');
 lines.push('## 各标签核对');
@@ -156,7 +156,7 @@ sharedLines.push('| --- | --- | --- | --- |');
 for (const [id, info] of sharedRows) {
   const paper = byId.get(id);
   sharedLines.push(
-    `| ${id} | ${info.name} | ${info.labels.join('、')} | \`${paper?.folder}/${paper?.pdfFile}\` |`
+    `| ${id} | ${info.name} | ${info.labels.join('、')} | \`${paper?.folder}/${paper?.jsonFile ?? paper?.pdfFile}\` |`
   );
 }
 writeFileSync(join(ROOT, '共享试卷说明.md'), sharedLines.join('\n') + '\n', 'utf8');

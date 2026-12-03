@@ -94,7 +94,8 @@ export const paperHandlers: Partial<{
     const missing = Math.max(0, summary.questionCount - linked);
     const fieldCheck = inspectPaperQuestionFields(ctx, payload.paperId);
     const detail: PaperDetail = {
-      paper: summary,
+      // 只在 PDF 真实存在时保留入口；源题库已不保留原卷 PDF，不能让界面显示一个必然失败的按钮。
+      paper: { ...summary, pdfAvailable: resolvePaperPdf(ctx, payload.paperId) !== null },
       questions,
       integrity: {
         expected: summary.questionCount,

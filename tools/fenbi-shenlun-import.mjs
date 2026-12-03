@@ -258,7 +258,7 @@ const skipped = [];
 for (const item of QUEUE) {
   if (LIMIT > 0 && papers.length >= LIMIT) break;
   const meta = catalogById.get(item.paperId) ?? item;
-  const pdfBase = String(meta.pdfFile ?? '').replace(/\.pdf$/i, '');
+  const pdfBase = String(meta.jsonFile ?? meta.pdfFile ?? '').replace(/\.(?:pdf|json)$/i, '');
   const fileBase = pdfBase !== ''
     ? safeSegment(pdfBase)
     : safeSegment(`${meta.rawName ?? meta.source ?? item.rawName ?? item.source}-${item.paperId}`);

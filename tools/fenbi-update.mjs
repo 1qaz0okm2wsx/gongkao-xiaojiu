@@ -806,6 +806,12 @@ try {
     if (pendingBySubject.xingce !== undefined) postprocessXingce(pendingBySubject.xingce.pending);
     if (pendingBySubject.shenlun !== undefined) postprocessShenlun(pendingBySubject.shenlun.data, pendingBySubject.shenlun.pending);
 
+    // 抓取/整理可能删除或新增文件：同步 catalog 的 jsonFile，并删掉指向不存在 PDF 的 pdfFile。
+    step('同步 catalog 文件字段');
+    runNode('catalog-sync', join(REPO, 'tools', 'sync-source-catalog.mjs'), ['--apply'], {
+      timeoutMs: 5 * 60_000
+    });
+
     if (!NO_VERIFY && !NO_PACK) {
       step('校验内容包');
       runNode('verify-content', join(REPO, 'tools', 'verify-content-pack.mjs'), [], { timeoutMs: 20 * 60_000 });

@@ -251,6 +251,19 @@ function restoreWindow(win: BrowserWindow | null): void {
   win.focus();
 }
 
+/** 关闭保存失败时把 errno / cause 一并展示，用户才能判断是磁盘满、权限还是数据损坏。 */
+function describeSaveError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const code = (error as NodeJS.ErrnoException).code;
+  const cause = (error as { cause?: unknown }).cause;
+  const parts = [error.message];
+  if (typeof code === 'string' && code !== '') parts.push(`错误码：${code}`);
+  if (cause !== undefined) {
+    parts.push(`底层原因：${cause instanceof Error ? cause.message : String(cause)}`);
+  }
+  return parts.join('；');
+}
+
 /**
  * 关闭前保存：先让渲染层 flush 防抖内容，最小化窗口，把个人数据导出到桌面
  * user-data 的 staging 目录并校验，再目录级切换；只有用户确认后才真正退出。
@@ -289,7 +302,9 @@ async function beginCloseSave(): Promise<void> {
     // 个人数据 JSON 已完整校验：记录缓存库路径，用户确认退出后删除缓存。
     // 只删 SQLite 缓存，不动桌面 gongkao-xiaojiu/user-data。
     cacheDbPathForPurge = getDb().dbPath;
-    closeInProgress = false;
+    // 注意：这里不能提前把 closeInProgress 置回 false。保存完成后的确认框还开着，
+    // 再点一次 X 会并发启动第二次保存并叠出第二个对话框（preventDefault 已生效，窗口关不掉）。
+    // 留在应用分支才解除；退出分支直接 isQuitting。
     // 自动化冒烟：无人值守时自动确认退出，便于验证「关闭后清理 SQLite 缓存」。
     if (process.env['GONGKAO_AUTO_EXIT'] === '1') {
       purgeCacheOnQuit = true;
@@ -314,6 +329,7 @@ async function beginCloseSave(): Promise<void> {
       app.quit();
     } else {
       purgeCacheOnQuit = false;
+      closeInProgress = false;
       restoreWindow(win);
     }
   } catch (error) {
@@ -324,7 +340,7 @@ async function beginCloseSave(): Promise<void> {
       type: 'error',
       title: '个人数据保存失败',
       message: '关闭前保存个人数据失败。',
-      detail: `${error instanceof Error ? error.message : String(error)}
+      detail: `${describeSaveError(error)}
 
 你可以重试保存；如果磁盘/桌面目录持续不可写，也可以选择「不保存直接退出」（本次未落盘的改动会丢失）。`,
       buttons: ['重试保存', '留在应用', '不保存直接退出'],

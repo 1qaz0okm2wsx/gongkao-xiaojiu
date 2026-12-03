@@ -3,8 +3,9 @@
  *
  * - 数据库文件位于 app.getPath('userData')（Windows: %APPDATA%/公考小究/）。
  * - 可用环境变量 GONGKAO_DB_PATH 覆盖（开发 / 测试用）。
- * - 首次启动执行内嵌 DDL 建表（幂等，CREATE TABLE IF NOT EXISTS）；
- *   若存在 drizzle-kit 生成的迁移目录则尝试走正式迁移，失败时回退内嵌 DDL。
+ * - 首次启动执行内嵌 DDL 建表（幂等，CREATE TABLE IF NOT EXISTS），
+ *   之后按 `user_version` 执行代码内的版本化迁移（MIGRATIONS）。
+ *   **运行期唯一真源是 BOOTSTRAP_DDL + MIGRATIONS；不再读取 drizzle-kit 迁移目录。**
  * - 尝试创建 FTS5 虚拟表用于笔记全文搜索；不支持时降级为 LIKE 查询。
  *
  * 注意：本文件只能在主进程 import（依赖 electron 与原生模块）。

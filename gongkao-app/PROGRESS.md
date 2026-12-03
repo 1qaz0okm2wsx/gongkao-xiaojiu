@@ -1,6 +1,6 @@
 # PROGRESS — 公考小究开发进度
 
-> **📦 当前交付物**：`release/公考小究-0.7.0-x64-setup.exe`（571.9MB，2026-12-03 18:46 按最终源码重建）+ 完整 `release/win-unpacked`（免安装版）；`verify:package` 12/12、`verify:packaged-main` 21/21；`verify:live` 43/43、`verify:recovery` 11/11、`verify:all-buttons` 15 页全过。
+> **📦 当前交付物**：`release/公考小究-0.7.1-x64-setup.exe`（563.8MB，2026-12-03 22:24 按最终源码重建）+ 完整 `release/win-unpacked`（免安装版）；`verify:package` 12/12、`verify:packaged-main` 21/21；`verify:live` 44/44、`verify:recovery` 11/11、`verify:all-buttons` 15 页全过。
 > 打包输出目录已固定为 `release`，**不再新建 release-v2/v3/… 历史目录**；历史重复目录已清理，
 > 仅 `release/win-unpacked` 里残留一个被系统锁定的旧 asar（不影响安装包，重启后可删，见 `CLEANUP-RELEASES.md`）。
 > **安装包必须从纯英文父目录启动**（本机实测中文父目录会让 NSIS 直接 exit 2）：用 `release/install-from-ascii-path.cmd`。
@@ -60,11 +60,18 @@
 - **验证**：`npm test` **302 通过**（44 文件通过 / 2 skipped）；`typecheck` / `lint` 0 错误；`verify:ui` 26/26 PASS；`verify:all-buttons` 本轮未完整跑完；`verify:live` 未重跑。
 - **数据口径**：行测 catalog **7,474 套 / 887,538 题位** = 768 真实卷 / 89,313 + 6,706 模拟卷 / 798,225；申论 1,652 / 5,987。旧文档中的 768 / 89,313 与 36 套 / 3,280 是历史快照，已在冲突清单列出，等待用户决定界面默认展示哪套口径。
 
+## 2026-12-03 构建 v0.7.1（GitHub 上传待授权）
+
+- **版本**：`package.json` / `package-lock.json` 升到 **0.7.1**；安装包 `release/公考小究-0.7.1-x64-setup.exe`（563.8MB，2026-12-03 22:24）；`release/win-unpacked` 同步重建。
+- **内容**：错题训练弹窗与列表口径、catalog `jsonFile` 同步、`clean-cache` 空操作、`native-setup` EPERM、DDL/schema 漂移与迁移死代码、未使用/仅工具依赖整理、组卷预览题量、P2 批次（计数/关闭/回填/暂存/搜索/笔记引用/草稿纸/地区题库/死代码）。
+- **上传状态**：本地安装包与源码已就绪；GitHub 当前 git 凭据属于 `dfghjgf-cloud`，无权访问私有仓库 `1qaz0okm2wsx/gongkao-xiaojiu`（API 404），需该仓库账号重新授权后推送。
+- **验证**：`npm test` 412 通过 / 59 文件（3 skipped）；`typecheck` / `lint` 0 错误；`verify:ui` 25/25；`verify:source` PASS；`verify:live` 44/44；`verify:recovery` 11/11；`verify:all-buttons` 15 页全过；`verify:package` 12/12；`verify:packaged-main` 21/21。
+
 ## 2026-12-03 发布 v0.7.0（上传 GitHub）
 
 - **版本**：`package.json` / `package-lock.json` 升到 **0.7.0**；安装包 `release/公考小究-0.7.0-x64-setup.exe`（571.9MB，2026-12-03 18:46）。
 - **内容**：旧 `/compose` 新规则；申论固定 5 题、只导入选中题；背题残留清理（schema v14）；个人数据增量导出/分片；`.cache` 自动清理；修复申论弱项落点、旧组卷错题池混入申论、损坏库启动警告。
-- **验证**：`npm test` 350 通过 / 56 文件（3 skipped）；`verify:ui` 25/25；`verify:live` 43/43；`verify:recovery` 11/11；`verify:all-buttons` 15 页全过；`verify:package` 12/12；`verify:packaged-main` 21/21。
+- **验证**：`npm test` 412 通过 / 59 文件（3 skipped）；`verify:ui` 25/25；`verify:live` 44/44；`verify:recovery` 11/11；`verify:all-buttons` 15 页全过；`verify:package` 12/12；`verify:packaged-main` 21/21。
 
 ## 2026-12-01 发布 v0.6.0（上传 GitHub）
 

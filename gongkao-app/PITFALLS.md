@@ -19,6 +19,18 @@
 - 读写必须共用同一个「形态定义」，读取侧对**历史/兼容形态**做宽松兼容；
 - 每个有 save/get 配对的领域都要有**往返测试**（写入 → 读回 → 逐字段比对）。
 **验证方式**：`tests/roundTripAudit.test.ts`（11 用例，覆盖题目/笔记/草稿/高亮/目标/作答/专题/批次/AI 配置）。
+**2026-12-03 真实案例（同一条链断了三处）**：错题训练答对后「是否移出错题本」弹窗永不出现。
+① `schemas.ts` 的 `sessionStartReqSchema` 没声明 `collectionKind`，Zod 默认 strip；
+② `sessionService.startSession` 确实把 `collectionKind` 写进 `paper_config`；
+③ `sessionRowToDomain` 读回时只还原 `mode/seed/config`，把 `collectionKind` 丢了。
+渲染层 `if (session?.paperConfig?.collectionKind !== 'wrong') return` 因此恒成立。
+**教训**：契约字段（Zod）、写库、读回三处必须同时覆盖；回归测试要直接断言 `getSession()` 的返回值，
+而不是只测 `startSession()` 写库成功。
+**同一天的第二例**：`question:list` 的 `wrongAutoRemove` 也没在 `questionFiltersSchema` 声明，
+渲染层明明传了「订正正确后自动移出」开关，Zod 照样 strip；再叠加 `wrongOnly` SQL 只看
+`question_latest_outcome`、忽略 `wrong_book_overrides`，导致错题训练选「保留」后列表仍显示 0 道。
+**规则**：新增任何从前端传到主进程的筛选字段，必须同时改 ① contract 类型 ② Zod schema ③ 服务端 SQL，
+并补一条「parse 后字段仍在」的断言。
 
 ### P2. 「仅浏览未作答」污染所有基于「最近一次作答」的统计
 **现象**：用户**重看一遍错题**（只浏览不重答），该题就从错题池消失；模块正确率、薄弱诊断随之失真。
@@ -90,9 +102,49 @@ cmd /c "set ELECTRON_RUN_AS_NODE=&& <你的命令>"
 **正确做法**：
 1. 正式打包只输出到 `release/`；不要再用 `.cache/package-out-*`。
 2. `npm run package` 会在打包前后自动执行 `node scripts/clean-cache.mjs --package-cache`。
-3. `verify:live` 默认在结束后删除 `.cache/live-verify`；排障时加 `--keep-data` 保留。
-4. 定期 `npm run cache:clean` 查看可释放空间，`npm run cache:clean:apply` 清理；`db-archive`、`pdf-userdata*` 默认保留。
-**验证方式**：清理后 `.cache` 从 27GB 降到约 2.9GB；`npm run cache:clean` 可重复执行不报错。
+3. `verify:live` 默认在结束后删除 `.cache/live-verify`；`verify-recovery` 开始前也会清空 `.cache/recovery-verify`，排障时加 `--keep` 保留。
+4. 定期 `npm run cache:clean` 查看可释放空间，`npm run cache:clean:apply` 清理；`db-archive` 默认保留（`--deep` 才删），爬虫队列与 electron/npm 工具链缓存始终保留。
+**验证方式**：清理后 `.cache` 从 27GB 降到约 1.5GB；`npm run cache:clean` 可重复执行不报错。
+**2026-12-03 复发记录（脚本空操作）**：`clean-cache.mjs` 虽然存在，但正则只写了 `^manual-run(?:-|$)`、`^smoke(?:-|$)`、`^audit-live`，真实目录却是 `manual-run2`、`smoke3`、`audit-fixed`、`eb-cache3`、`electron-cache`、`pdf-userdata-7`、`app-builder.exe.orig`，加上脚本只处理目录不处理根目录 100+ 个 `.log/.cjs/.mjs`，结果报告「0 项可释放」。
+**修复**：规则抽到 `scripts/cache-rules.mjs` 并由 `tests/cleanCache.test.ts` 把真实出现过的 40+ 个目录名钉死；匹配用前缀 + 可选数字后缀；根目录临时脚本/日志也纳入；未知的大目录只报告不误删。**教训**：清理脚本必须有单测，且测试用例要来自真实目录名，不能只测自己写的正则。
+
+### P10. catalog.json 的文件字段指向不存在的文件 → 可用性永远为 false
+**现象**：源题库 9,126 套卷的 `pdfFile` 全指向已被删除的 `.pdf`；`pdfAvailable` 永远 false，
+界面却仍显示「原卷 PDF」按钮，点开必然报错；`verify:source` 也无法区分「本来没有 PDF」和「PDF 丢了」。
+**根因**：`pdfFile` 同时被当成源 JSON 的基名（`pdfFile.replace('.pdf', '.json')`），所以不能简单删除；
+但删除 PDF 后没有同步 catalog，留下悬空路径。
+**正确做法**：
+- catalog 用 `jsonFile` 明确描述源 JSON（真实存在）；`pdfFile` 改为**可选**，只有 PDF 真实存在时才保留；
+- 运行时兼容旧 catalog（`jsonFile ?? pdfFile.replace(...)`），但 `pdfAvailable` 必须基于磁盘/内容包实际检查；
+- `npm run catalog:sync:apply` 幂等同步字段；`npm run verify:source` 对悬空 `pdfFile` 直接 FAIL；
+- 应用只在 `paper:detail` 返回 `pdfAvailable=true` 时显示「原卷 PDF」。
+**验证方式**：`npm run verify:source` 输出「PDF 字段无悬空路径」；`tests/sourceLibrary.test.ts` 断言无 PDF 时 `pdfAvailable=false` 且导入后 `papers.pdf_file IS NULL`。
+
+### P11. 运行期 DDL 与 schema.ts 双轨漂移；drizzle 迁移目录成了死代码
+**现象**：`schema.ts` 有 `questions_external_id_uq` / `questions_has_images_idx` / `questions_region_idx`，
+`BOOTSTRAP_DDL` 没有；`data_meta` 与 `wrong_book_overrides` 只在 DDL、schema.ts 没导出；
+`src/main/db/migrations/` 仍在仓库里，但运行期从不读取，内容还停留在十几版之前。
+**根因**：运行期真源是 `BOOTSTRAP_DDL + migrateColumns + migrateSchema`，而 schema.ts 只服务类型安全查询；
+两套定义靠人肉同步，没有任何门禁。
+**正确做法**：
+- schema.ts 补齐 `dataMeta` / `wrongBookOverrides` 与缺失索引；
+- 删除 stale 的 `src/main/db/migrations/`、`drizzle.config.ts` 与 `db:generate` / `db:migrate`，避免误以为迁移目录会生效；
+- 新增 `tests/schemaDrift.test.ts`：在真实 SQLite 上枚举 `sqlite_master`，要求 DDL 表与 schema 导出一一对应；
+- **不要把新增列索引写进 BOOTSTRAP_DDL 顶部**：老库先执行 DDL、后执行 `migrateColumns`，
+  在缺列的老表上建索引会直接让迁移失败（本次曾把 v3→最新迁移测试打挂）。新列索引必须放在对应版本迁移里。
+**验证方式**：`tests/schemaDrift.test.ts` + `tests/migration.test.ts` + `tests/dbRestore.test.ts` 全过。
+
+### P12. 未使用依赖拖累打包；但「零引用」要扫全仓（含 tools）
+**现象**：`sharp` / `pdfkit` / `turndown` / `marked` 在 src/shared/scripts 零引用，却留在 dependencies：
+- asar 里多出 sharp 的 18MB `libvips-42.dll`，且 `asarUnpack` 只列了 better-sqlite3；
+- `npmRebuild: true` 会尝试用 node-gyp 为 Electron ABI 重建 sharp，在没装 MSVC 的机器上打包失败。
+**但**：`tools/fenbi-answers-pdf.mjs` / `tools/fenbi-pdfkit-render.mjs` 通过 `requireApp` 使用 `pdfkit` + `sharp` 导出试卷 PDF——它们不是「全仓零引用」，不能直接删。
+**正确做法**：
+- `turndown` / `marked` 全仓确认零引用 → 连同 `@types/turndown` 删除；
+- `sharp` / `pdfkit` 从 dependencies 移到 **devDependencies**：不随安装包分发、不参与 Electron 重建，但 tools 仍可导出 PDF；
+- PDF 工具对 `sharp` 做可选加载：缺失/平台二进制不完整时退回原图（不缩放），导出流程不崩；
+- 以后若要引入原生依赖到运行时，必须同时配置 `asarUnpack` 并确认有 Electron 预编译包。
+**验证结果**：移除/降级后 asar 90.8MB → 75.0MB，安装包 571.9MB → 563.8MB；`verify:package` 12/12、`verify:packaged-main` 21/21。
 
 ---
 

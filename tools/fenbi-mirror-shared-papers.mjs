@@ -114,7 +114,7 @@ for (const label of labels) {
     }
 
     const canonicalDir = join(ROOT, paper.folder ?? '');
-    const canonicalBase = String(paper.pdfFile ?? '').replace(/\.pdf$/, '');
+    const canonicalBase = String(paper.jsonFile ?? paper.pdfFile ?? '').replace(/\.(?:pdf|json)$/i, '');
     const targetDir = join(ROOT, target.folder);
     mkdirSync(targetDir, { recursive: true });
 

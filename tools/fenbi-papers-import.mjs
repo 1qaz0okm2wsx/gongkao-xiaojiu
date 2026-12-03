@@ -287,7 +287,7 @@ if (nationalPapers.length === 0) {
 mkdirSync(PDF_DIR, { recursive: true });
 const payloads = [];
 for (const paper of nationalPapers) {
-  const base = String(paper.pdfFile ?? '').replace(/\.pdf$/, '');
+  const base = String(paper.jsonFile ?? paper.pdfFile ?? '').replace(/\.(?:pdf|json)$/i, '');
   const paperDir = join(LIBRARY, paper.folder ?? '');
   const bundle = readJson(join(paperDir, `${base}.json`));
   const payload = bundle.solutions;
@@ -300,10 +300,12 @@ for (const paper of nationalPapers) {
   }
   // 内容包内的 PDF 统一放到 .build/pdf/；源目录没有 PDF 时不影响题目/答案/解析打包，
   // 只在 manifest 中标记 pdfFile=null（桌面端会显示“无 PDF”，不会假装有文件）。
-  const pdfName = basename(String(paper.pdfFile));
-  const srcPdf = join(paperDir, String(paper.pdfFile));
-  const dstPdf = join(PDF_DIR, pdfName);
-  if (existsSync(srcPdf)) {
+  const pdfName = typeof paper.pdfFile === 'string' && paper.pdfFile !== ''
+    ? basename(paper.pdfFile)
+    : null;
+  const srcPdf = pdfName === null ? null : join(paperDir, pdfName);
+  const dstPdf = pdfName === null ? null : join(PDF_DIR, pdfName);
+  if (srcPdf !== null && dstPdf !== null && existsSync(srcPdf)) {
     if (!existsSync(dstPdf)) copyFileSync(srcPdf, dstPdf);
     paper.pdfFile = `pdf/${pdfName}`;
   } else {

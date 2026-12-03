@@ -13,6 +13,7 @@ import { CONTENT_REPO_CONFIG_FILE } from '@shared/constants';
 import { hasAnswerValue } from '@shared/text';
 import type { IpcContract } from '../contract';
 import { getDb, resolveDatabasePath } from '@main/db/client';
+import type { DbContext } from '@main/db/client';
 import { restoreDatabaseFromFile } from '@main/services/dbRestore';
 import {
   beginContentOperation,
@@ -54,6 +55,25 @@ type Handler<K extends keyof IpcContract> = (
   payload: IpcContract[K]['req'],
   event: IpcMainInvokeEvent
 ) => Promise<IpcContract[K]['res']> | IpcContract[K]['res'];
+
+/**
+ * 溯源回填可能在首次导入后逐题 UPDATE 近万行，同步跑会卡住状态查询。
+ * 放到下一轮事件循环执行；包级 app_kv 标记保证完成一次后不再重跑。
+ */
+let provenanceBackfillScheduled = false;
+function scheduleProvenanceBackfill(ctx: DbContext): void {
+  if (provenanceBackfillScheduled) return;
+  provenanceBackfillScheduled = true;
+  const timer = setTimeout(() => {
+    provenanceBackfillScheduled = false;
+    try {
+      ensureProvenanceBackfill(ctx);
+    } catch (error) {
+      console.warn('[content] provenance backfill 失败（下次状态查询会重试）:', error);
+    }
+  }, 50);
+  timer.unref?.();
+}
 
 /** content:progress 发送器：渲染进程已销毁时静默忽略，不中断主进程导入 */
 function contentProgressSender(event: IpcMainInvokeEvent): (progress: ContentProgress) => void {
@@ -330,8 +350,8 @@ export const contentHandlers: Partial<{
         const ctx = getDb();
         ctxForStatus = ctx;
         // 内置包正在后台导入时不要做全量溯源回填：它会同步读完全部分片，
-        // 把本来应该可点击的界面再次卡住。导入结束后的状态查询会补做。
-        if (!isBundledImportRunning()) ensureProvenanceBackfill(ctx);
+        // 把本来应该可点击的界面再次卡住。导入结束后异步补做，不阻塞本次 status 响应。
+        if (!isBundledImportRunning()) scheduleProvenanceBackfill(ctx);
         lastPack = getLastPackState(ctx);
       } catch (initError) {
         healthy = false;

@@ -81,6 +81,8 @@ export function SourceLibraryPage(): JSX.Element {
   const [region, setRegion] = useState<string>('全部');
   const [keyword, setKeyword] = useState('');
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  /** 列表分批渲染：7,474 套一次性铺开会明显卡顿；用户可继续「显示更多」 */
+  const [displayLimit, setDisplayLimit] = useState(300);
   const [busy, setBusy] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<SourceImportResult | null>(null);
@@ -125,6 +127,11 @@ export function SourceLibraryPage(): JSX.Element {
       return true;
     });
   }, [papers, group, region, keyword]);
+
+  // 换筛选条件时回到第一批，避免用户以为列表只剩几百套。
+  useEffect(() => {
+    setDisplayLimit(300);
+  }, [group, region, keyword]);
 
   // 筛选变化时把「当前筛选外」的选择清掉：否则用户切到别的分组后点导入，
   // 会静默导入当前列表里看不到的试卷。
@@ -564,7 +571,7 @@ export function SourceLibraryPage(): JSX.Element {
           )}
 
           <ul className="card divide-y divide-slate-100 overflow-hidden dark:divide-slate-700/60">
-            {visible.slice(0, 300).map((paper) => {
+            {visible.slice(0, displayLimit).map((paper) => {
               const meta = STATUS_META[statusOf(paper)];
               const importable =
                 (paper.status === 'available' || paper.status === 'partial') && paper.jsonAvailable;
@@ -608,10 +615,19 @@ export function SourceLibraryPage(): JSX.Element {
               );
             })}
           </ul>
-          {visible.length > 300 && (
-            <p className="text-center text-xs text-slate-400">
-              仅显示前 300 套；请用地区 / 分组 / 搜索缩小范围。
-            </p>
+          {visible.length > displayLimit && (
+            <div className="flex flex-col items-center gap-2 py-2">
+              <p className="text-xs text-slate-400">
+                已显示 {displayLimit} / {visible.length} 套；继续「显示更多」或缩小筛选范围。
+              </p>
+              <button
+                type="button"
+                className="btn-outline text-xs"
+                onClick={() => setDisplayLimit((limit) => limit + 300)}
+              >
+                显示更多（+300）
+              </button>
+            </div>
           )}
         </>
       )}

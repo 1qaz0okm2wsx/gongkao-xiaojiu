@@ -45,6 +45,12 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 // 先清掉上一次中断/异常留下的测试 Electron，避免桌面上残留「数据库恢复」窗口。
 killRecoveryElectron();
 
+// 上次被强杀时 finally 不会执行：开始新一次验证前先清空旧目录，避免永久残留数百 MB。
+if (!KEEP) {
+  rmSync(CACHE, { recursive: true, force: true });
+}
+mkdirSync(CACHE, { recursive: true });
+
 /* ---------------- 1. 生成测试内容包（仅测试用，不进入安装包） ---------------- */
 
 function buildStressPack() {

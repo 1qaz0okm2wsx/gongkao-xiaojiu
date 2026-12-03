@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import type {
   ComposeConfig,
+  KnowledgeKind,
   PageRes,
   PracticeSession,
   PracticeSessionSummary,
@@ -17,7 +18,7 @@ import type {
   SaveAnswerReq
 } from '@shared/types';
 import { MIN_COUNTDOWN_SECONDS } from '@shared/constants';
-import { COMPOSE_MODES } from '@shared/types';
+import { COMPOSE_MODES, KNOWLEDGE_KINDS } from '@shared/types';
 import type { DbContext } from '@main/db/client';
 import {
   answerRecords,
@@ -41,19 +42,35 @@ function isComposeMode(value: unknown): value is ComposeConfig['mode'] {
   );
 }
 
+function isKnowledgeKind(value: unknown): value is KnowledgeKind {
+  return (
+    typeof value === 'string' && (KNOWLEDGE_KINDS as readonly string[]).includes(value)
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function sessionRowToDomain(row: PracticeSessionRow): PracticeSession {
+  /** 数据库里的纸卷快照；旧数据可能是裸 ComposeConfig，新数据是 {mode,seed,config,collectionKind}。 */
+  const snapshot = isRecord(row.paperConfig) ? row.paperConfig : null;
+  const collectionKind = snapshot?.['collectionKind'];
   return {
     id: row.id,
     mode: row.mode,
     title: row.title,
     paperConfig:
-      row.paperConfig !== undefined && row.paperConfig !== null
+      snapshot !== null
         ? {
-            mode: isComposeMode(row.paperConfig['mode'])
-              ? row.paperConfig['mode']
+            mode: isComposeMode(snapshot['mode'])
+              ? snapshot['mode']
               : COMPOSE_MODES[0], // 旧数据/异常数据兜底
-            seed: typeof row.paperConfig['seed'] === 'number' ? row.paperConfig['seed'] : null,
-            config: row.paperConfig
+            seed: typeof snapshot['seed'] === 'number' ? snapshot['seed'] : null,
+            // 老快照没有 config 包装层，此时快照本身就是组卷参数。
+            config: isRecord(snapshot['config']) ? snapshot['config'] : snapshot,
+            // 错题训练答对后的「是否移出错题本」弹窗依赖该字段；漏还原会让弹窗永远不出现。
+            ...(isKnowledgeKind(collectionKind) ? { collectionKind } : {})
           }
         : null,
     startedAt: row.startedAt,

@@ -804,9 +804,14 @@ function persistPackPdfs(packRoot: string, manifest: ContentPackManifest): Map<s
   if (papers.length === 0) return result;
   if (isBundledPackRoot(packRoot)) {
     for (const paper of papers) {
-      if (typeof paper.pdfFile === 'string' && paper.pdfFile !== '') {
-        result.set(paper.id, paper.pdfFile.replace(/\\/g, '/'));
-      }
+      if (typeof paper.pdfFile !== 'string' || paper.pdfFile === '') continue;
+      const candidate = path.resolve(packRoot, paper.pdfFile);
+      const relative = path.relative(path.resolve(packRoot), candidate);
+      // 老内容包可能保留已删除 PDF 的路径：必须确认文件真实存在，
+      // 否则数据库会存进悬空 pdf_file，界面显示一个必然失败的「原卷 PDF」。
+      if (relative.startsWith('..') || path.isAbsolute(relative)) continue;
+      if (!existsSync(candidate) || !statSync(candidate).isFile()) continue;
+      result.set(paper.id, paper.pdfFile.replace(/\\/g, '/'));
     }
     return result;
   }

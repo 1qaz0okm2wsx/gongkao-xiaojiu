@@ -111,7 +111,8 @@
 | `chapters[]` | 章节：`name` / `questionCount` / `timeSeconds` / `presetScore` / `desc` |
 | `questionIds[]` | 卷面题号顺序对应的粉笔 questionId |
 | `folder` | 相对 `行测/` 的目录 |
-| `pdfFile` | 原卷 PDF 文件名（**当前文件不存在**，见第 8 节） |
+| `jsonFile` | 源 JSON 文件名（唯一权威文件字段；必须真实存在） |
+| `pdfFile` | 可选。只有原卷 PDF 真实存在时才保留；没有 PDF 时**必须删除该字段**，不能留悬空路径 |
 | `category` / `subCategory` / `categories[]` / `subCategories[]` | 粉笔分类标签 |
 | `recommended` | 是否属于「推荐」 |
 
@@ -125,7 +126,7 @@
 | --- | --- |
 | `materialCount` | 材料数 |
 | `chapters[]` | 通常为单个「申论」章节，无 presetScore |
-| `folder` / `pdfFile` | 目录与 PDF 文件名（当前 PDF 不存在） |
+| `folder` / `jsonFile` | 目录与源 JSON 文件名（`pdfFile` 仅在 PDF 真实存在时出现） |
 
 申论成绩按题干声明分值（如「（10分）」「（15分）」）折算为 100 分制。
 
@@ -189,7 +190,7 @@ node ../tools/fenbi-audit-library.mjs
 
 ```bash
 cd gongkao-app
-npm run verify:source    # 本地：catalog / JSON / 答案 / 解析 / PDF 现状
+npm run verify:source    # 本地：catalog / JSON / 答案 / 解析 / PDF 字段是否悬空
 npm run verify:content   # 两个内容包的 manifest / sha256 / 题量 / 题干唯一
 npm run verify:images    # 两个内容包的 data URI 图片可解码、无远程残留
 ```
@@ -204,7 +205,7 @@ npm run verify:images    # 两个内容包的 data URI 图片可解码、无远�
 
 ## 8. 已知缺口（不隐瞒）
 
-1. **当前没有 PDF**：行测 7,474/7,474、申论 1,652/1,652 的 `pdfFile` 指向的 PDF 文件不在源目录，也不在当前内容包内。应用界面已移除 PDF 标识；不要再用旧文档的「768 份 PDF / 1,652 份 PDF」说法。
+1. **当前没有 PDF**：行测 7,474 套、申论 1,652 套都已从 `catalog.json` 删除 `pdfFile`，改用 `jsonFile` 指向真实存在的源 JSON。PDF 只在导出/查看原卷时才需要；当前源目录与内容包都不携带 PDF，应用界面也不显示「原卷 PDF」按钮。若以后补齐 PDF，运行 `npm run catalog:sync:apply` 重新同步字段。不要再用旧文档的「768 份 PDF / 1,652 份 PDF」说法。
 2. **申论 21 个题位解析为空**：源 JSON 的 `solution` 与 `solutionAccessories` 都没有有效文本，集中在早期上海/国考/安徽/浙江/河南选调卷；清单见 `完整性核对.md`。
 3. **申论内容包有显式占位**：23 题参考答案、592 题解析为「（粉笔源数据未提供…）」占位文本。592 个解析占位中，21 题源数据完全为空、497 题只有参考答案没有解析、74 题有 HTML 版 `solution` 但当前导入脚本未带入；518 题不能从现有源数据补出解析，占位不是编造，也不会伪装成完整解析。详见 `完整性核对.md`。
 4. **目录文件数不等于套数**：共享标签硬链接、历史命名残留会让 JSON 文件数多于 catalog 套数；以 `catalog.json` 为准。

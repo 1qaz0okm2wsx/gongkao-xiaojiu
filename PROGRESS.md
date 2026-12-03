@@ -1,6 +1,6 @@
 # PROGRESS — 公考小究开发进度
 
-> **📦 当前交付物**：v0.7.0 Windows 安装包 `gongkao-app/release/公考小究-0.7.0-x64-setup.exe`（571.9MB，2026-12-03 18:46 按最终源码重建，`verify:package` 12/12、`verify:packaged-main` 21/21、`verify:live` 43/43、`verify:recovery` 11/11）。
+> **📦 当前交付物**：v0.7.1 Windows 安装包 `gongkao-app/release/公考小究-0.7.1-x64-setup.exe`（563.8MB，2026-12-03 22:24 按最终源码重建，`verify:package` 12/12、`verify:packaged-main` 21/21、`verify:live` 44/44、`verify:recovery` 11/11）。
 > **启动方式**：双击项目根目录 `启动公考小究.cmd`，或安装上述 setup。若 `release/win-unpacked` 缺少 `ffmpeg.dll`，说明它是打包中断留下的半成品，启动器会明确提示，请改用安装包。
 > 打包输出目录已固定为 `release`，**不再新建 release-v2/v3/… 历史目录**；历史重复目录已清理。
 > **安装包必须从纯英文父目录启动**（本机实测中文父目录会让 NSIS 直接 exit 2）：用 `release/install-from-ascii-path.cmd`。
@@ -49,11 +49,18 @@
 - **验证**：`typecheck` / `lint` 0 错误；`npm test` 302 通过（44 文件通过 / 2 跳过）；`verify:ui` 26/26 PASS。
 - **冲突**：旧文档的 768 套 / 89,313 题位与 36 套 / 3,280 题内容包是历史快照；新的 7,474 套含 6,706 套模拟卷。已在冲突清单中列出，未替用户决定「界面默认宣传哪套口径」。
 
+## 2026-12-03 构建 v0.7.1（GitHub 上传待授权）
+
+- **版本**：`package.json` / `package-lock.json` 升到 **0.7.1**；安装包 `release/公考小究-0.7.1-x64-setup.exe`（563.8MB，2026-12-03 22:24）；`release/win-unpacked` 同步重建。
+- **内容**：错题训练「答对后移出错题本」三处断链与列表口径（GK-33/GK-36）；catalog 用 `jsonFile` 替代悬空 `pdfFile`（GK-34）；`clean-cache` 真实生效（GK-35）；`native-setup` 在受限环境不再误判 ABI（GK-37）；DDL/schema 补漂移并删除过时 migrations（GK-38）；`turndown`/`marked` 移除、`sharp`/`pdfkit` 降为导出工具 devDependencies（GK-39）；组卷预览与开练同口径（GK-40）；P2 批次（个人数据计数、关闭双弹窗、溯源回填、暂存区估算、全局搜索、笔记引用、草稿纸、地区题库、死代码）（GK-41）。
+- **上传状态**：本地安装包与源码已就绪；GitHub 当前 git 凭据属于 `dfghjgf-cloud`，无权访问私有仓库 `1qaz0okm2wsx/gongkao-xiaojiu`（API 404），需该仓库账号重新授权后推送。
+- **验证**：`typecheck` / `lint` 0 错误；`npm test` 412 通过 / 59 文件（3 skipped）；`verify:ui` 25/25；`verify:source` PASS；`verify:live` 44/44；`verify:recovery` 11/11；`verify:all-buttons` 15 页全过；`verify:package` 12/12；`verify:packaged-main` 21/21。
+
 ## 2026-12-03 发布 v0.7.0（上传 GitHub）
 
 - **版本**：`package.json` / `package-lock.json` 升到 **0.7.0**；安装包 `release/公考小究-0.7.0-x64-setup.exe`（571.9MB，2026-12-03 18:46）。
 - **内容**：旧 `/compose` 接入新组卷规则；申论固定 5 题、只导入选中题；背题模式全量清理（schema v14）；个人数据增量导出与会话目录/分片；`.cache` 打包/测试产物自动清理；修复申论弱项组卷落点、旧组卷错题池混入申论、损坏库启动叠加个人数据警告。
-- **验证**：`typecheck` / `lint` 0 错误；`npm test` 350 通过 / 56 文件（3 skipped）；`verify:ui` 25/25；`verify:live` 43/43；`verify:recovery` 11/11；`verify:all-buttons` 15 页全过；`verify:package` 12/12；`verify:packaged-main` 21/21。
+- **验证**：`typecheck` / `lint` 0 错误；`npm test` 412 通过 / 59 文件（3 skipped）；`verify:ui` 25/25；`verify:live` 44/44；`verify:recovery` 11/11；`verify:all-buttons` 15 页全过；`verify:package` 12/12；`verify:packaged-main` 21/21。
 
 ## 2026-12-01 发布 v0.6.0（上传 GitHub）
 

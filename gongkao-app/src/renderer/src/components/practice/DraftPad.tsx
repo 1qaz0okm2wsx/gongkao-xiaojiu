@@ -227,7 +227,10 @@ export function DraftPad({ sessionId, onClose }: { sessionId: string; onClose: (
   // 卸载时强制保存（StrictMode 首次卸载发生在 loaded 之前，会安全跳过）
   useEffect(
     () => () => {
-      flushSave();
+      // 卸载后无法再把错误展示给用户；至少不能留下 unhandled rejection。
+      void flushSave().catch((error: unknown) => {
+        console.warn('[draft] 卸载前保存草稿纸失败:', error);
+      });
     },
     [flushSave]
   );
@@ -415,8 +418,11 @@ export function DraftPad({ sessionId, onClose }: { sessionId: string; onClose: (
   };
 
   const handleClose = (): void => {
-    flushSave();
-    onClose();
+    // 先等最后一笔真正落盘；失败时保留浮层，saveError 会显示原因，避免静默丢笔迹。
+    void flushSave().then(
+      () => onClose(),
+      () => undefined
+    );
   };
 
   return (

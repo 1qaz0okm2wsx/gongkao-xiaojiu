@@ -153,6 +153,36 @@ describe('地区源题库', () => {
     expect(overview.totalQuestionSlots).toBe(2);
     expect(overview.papers[0]?.status).toBe('available');
     expect(overview.papers[0]?.jsonAvailable).toBe(true);
+    // 旧 catalog 只有 pdfFile 且 PDF 不在磁盘：必须如实显示不可用，不能假装能打开。
+    expect(overview.papers[0]?.pdfAvailable).toBe(false);
+  });
+
+  it('catalog 用 jsonFile 描述源 JSON、没有 pdfFile：JSON 可读且 PDF 明确不可用', async () => {
+    const ctx = getDb();
+    const catalogFile = path.join(sourceRoot, 'catalog.json');
+    const catalog = JSON.parse(readFileSync(catalogFile, 'utf8')) as {
+      papers: Array<Record<string, unknown>>;
+    };
+    const paper = catalog.papers[0];
+    if (paper === undefined) throw new Error('测试 catalog 缺少 paper');
+    paper['jsonFile'] = '2026 测试 省考-900001.json';
+    delete paper['pdfFile'];
+    writeFileSync(catalogFile, JSON.stringify(catalog, null, 2), 'utf8');
+
+    setSourceRoot(ctx, sourceRoot);
+    const overview = getSourceLibraryOverview(ctx);
+    const row = overview.papers[0];
+    expect(row?.jsonAvailable).toBe(true);
+    expect(row?.pdfAvailable).toBe(false);
+    expect(row?.pdfFile).toBe('');
+
+    const result = await importSourcePapers(ctx, [PAPER_ID]);
+    expect(result.failedPapers).toBe(0);
+    const stored = ctx.raw
+      .prepare('SELECT pdf_file FROM papers WHERE id = ?')
+      .get(`fenbi-xingce-${PAPER_ID}`) as { pdf_file: string | null };
+    // 没有原卷 PDF 时数据库不能保存一个指向不存在文件的路径。
+    expect(stored.pdf_file).toBeNull();
   });
 
   it('概览缓存与轻量统计：列表不传章节明细，重复调用复用缓存', () => {

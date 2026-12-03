@@ -47,7 +47,11 @@ export function QuestionPreviewDialog({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      onClick={onClose}
+      onClick={(e) => {
+        // 预览弹窗可能嵌在笔记编辑器遮罩内：关闭预览时不能把外层也一起关掉。
+        e.stopPropagation();
+        onClose();
+      }}
     >
       <div
         className="max-h-[85vh] w-full max-w-2xl overflow-auto rounded-lg bg-white p-5 shadow-xl dark:bg-slate-800"

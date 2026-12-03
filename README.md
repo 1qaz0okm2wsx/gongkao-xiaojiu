@@ -4,7 +4,7 @@
 
 技术栈：**Electron + React 18 + TypeScript（strict: true, noUncheckedIndexedAccess）+ Zustand + SQLite（better-sqlite3 + Drizzle ORM）+ TailwindCSS + Recharts + TipTap**。所有 IPC 均有类型契约并在主进程用 Zod 做运行时校验；渲染进程零 Node API。
 
-当前版本：**v0.7.0**。
+当前版本：**v0.7.1**。
 
 > **启动桌面应用**：双击根目录 **`启动公考小究.cmd`**（或 `gongkao-app\release\启动公考小究.cmd`）。
 > 也可直接双击 `release\win-unpacked\公考小究.exe`：应用会从 exe 所在目录逐级向上查找 `历年试卷/题库`，能读到全部 7,474 套行测源卷。
@@ -15,7 +15,7 @@
 
 > 2026-12-02 的完整变更、数据口径与「不同文件说法不一致」清单见 **[gongkao-app/docs/2026-12-02-变更与文档冲突.md](gongkao-app/docs/2026-12-02-变更与文档冲突.md)**。冲突项没有替用户做决定，已逐条列出等待确认。
 >
-> **问题追踪**：所有未解决问题统一登记在 **[问题追踪.md](问题追踪.md)**；完美解决后移入 **[已完成问题.md](已完成问题.md)**。当前无未解决问题：`verify:live` 43/43、`verify:recovery` 11/11、`verify:all-buttons` 15 页全过，安装包与 UI 验证均已通过。
+> **问题追踪**：所有未解决问题统一登记在 **[问题追踪.md](问题追踪.md)**；完美解决后移入 **[已完成问题.md](已完成问题.md)**。当前无未解决问题：`verify:live` 44/44、`verify:recovery` 11/11、`verify:all-buttons` 15 页全过，安装包与 UI 验证均已通过。
 
 ## 2026-12-02 当前产品口径
 
@@ -102,7 +102,6 @@ npm run lint         # ESLint（no-explicit-any / ban-ts-comment 均为 error）
 npm run test         # Vitest 用例（含真实 SQLite 集成/性能回归）
 npm run build        # 打包渲染产物（out/）
 npm run cache:clean  # 查看 .cache 中可清理的打包/测试产物（cache:clean:apply 执行清理）
-npm run db:generate  # drizzle-kit 生成迁移（schema 变更后）
 npm run package      # 构建 + electron-builder 打 Windows NSIS 安装包
 ```
 

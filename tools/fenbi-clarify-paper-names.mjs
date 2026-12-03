@@ -27,7 +27,7 @@ for (const paper of catalog.papers) {
   if (paper.group === '国考') continue; // 国考已按卷别分目录，名称由真实 info.name 决定，不再处理
 
   const dir = join(ROOT, paper.folder ?? '');
-  const base = String(paper.pdfFile ?? '').replace(/\.pdf$/, '');
+  const base = String(paper.jsonFile ?? paper.pdfFile ?? '').replace(/\.(?:pdf|json)$/i, '');
   const jsonPath = join(dir, `${base}.json`);
   if (!existsSync(jsonPath)) throw new Error(`${paper.paperId}: 找不到 ${jsonPath}`);
 

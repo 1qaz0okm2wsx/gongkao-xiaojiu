@@ -13,7 +13,10 @@
   若之后再次遇到 asar 被 Defender / smartscreen 持有句柄导致覆盖失败，按下方「打包到临时目录再复制」处理。
 - 需要回放「打包后的真实运行」时，**只用固定目录 `.cache/package-out`**，复制回 `release` 后立即执行
   `npm run cache:clean:apply` 清理；**不要**再建 `package-out-final2`、`package-out-fixes3` 之类的新目录。
-  这类目录每个约 1.8GB，曾在 `.cache` 堆到 27GB（见 `PITFALLS.md` P9 / `已完成问题.md` GK-32）。
+  这类目录每个约 1.8GB，曾在 `.cache` 堆到 27GB（见 `PITFALLS.md` P9 / `已完成问题.md` GK-32、GK-35）。
+- 清理规则集中在 `scripts/cache-rules.mjs`（有 `tests/cleanCache.test.ts` 49 例单测），
+  `npm run cache:clean` 会报告所有可清理项；默认保留 `db-archive`、爬虫队列与 electron/npm 工具链缓存，
+  只有 `--deep` 才删除 `db-archive`。
 
 ## 以后打包（固定单一目录）
 

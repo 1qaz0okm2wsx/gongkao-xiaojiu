@@ -39,6 +39,38 @@ const MAX_STAGED = 3;
 /** 暂存区总字节预算：超过后按最旧淘汰，避免多份大文件同时常驻内存 */
 const MAX_STAGE_BYTES = 512 * 1024 * 1024;
 
+/**
+ * 估算 JSON rows 在 V8 里的实际占用。
+ *
+ * 源文件大小不等于内存：JS 字符串是 UTF-16（2 字节/字符），且 base64 图片在
+ * 题干/材料里会被完整保留。只按文件字节计预算，含大图题库会低估到一半以下。
+ * 这里逐字段累加字符串长度，不把 rows 再 JSON.stringify 一遍。
+ */
+function estimateRowsBytes(rows: readonly QuestionImportDto[]): number {
+  let bytes = 0;
+  for (const row of rows) {
+    bytes += 256; // 对象/数组头等固定开销的粗估
+    const fields = [row.stem, row.explanation, row.material, row.source, row.subModule];
+    for (const value of fields) {
+      if (typeof value === 'string') bytes += value.length * 2;
+    }
+    if (row.options !== null && row.options !== undefined) {
+      for (const value of Object.values(row.options)) {
+        if (typeof value === 'string') bytes += value.length * 2;
+      }
+    }
+    if (typeof row.correctAnswer === 'string') {
+      bytes += row.correctAnswer.length * 2;
+    } else if (Array.isArray(row.correctAnswer)) {
+      for (const value of row.correctAnswer) bytes += String(value).length * 2;
+    }
+    if (Array.isArray(row.tags)) {
+      for (const value of row.tags) bytes += String(value).length * 2;
+    }
+  }
+  return bytes;
+}
+
 const store = new Map<string, StagedImport>();
 let totalBytes = 0;
 
@@ -91,7 +123,8 @@ export function stageJsonRows(
     parseErrors,
     fileName,
     createdAt: Date.now(),
-    bytes: Math.max(0, bytes)
+    // 文件字节数与内存占用取较大值，避免含 base64 图片时低估 2 倍以上。
+    bytes: Math.max(0, bytes, estimateRowsBytes(rows))
   });
   return token;
 }

@@ -338,6 +338,39 @@ describe('集合开练排序（真实 SQLite）', () => {
     deleteQuestions(ctx, [ids.verbal, ids.quantitative, ids.judgment, corrected]);
   });
 });
+describe('集合开练来源（collectionKind）', () => {
+  it('错题集合开练写库后能读回 collectionKind，供答对后的移出确认弹窗使用', () => {
+    const ctx = getDb();
+    const q = mustSave(saveQuestion(ctx, choiceReq('verbal', '错题集合开练题')));
+    const started = startSession(ctx, {
+      mode: 'special_drill',
+      title: '错题练习',
+      questionIds: [q],
+      collectionKind: 'wrong'
+    });
+
+    const loaded = getSession(ctx, started.sessionId);
+    expect(loaded?.session.paperConfig?.collectionKind).toBe('wrong');
+    // 快照里的组卷参数仍完整保留（写库端把 mode/seed/config/collectionKind 放在同一层）
+    expect(loaded?.session.paperConfig?.config).toEqual({});
+
+    deleteSessions(ctx, [started.sessionId]);
+    deleteQuestions(ctx, [q]);
+  });
+
+  it('普通练习没有 collectionKind 时读回为空', () => {
+    const ctx = getDb();
+    const q = mustSave(saveQuestion(ctx, choiceReq('verbal', '普通练习无来源')));
+    const started = startSession(ctx, {
+      mode: 'sequential',
+      title: '普通练习',
+      questionIds: [q]
+    });
+    expect(getSession(ctx, started.sessionId)?.session.paperConfig).toBeNull();
+    deleteSessions(ctx, [started.sessionId]);
+    deleteQuestions(ctx, [q]);
+  });
+});
 describe('练习历史筛选（session:list kind / 时间）', () => {
   it('按全部/练习/试卷与开始时间过滤', () => {
     const ctx = getDb();

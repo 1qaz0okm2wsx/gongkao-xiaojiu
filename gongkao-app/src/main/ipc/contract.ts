@@ -113,6 +113,8 @@ export interface ListQuestionsReq extends PageReq {
     hasNote?: boolean | undefined;
     favoriteOnly?: boolean | undefined;
     wrongOnly?: boolean | undefined;
+    /** 错题列表口径：true（默认）=最近一次答对即移出；false=曾错即保留。必须与 analytics 同口径 */
+    wrongAutoRemove?: boolean | undefined;
     keyword?: string | undefined;
     /** 错题/收藏/笔记列表按「录入时间」过滤：按 kind 对应的最新事件时间 */
     knowledgeKind?: 'wrong' | 'favorite' | 'note' | undefined;

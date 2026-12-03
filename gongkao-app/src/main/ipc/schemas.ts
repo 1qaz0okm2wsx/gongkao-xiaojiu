@@ -72,6 +72,9 @@ const questionFiltersSchema = z.object({
   hasNote: z.boolean().optional(),
   favoriteOnly: z.boolean().optional(),
   wrongOnly: z.boolean().optional(),
+  // Zod 默认 strip 未声明字段：漏声明会让「订正正确后自动移出」开关静默失效，
+  // 也会让错题训练选择「保留」后列表仍按自动移出口径把题删掉。
+  wrongAutoRemove: z.boolean().optional(),
   keyword: z.string().max(200).optional(),
   knowledgeKind: z.enum(['wrong', 'favorite', 'note']).optional(),
   activitySinceMs: z.number().int().positive().max(4_000_000_000_000).optional(),
@@ -269,7 +272,10 @@ export const sessionStartReqSchema: z.ZodType<SessionStartReq> = z.object({
   durationSeconds: z.number().int().min(120).max(24 * 3600).optional(),
   paperConfig: composeConfigSchema.optional(),
   studyMode: z.boolean().optional(),
-  gradingMode: z.enum(['immediate', 'deferred']).optional()
+  gradingMode: z.enum(['immediate', 'deferred']).optional(),
+  // 集合开练来源（错题/收藏/笔记）。Zod object 默认 strip 未声明字段：
+  // 漏声明会让 collectionKind 静默消失，错题训练答对后不再询问是否移出错题本。
+  collectionKind: z.enum(KNOWLEDGE_KINDS).optional()
 });
 
 export const saveAnswerReqSchema: z.ZodType<SaveAnswerReq> = z.object({

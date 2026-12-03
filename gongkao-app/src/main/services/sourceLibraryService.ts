@@ -67,7 +67,17 @@ interface CatalogPaper {
   chapters: PaperChapter[];
   questionIds: Array<number | string>;
   folder: string;
-  pdfFile: string;
+  /**
+   * 源 JSON 文件名（相对 `folder`）。当前源题库布局的唯一文件字段。
+   * 兼容旧 catalog：旧数据没有 jsonFile，用 pdfFile 去掉 .pdf 推导。
+   */
+  jsonFile?: string | undefined;
+  /**
+   * 原卷 PDF 文件名。只有文件真实存在时才写入；缺失时**必须**从 catalog 删除，
+   * 不能留悬空路径——否则 pdfAvailable 永远 false，verify:source 也无法区分
+   * 「本来就没有 PDF」和「PDF 丢了」。
+   */
+  pdfFile?: string | undefined;
   category?: string | undefined;
   subCategory?: string | undefined;
   categories?: string[] | undefined;
@@ -290,13 +300,20 @@ function collectSourceFiles(root: string): Set<string> | null {
   }
 }
 
-function jsonPathOf(root: string, paper: CatalogPaper): string {
-  const base = String(paper.pdfFile).replace(/\.pdf$/i, '');
-  return sourcePaperPath(root, paper, `${base}.json`);
+function jsonFileNameOf(paper: CatalogPaper): string {
+  const declared = typeof paper.jsonFile === 'string' ? paper.jsonFile.trim() : '';
+  if (declared !== '') return declared;
+  // 旧 catalog 兼容：pdfFile 曾同时充当 JSON 基名。
+  return String(paper.pdfFile ?? '').replace(/\.pdf$/i, '.json');
 }
 
-function pdfPathOf(root: string, paper: CatalogPaper): string {
-  return sourcePaperPath(root, paper, String(paper.pdfFile));
+function jsonPathOf(root: string, paper: CatalogPaper): string {
+  return sourcePaperPath(root, paper, jsonFileNameOf(paper));
+}
+
+function pdfPathOf(root: string, paper: CatalogPaper): string | null {
+  const pdfFile = typeof paper.pdfFile === 'string' ? paper.pdfFile.trim() : '';
+  return pdfFile === '' ? null : sourcePaperPath(root, paper, pdfFile);
 }
 
 /* ============================== 源题库总览 ============================== */
@@ -403,7 +420,8 @@ export function getSourceLibraryOverview(ctx: DbContext): SourceLibraryOverview 
     const id = sourcePaperDbId(paper.paperId);
     const importedRow = imported.get(id) ?? imported.get(`source:${paper.source}`);
     const jsonAvailable = fileExists(jsonPathOf(root, paper));
-    const pdfAvailable = fileExists(pdfPathOf(root, paper));
+    const pdfPath = pdfPathOf(root, paper);
+    const pdfAvailable = pdfPath !== null && fileExists(pdfPath);
     const status = statusOf(paper, jsonAvailable, importedRow);
     const group = groups.get(paper.group) ?? { group: paper.group, total: 0, imported: 0 };
     group.total += 1;
@@ -424,7 +442,7 @@ export function getSourceLibraryOverview(ctx: DbContext): SourceLibraryOverview 
       // 列表/对话框不需要章节明细；试卷详情按需走 paper:detail，避免每次传输 5MB 章节描述。
       chapters: [],
       folder: '',
-      pdfFile: paper.pdfFile,
+      pdfFile: paper.pdfFile ?? '',
       jsonAvailable,
       pdfAvailable,
       imported: status === 'imported',
@@ -1217,7 +1235,9 @@ function upsertPaper(
   // 指向旧位置（resolvePaperPdf 也不再接受当前根之外的绝对路径）。
   const absolutePdf = pdfPathOf(root, paper);
   const relativePdf =
-    existsSync(absolutePdf) && !path.isAbsolute(paper.pdfFile)
+    absolutePdf !== null &&
+    existsSync(absolutePdf) &&
+    !path.isAbsolute(paper.pdfFile ?? '')
       ? path.relative(root, absolutePdf).replace(/\\/g, '/')
       : null;
   const linked = paper.questionIds
@@ -1329,7 +1349,7 @@ async function importOnePaper(
         },
     true,
     {
-      sourceFile: `source-library:${paper.folder}/${String(paper.pdfFile).replace(/\.pdf$/i, '')}.json`,
+      sourceFile: `source-library:${paper.folder}/${jsonFileNameOf(paper)}`,
       format: 'json'
     }
   );
@@ -2361,7 +2381,7 @@ export async function ensurePaperIntegrity(
   const missingSet = new Set(missing);
   const missingDtos = dtos.filter((dto) => missingSet.has(String(dto.externalId)));
   const summary = executeImport(ctx, missingDtos, 'skip', null, true, {
-    sourceFile: `source-library:${catalogPaper.folder}/${String(catalogPaper.pdfFile).replace(/\.pdf$/i, '')}.json`,
+    sourceFile: `source-library:${catalogPaper.folder}/${jsonFileNameOf(catalogPaper)}`,
     format: 'json'
   });
   if (summary.failed.length > 0) {
@@ -2434,9 +2454,11 @@ export function resolvePaperPdf(ctx: DbContext, paperId: string): string | null 
   const root = resolveSourceRoot(ctx);
   if (root !== null) {
     const catalogPaper = catalogPaperFor(ctx, paperId);
-    if (catalogPaper !== null && isSafeRelative(catalogPaper.pdfFile)) {
+    const catalogPdf =
+      typeof catalogPaper?.pdfFile === 'string' ? catalogPaper.pdfFile.trim() : '';
+    if (catalogPaper !== null && catalogPdf !== '' && isSafeRelative(catalogPdf)) {
       const candidate = pdfPathOf(root, catalogPaper);
-      if (within(root, candidate) && existsSync(candidate)) return candidate;
+      if (candidate !== null && within(root, candidate) && existsSync(candidate)) return candidate;
       // 旧库可能保存了绝对路径：只有它仍位于**当前**源题库目录内才接受，
       // 换根目录后不会再打开旧目录里的过期 PDF。
       const absolute = path.resolve(pdfFile);
@@ -2534,7 +2556,7 @@ export function listShenlunSourcePapers(ctx: DbContext): ContentPackPaper[] {
     difficulty: paper.difficulty,
     questionCount: paper.questionCount,
     chapters: Array.isArray(paper.chapters) ? paper.chapters : [],
-    pdfFile: paper.pdfFile,
+    pdfFile: paper.pdfFile ?? '',
     questionIds: paper.questionIds.map(String),
     ...(paper.category === undefined ? {} : { category: paper.category }),
     ...(paper.subCategory === undefined || paper.subCategory === '' ? {} : { subCategory: paper.subCategory }),
@@ -2902,7 +2924,7 @@ export async function importShenlunSourcePaper(
     if (problem !== null) throw new Error(`题目 ${String(dto.externalId)} 校验失败：${problem}`);
   }
   const summary = executeImport(ctx, dtos, 'skip', null, true, {
-    sourceFile: `source-library:${paper.folder}/${String(paper.pdfFile).replace(/\.pdf$/i, '')}.json`,
+    sourceFile: `source-library:${paper.folder}/${jsonFileNameOf(paper)}`,
     format: 'json'
   });
   if (summary.failed.length > 0) {
@@ -3393,7 +3415,7 @@ export async function composeSourceQuestions(
     try {
       const { dtos } = await buildPaperDtos(root, paper, assets, new Set(externalIds));
       const summary = executeImport(ctx, dtos, 'skip', null, true, {
-        sourceFile: `source-compose:${paper.folder}/${String(paper.pdfFile).replace(/\.pdf$/i, '')}.json`,
+        sourceFile: `source-compose:${paper.folder}/${jsonFileNameOf(paper)}`,
         format: 'json'
       });
       if (summary.failed.length > 0) {

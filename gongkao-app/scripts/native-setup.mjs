@@ -38,10 +38,37 @@ const tmpRoot = join(root, '.cache', 'tmp');
 const log = (msg) => console.log(`[native] ${msg}`);
 const warn = (msg) => console.warn(`[native] 警告：${msg}`);
 
-/** 在子进程里试加载：避免本进程加载后把 .node 文件锁住（Windows 下随后无法覆盖） */
+/**
+ * 判断二进制是否为当前 Node ABI。
+ *
+ * 旧实现只用子进程 `require` 探测；受限环境（沙箱/EDR）里 spawnSync 直接返回 EPERM，
+ * status 为 null 会被误判成“不可加载”，随后触发同样必然失败的下载，导致 npm test 退出码 1。
+ * 现在先读二进制里的 ABI 标记（node_register_module_v<ABI> / N-API），完全不依赖子进程；
+ * 只有标记无法判断时才退回子进程，并且把 spawn 本身的错误与“加载失败”区分开。
+ */
 function isLoadableInNode(file) {
-  if (!existsSync(file)) return false;
-  const res = spawnSync(process.execPath, ['-e', 'require(process.argv[1])', file], { encoding: 'utf8' });
+  if (!existsSync(file) || statSync(file).size === 0) return false;
+  try {
+    const binary = readFileSync(file);
+    if (binary.includes(Buffer.from(`node_register_module_v${process.versions.modules}`))) {
+      return true;
+    }
+    // N-API 插件与 ABI 无关，任何 Node 版本都能加载。
+    if (binary.includes(Buffer.from('napi_register_module_v1'))) return true;
+    // 明确带了别的 ABI 标记：就是 ABI 不匹配，不需要再 spawn 探测。
+    if (/node_register_module_v\d+/.test(binary.toString('latin1'))) return false;
+  } catch {
+    /* 读文件失败时退回子进程探测 */
+  }
+  // 标记不匹配：仍用子进程确认（例如自定义构建没有标准标记）。
+  const res = spawnSync(process.execPath, ['-e', 'require(process.argv[1])', file], {
+    encoding: 'utf8'
+  });
+  if (res.error !== undefined) {
+    // 沙箱禁止创建子进程：不能把它当成 ABI 不匹配，否则会去下载一个同样装不上的包。
+    warn(`无法启动探测子进程（${res.error.code ?? res.error.message}），按文件存在视为可用`);
+    return true;
+  }
   return res.status === 0;
 }
 

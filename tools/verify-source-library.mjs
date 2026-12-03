@@ -7,7 +7,7 @@
  *   - paperId / source 不重复；questionCount 与 questionIds.length 一致；
  *   - 每套卷的源 JSON 存在，且 solutions 数量与 questionCount 一致；
  *   - 行测每题有正确答案，行测 / 申论每题有解析（solution 或 solutionAccessories）；
- *   - 统计 PDF 现状（当前源目录不保留 PDF，仅作 INFO）。
+ *   - catalog 的 jsonFile 真实存在；pdfFile 只允许在 PDF 真实存在时保留（悬空即失败）。
  *
  * 内容包的 manifest/sha256/图片由 `npm run verify:content` 与 `npm run verify:images` 检查。
  *
@@ -71,15 +71,22 @@ function answerOf(solution) {
   return text(solution.answer) !== '';
 }
 
+function paperFolder(paper) {
+  return paper.folder ?? (paper.folderRegion ? join(paper.folderRegion, String(paper.year)) : '');
+}
+
 function paperJsonPath(root, paper) {
-  const folder = paper.folder ?? (paper.folderRegion ? join(paper.folderRegion, String(paper.year)) : '');
-  const fileName = String(paper.pdfFile ?? '').replace(/\.pdf$/i, '.json');
-  return join(root, folder, fileName);
+  const declared = typeof paper.jsonFile === 'string' ? paper.jsonFile.trim() : '';
+  const fileName =
+    declared !== ''
+      ? declared
+      : String(paper.pdfFile ?? '').replace(/\.pdf$/i, '.json');
+  return join(root, paperFolder(paper), fileName);
 }
 
 function paperPdfPath(root, paper) {
-  const folder = paper.folder ?? (paper.folderRegion ? join(paper.folderRegion, String(paper.year)) : '');
-  return join(root, folder, String(paper.pdfFile ?? ''));
+  const pdfFile = typeof paper.pdfFile === 'string' ? paper.pdfFile.trim() : '';
+  return pdfFile === '' ? null : join(root, paperFolder(paper), pdfFile);
 }
 
 for (const subject of SUBJECTS) {
@@ -102,7 +109,9 @@ for (const subject of SUBJECTS) {
   const questionSlots = new Map();
   let totalSlots = 0;
   let jsonMissing = 0;
+  let pdfDeclared = 0;
   let pdfMissing = 0;
+  const danglingPdfSamples = [];
   let solutionMismatch = 0;
   let missingAnswer = 0;
   let missingExplanation = 0;
@@ -127,7 +136,16 @@ for (const subject of SUBJECTS) {
       jsonMissing += 1;
       continue;
     }
-    if (!existsSync(paperPdfPath(root, paper))) pdfMissing += 1;
+    const pdfPath = paperPdfPath(root, paper);
+    if (pdfPath !== null) {
+      pdfDeclared += 1;
+      if (!existsSync(pdfPath)) {
+        pdfMissing += 1;
+        if (danglingPdfSamples.length < 5) {
+          danglingPdfSamples.push(`${paperFolder(paper)}/${paper.pdfFile}`);
+        }
+      }
+    }
     let data;
     try {
       data = JSON.parse(readFileSync(jsonFile, 'utf8').replace(/^﻿/, ''));
@@ -201,10 +219,19 @@ for (const subject of SUBJECTS) {
       0
     )} 个题位`
   );
-  info(
-    `[${subject.name}] PDF 现状`,
-    `${pdfMissing}/${papers.length} 套没有 PDF（当前源目录不保留 PDF；内容包也不再携带 PDF）`
-  );
+  if (pdfMissing > 0) {
+    fail(
+      `[${subject.name}] PDF 字段无悬空路径`,
+      `声明 ${pdfDeclared} 份，缺失 ${pdfMissing} 份：${danglingPdfSamples.join('；')}`
+    );
+  } else {
+    pass(
+      `[${subject.name}] PDF 字段无悬空路径`,
+      pdfDeclared === 0
+        ? '当前源目录不保留 PDF，catalog 中没有 pdfFile 字段'
+        : `声明 ${pdfDeclared} 份，全部存在`
+    );
+  }
 }
 
 console.log('');

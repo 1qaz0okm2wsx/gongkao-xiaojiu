@@ -31,7 +31,7 @@ for (const paper of catalog.papers) {
   if (paper.group !== '国考') continue;
 
   const oldDir = join(ROOT, paper.folder ?? '');
-  const oldBase = String(paper.pdfFile ?? '').replace(/\.pdf$/, '');
+  const oldBase = String(paper.jsonFile ?? paper.pdfFile ?? '').replace(/\.(?:pdf|json)$/i, '');
   const oldJson = join(oldDir, `${oldBase}.json`);
   const oldPdf = join(oldDir, `${oldBase}.pdf`);
 

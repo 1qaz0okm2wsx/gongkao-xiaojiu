@@ -33,6 +33,7 @@ import { hasAnswerValue, summarizeStem } from '@shared/text';
 import { deleteNoteFts } from '@main/db/client';
 import { deleteHighlightsForQuestions } from './essayService';
 import { dropLatestOutcomes, refreshLatestOutcome, setLatestFlag } from './latestOutcome';
+import { knowledgeWhereSql } from './analytics';
 import { normalizeChoiceAnswer } from './grade';
 import { countQuestionImages } from './imageStats';
 import { queryAll, queryOne, type SqlParam } from '@main/db/sql';
@@ -178,25 +179,35 @@ export function buildListFilters(filters: ListQuestionsReq['filters']): { whereS
     );
   }
   if (filters.wrongOnly === true) {
-    // 与错题本 / 知识树 / 组卷统一：最近一次作答仍错才算错题（已订正自动移出）。
+    // 与错题本 / 知识树 / 组卷统一：复用 analytics 的同一段 SQL。
+    // 必须带上 wrongAutoRemove 与逐题覆盖（kept/removed）：否则错题训练选择「保留」后，
+    // 列表仍按「最近一次答对即移出」把题删掉，和页面统计/知识树口径互相矛盾。
     clauses.push(
-      'EXISTS (SELECT 1 FROM question_latest_outcome qlo WHERE qlo.question_id = q.id AND qlo.is_correct = 0)'
+      knowledgeWhereSql('wrong', 'q', {
+        wrongAutoRemove: filters.wrongAutoRemove,
+        sinceMs: filters.activitySinceMs,
+        untilMs: filters.activityUntilMs
+      })
     );
   }
   // 错题本 / 收藏 / 笔记页的「录入时间」筛选：按各自最新事件时间过滤
   if (filters.knowledgeKind !== undefined) {
     if (filters.knowledgeKind === 'wrong') {
-      if (filters.activitySinceMs !== undefined) {
-        clauses.push(
-          'EXISTS (SELECT 1 FROM question_latest_outcome qlo WHERE qlo.question_id = q.id AND qlo.is_correct = 0 AND qlo.answered_at >= ?)'
-        );
-        params.push(filters.activitySinceMs);
-      }
-      if (filters.activityUntilMs !== undefined) {
-        clauses.push(
-          'EXISTS (SELECT 1 FROM question_latest_outcome qlo WHERE qlo.question_id = q.id AND qlo.is_correct = 0 AND qlo.answered_at <= ?)'
-        );
-        params.push(filters.activityUntilMs);
+      // wrongOnly 已经在上面用 knowledgeWhereSql 统一处理了时间与 kept/removed；
+      // 这里再叠一层「最近一次仍错」会把 kept 的题重新排除。
+      if (filters.wrongOnly !== true) {
+        if (filters.activitySinceMs !== undefined) {
+          clauses.push(
+            'EXISTS (SELECT 1 FROM question_latest_outcome qlo WHERE qlo.question_id = q.id AND qlo.is_correct = 0 AND qlo.answered_at >= ?)'
+          );
+          params.push(filters.activitySinceMs);
+        }
+        if (filters.activityUntilMs !== undefined) {
+          clauses.push(
+            'EXISTS (SELECT 1 FROM question_latest_outcome qlo WHERE qlo.question_id = q.id AND qlo.is_correct = 0 AND qlo.answered_at <= ?)'
+          );
+          params.push(filters.activityUntilMs);
+        }
       }
     } else if (filters.knowledgeKind === 'favorite') {
       if (filters.activitySinceMs !== undefined) {

@@ -16,7 +16,14 @@ import { fileURLToPath } from 'node:url';
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const requireApp = createRequire(join(REPO, 'gongkao-app', 'package.json'));
 const PDFDocument = requireApp('pdfkit');
-const sharp = requireApp('sharp');
+// sharp 只用于图片旋转/缩放；缺失时退回原图（图片会更大，但不影响导出）。
+// 安装：npm install --prefix gongkao-app --include=optional（sharp 需要平台预编译包）。
+let sharp = null;
+try {
+  sharp = requireApp('sharp');
+} catch (error) {
+  console.warn('[pdf] sharp 不可用，图片不缩放：', error instanceof Error ? error.message : String(error));
+}
 
 const LIBRARY = join(REPO, 'gongkao-app', '历年试卷', '题库', '行测');
 const OUT_ROOT = join(REPO, 'gongkao-app', '历年试卷', '题库答案及解析', '行测');
@@ -87,7 +94,9 @@ async function fetchImage(url, attempt = 1) {
       const isJpeg = raw.length > 3 && raw[0] === 0xff && raw[1] === 0xd8 && raw[2] === 0xff;
       const bytes = isJpeg
         ? raw
-        : await sharp(raw).rotate().resize({ width: 700, withoutEnlargement: true }).jpeg({ quality: 72 }).toBuffer();
+        : sharp === null
+          ? raw
+          : await sharp(raw).rotate().resize({ width: 700, withoutEnlargement: true }).jpeg({ quality: 72 }).toBuffer();
       return bytes;
     } catch {
       if (attempt < 3) {
@@ -263,7 +272,7 @@ const workers = Array.from({ length: CONCURRENCY }, async () => {
     const paper = papers[index];
     if (paper === undefined) return;
     try {
-      const base = String(paper.pdfFile ?? '').replace(/\.pdf$/, '');
+      const base = String(paper.jsonFile ?? paper.pdfFile ?? '').replace(/\.(?:pdf|json)$/i, '');
       const srcJson = join(LIBRARY, paper.folder ?? '', `${base}.json`);
       const outFile = join(OUT_ROOT, paper.folder ?? '', `${base}-答案与解析.pdf`);
       if (existsSync(outFile) && statSync(outFile).size > 20000) {
@@ -288,7 +297,7 @@ await Promise.all(workers);
 let linked = 0;
 if (ONLY === '') {
   for (const paper of catalog.papers) {
-    const base = String(paper.pdfFile ?? '').replace(/\.pdf$/, '');
+    const base = String(paper.jsonFile ?? paper.pdfFile ?? '').replace(/\.(?:pdf|json)$/i, '');
     const canonical = join(OUT_ROOT, paper.folder ?? '', `${base}-答案与解析.pdf`);
     if (!existsSync(canonical)) continue;
     for (const label of paper.labels ?? []) {

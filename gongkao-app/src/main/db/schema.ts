@@ -353,6 +353,39 @@ export const appKv = sqliteTable('app_kv', {
   updatedAt: integer('updated_at').notNull()
 });
 
+/* ============================== data_meta（数据版本/迁移标记） ============================== */
+
+/**
+ * 运行期迁移标记表。BOOTSTRAP_DDL 会建这张表，业务代码通过 key/value 记录
+ * data schema 版本、最近一次索引重建时间等；与 app_kv（用户设置/草稿）分开，
+ * 避免把内部迁移状态混进用户设置导出。
+ */
+export const dataMeta = sqliteTable('data_meta', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull()
+});
+
+/* ============================== wrong_book_overrides（错题本逐题覆盖） ============================== */
+
+/**
+ * 错题训练答对后用户选择「保留 / 移出」的逐题覆盖。
+ * 与 question_latest_outcome 配合：最新一次答对默认移出错题本，
+ * 这里可以让单题继续保留（kept）或强制移出（removed）。
+ */
+export const wrongBookOverrides = sqliteTable(
+  'wrong_book_overrides',
+  {
+    questionId: text('question_id')
+      .primaryKey()
+      .references(() => questions.id, { onDelete: 'cascade' }),
+    state: text('state').$type<'kept' | 'removed'>().notNull(),
+    updatedAt: integer('updated_at').notNull()
+  },
+  (t) => ({
+    stateIdx: index('wrong_book_overrides_state_idx').on(t.state, t.updatedAt)
+  })
+);
+
 /* ============================== study_goals（学习目标：粉笔「我的 vs 目标」体系） ============================== */
 
 /**

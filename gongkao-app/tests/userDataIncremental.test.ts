@@ -18,9 +18,11 @@ vi.mock('electron', () => ({}));
 import { closeDb, getDb } from '@main/db/client';
 import { saveQuestion } from '@main/services/questionService';
 import { deleteSessions, saveAnswer, startSession } from '@main/services/sessionService';
+import { setWrongBookOverride } from '@main/services/wrongBookService';
 import {
   exportAllUserData,
   flushScheduledUserDataExport,
+  getManifestCounts,
   markUserDataDirty,
   verifyUserDataCounts,
   verifyUserDataExport
@@ -109,6 +111,13 @@ describe('user-data 增量导出', () => {
     expect(hashFile(path.join(dir1, 'answers.json'))).not.toBe('');
     expect(verifyUserDataExport().ok).toBe(true);
     expect(verifyUserDataCounts(ctx).ok).toBe(true);
+
+    // 关闭前计数校验必须包含错题覆盖表；漏掉它时即使 JSON 丢了覆盖状态也会「校验通过」。
+    setWrongBookOverride(ctx, q1.id, 'kept');
+    markUserDataDirty({ collections: ['wrong-book-overrides'] });
+    flushScheduledUserDataExport(ctx);
+    expect(verifyUserDataCounts(ctx).ok).toBe(true);
+    expect(getManifestCounts().wrongOverrides).toBe(1);
 
     deleteSessions(ctx, [s2.sessionId]);
     markUserDataDirty({ deletedSessions: [s2.sessionId] });

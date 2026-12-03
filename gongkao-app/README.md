@@ -2,7 +2,7 @@
 
 本地离线优先的公考 / 行测 / 申论刷题工作台。前端交互参考粉笔电脑端做题界面（去除广告与冗余信息），题库自主可控、数据分析深度可定制。
 
-当前版本：**v0.7.0**。完整变更与「不同文件说法不一致」清单见 **[docs/2026-12-02-变更与文档冲突.md](docs/2026-12-02-变更与文档冲突.md)**。
+当前版本：**v0.7.1**。完整变更与「不同文件说法不一致」清单见 **[docs/2026-12-02-变更与文档冲突.md](docs/2026-12-02-变更与文档冲突.md)**。
 未解决问题统一登记在 **[../问题追踪.md](../问题追踪.md)**，已解决/用户决定不处理的归档在 **[../已完成问题.md](../已完成问题.md)**。
 
 **当前产品口径**：
@@ -41,7 +41,7 @@
   若本机在 Chromium 沙箱初始化阶段直接退出（受控环境的已知问题），请改用启动器——
   启动器会附加 `--no-sandbox --disable-gpu --disable-breakpad`。**本项目不需要也不启用 Chromium 沙箱**，
   这里只是规避「Windows 直接双击 exe 时默认沙箱先于应用代码初始化」的环境问题。
-- **安装版**：运行 `release\公考小究-0.7.0-x64-setup.exe`（本机 NSIS 对父目录中文路径敏感时，
+- **安装版**：运行 `release\公考小究-0.7.1-x64-setup.exe`（本机 NSIS 对父目录中文路径敏感时，
   先用 `release\install-from-ascii-path.cmd` 把安装包复制到英文路径再运行）。安装版只随包分发两个内容包
   （39 套行测国考真题 + 1,652 套申论），**不包含项目内的 7,474 套行测源 JSON**；要用全量源卷，请运行项目内的
   `release\win-unpacked` 版本，或设置环境变量 `GONGKAO_SOURCE_LIBRARY_ROOT` 指向 `历年试卷\题库` 所在目录。
@@ -69,10 +69,9 @@ npm run dev         # 开发模式
 npm run dev          # 开发模式（先自动校准原生模块，再 electron-vite dev）
 npm run typecheck    # 主进程 + 渲染进程双端严格类型检查（必须 0 错误）
 npm run lint         # ESLint（no-explicit-any / ban-ts-comment 均为 error）
-npm run test         # Vitest 350 用例通过（56 文件通过 / 3 skipped；含真实 SQLite 集成/性能回归；先自动校准 Node 版原生模块）
+npm run test         # Vitest 412 用例通过（59 文件通过 / 3 skipped；含真实 SQLite 集成/性能回归；先自动校准 Node 版原生模块）
 npm run build        # 打包渲染产物（out/）
 npm run cache:clean  # 查看 .cache 中可清理的打包/测试产物（--apply 需用 cache:clean:apply）
-npm run db:generate  # drizzle-kit 生成迁移（schema 变更后）
 npm run package      # 见下方「打包说明」
 ```
 
@@ -160,7 +159,6 @@ src/main/          主进程：db（Drizzle schema + client + sql 助手）、ip
 src/preload/       contextBridge 窄接口（invoke/on + 通道白名单）
 src/renderer/      React 界面：routes/ components/ stores/ lib/ipc
 tests/             Vitest 单元测试（纯函数层）
-src/main/db/migrations/  drizzle-kit 生成的迁移
 ```
 
 ## 应用图标
@@ -187,12 +185,14 @@ npm run icon:build     # SVG → build/icon.png(512) + icon-{256,128,64,48,32,16
 
 ```powershell
 npm run typecheck            # 类型安全（主/渲染进程）
-npm run test                 # 350 个测试通过 / 56 个测试文件（3 skipped；含真实 SQLite 集成）
+npm run test                 # 410 个测试通过 / 59 个测试文件（3 skipped；含真实 SQLite 集成）
 npm run build                # 构建产物
 npm run lint                 # 代码规范
 npm run verify:preview       # 无头 Edge 截图 + pageerror 门禁
 npm run verify:content       # 内容包 manifest / sha256 / 题量 / 题干唯一性
-npm run verify:source        # 本地源题库：catalog / 源 JSON / 答案与解析完整性 / PDF 现状
+npm run catalog:sync         # 只检查 catalog 的 jsonFile / pdfFile 是否与磁盘一致
+npm run catalog:sync:apply   # 写回 catalog：补 jsonFile、删除悬空 pdfFile
+npm run verify:source        # 本地源题库：catalog / 源 JSON / 答案与解析完整性 / PDF 字段是否悬空
 npm run verify:images        # 两个内容包 9,459 题 / 11,149 张内嵌图片：data URI 可解码、无远程图片残留
 npm run verify:ui            # 25 项界面行为断言（浏览器 + 注入测试替身；不经过真实主进程）
 npm run verify:all-buttons   # 遍历 15 个页面，点击所有可见按钮/勾选框/折叠项与全部 select 选项，零 pageerror
@@ -208,8 +208,8 @@ npm run verify:all           # 以上 verify 一起跑（需先 build + package�
 分析 → 错题本 → 笔记 → 设置 → 批量删除 → 分类/排序/标签筛选 → 图片题」。
 加 `--exe="release\win-unpacked\公考小究.exe"` 可对**打包后的 exe** 跑同一套断言；实际通过数需以当次运行结果为准。
 
-**2026-12-02 最终包实测**：`verify:package` 12/12、`verify:packaged-main` 21/21（101 个 IPC handler）；
-`verify:live` **43/43** 已在最终代码上重跑通过（见 `问题追踪.md`，当前无未解决问题）。
+**2026-12-03 最终包实测**：`verify:package` 12/12、`verify:packaged-main` 21/21（101 个 IPC handler）；
+`verify:live` **44/44** 已在最终代码上重跑通过（见 `问题追踪.md`，当前无未解决问题）。
 
 **`verify:packaged-main`** 则用 `ELECTRON_RUN_AS_NODE` + 最小 electron 桩加载 asar 内真实 main bundle，
 直接调用 101 个 IPC handler 完成「内容包首导/幂等 → 存题 → 答题 → 判分 → 交卷 → 分析 → 学习目标 →

@@ -844,6 +844,11 @@ export interface PaperSourceSummary {
   chapters: PaperChapter[];
   /** 项目内原卷 PDF 相对路径（内容包内），没有时为 null */
   pdfFile: string | null;
+  /**
+   * 原卷 PDF 是否真实可用（详情接口按磁盘/内容包实际检查后返回）。
+   * 源题库当前不保留 PDF，因此列表/详情不显示「原卷 PDF」入口。
+   */
+  pdfAvailable?: boolean | undefined;
   /** 题库内平均难度（由题目 difficulty 计算，用于旧库兼容） */
   avgDifficulty: number;
   moduleCounts: Partial<Record<ExamModule, number>>;
@@ -1156,6 +1161,7 @@ export interface SourceLibraryPaper {
   questionCount: number;
   chapters: PaperChapter[];
   folder: string;
+  /** 源 JSON 文件名；源题库当前不保留 PDF 时为空字符串（不再是悬空 .pdf 路径） */
   pdfFile: string;
   jsonAvailable: boolean;
   pdfAvailable: boolean;

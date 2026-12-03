@@ -37,7 +37,7 @@ function walk(dir, rel = '') {
 walk(ROOT);
 
 for (const paper of catalog.papers) {
-  const base = String(paper.pdfFile ?? '').replace(/\.pdf$/, '');
+  const base = String(paper.jsonFile ?? paper.pdfFile ?? '').replace(/\.(?:pdf|json)$/i, '');
   const json = join(ROOT, paper.folder ?? '', `${base}.json`);
   const pdf = join(ROOT, paper.folder ?? '', `${base}-答案与解析.pdf`);
   if (!existsSync(json)) issues.push(`${paper.paperId}: 缺少 JSON ${json}`);
@@ -57,7 +57,7 @@ for (const paper of catalog.papers) {
 
 // 共享卷硬链接
 for (const paper of catalog.papers) {
-  const base = String(paper.pdfFile ?? '').replace(/\.pdf$/, '');
+  const base = String(paper.jsonFile ?? paper.pdfFile ?? '').replace(/\.(?:pdf|json)$/i, '');
   const canonical = join(ROOT, paper.folder ?? '', `${base}-答案与解析.pdf`);
   if (!existsSync(canonical)) continue;
   for (const label of paper.labels ?? []) {

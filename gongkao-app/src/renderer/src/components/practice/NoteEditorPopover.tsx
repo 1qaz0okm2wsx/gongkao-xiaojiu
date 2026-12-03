@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@renderer/lib/ipc';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
+import { QuestionPreviewDialog } from '@renderer/components/common/QuestionPreviewDialog';
 import { confirmDialog } from '@renderer/components/common/confirm';
 import { X } from 'lucide-react';
 import type { Note } from '@shared/types';
@@ -25,6 +26,8 @@ export function NoteEditorPopover({
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  /** [[question:id]] 链接点击后的题目预览；不设置时链接只能渲染成不可点的 span */
+  const [previewQuestionId, setPreviewQuestionId] = useState<string | null>(null);
   // 同步保存锁：setSaving 是异步的，双击「保存」会发出两个 id: undefined 请求并插入两条笔记。
   const savingRef = useRef(false);
   const questionIdRef = useRef(questionId);
@@ -155,7 +158,7 @@ export function NoteEditorPopover({
           </div>
           {showPreview ? (
             <div className="min-h-[220px] rounded border border-slate-200 p-3 dark:border-slate-600">
-              <MarkdownView content={content} />
+              <MarkdownView content={content} onQuestionLink={setPreviewQuestionId} />
             </div>
           ) : (
             <textarea
@@ -184,6 +187,12 @@ export function NoteEditorPopover({
           </div>
         </div>
       </div>
+      {previewQuestionId !== null && (
+        <QuestionPreviewDialog
+          questionId={previewQuestionId}
+          onClose={() => setPreviewQuestionId(null)}
+        />
+      )}
     </div>
   );
 }

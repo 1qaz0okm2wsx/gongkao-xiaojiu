@@ -17,7 +17,14 @@ import { createRequire } from 'node:module';
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const requireApp = createRequire(join(REPO, 'gongkao-app', 'package.json'));
 const PDFDocument = requireApp('pdfkit');
-const sharp = requireApp('sharp');
+// sharp 只用于图片旋转/缩放；缺失时退回原图（图片会更大，但不影响导出）。
+// 安装：npm install --prefix gongkao-app --include=optional（sharp 需要平台预编译包）。
+let sharp = null;
+try {
+  sharp = requireApp('sharp');
+} catch (error) {
+  console.warn('[pdf] sharp 不可用，图片不缩放：', error instanceof Error ? error.message : String(error));
+}
 const ROOT = join(REPO, 'gongkao-app', '历年试卷', '题库', '行测');
 const CATALOG = join(ROOT, 'catalog.json');
 const FONT = 'C:/Windows/Fonts/simhei.ttf';
@@ -81,7 +88,9 @@ async function fetchImage(url, attempt = 1) {
     const isJpeg = raw.length > 3 && raw[0] === 0xff && raw[1] === 0xd8 && raw[2] === 0xff;
     const bytes = isJpeg
       ? raw
-      : await sharp(raw).rotate().resize({ width: 1200, withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
+      : sharp === null
+        ? raw
+        : await sharp(raw).rotate().resize({ width: 1200, withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
     imageCache.set(normalized, bytes);
     return bytes;
   } catch {

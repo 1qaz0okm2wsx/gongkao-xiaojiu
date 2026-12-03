@@ -15,7 +15,7 @@ import type { SaveQuestionReq } from '@main/ipc/contract';
 vi.mock('electron', () => ({}));
 
 import { closeDb, getDb } from '@main/db/client';
-import { deleteQuestions, saveQuestion } from '@main/services/questionService';
+import { deleteQuestions, listQuestions, saveQuestion } from '@main/services/questionService';
 import { saveAnswer, startSession } from '@main/services/sessionService';
 import { knowledgeCounts } from '@main/services/analytics';
 import { setWrongBookOverride } from '@main/services/wrongBookService';
@@ -112,10 +112,33 @@ describe('错题本口径开关与时间筛选（真实 SQLite）', () => {
     setWrongBookOverride(ctx, q, 'kept');
     expect(wrongCount(knowledgeCounts(ctx, 'wrong'))).toBe(1);
     expect(wrongCount(knowledgeCounts(ctx, 'wrong', { wrongAutoRemove: false }))).toBe(1);
+    // 错题本列表（question:list wrongOnly）必须与统计同口径：
+    // 否则「保留」后页面仍显示 0 道，用户会以为选项没生效。
+    const keptList = listQuestions(ctx, {
+      page: 1,
+      pageSize: 20,
+      filters: { wrongOnly: true, knowledgeKind: 'wrong', wrongAutoRemove: true }
+    });
+    expect(keptList.total).toBe(1);
+    expect(keptList.items.map((item) => item.id)).toContain(q);
+    // 关闭「订正自动移出」：最近一次答对也仍在列表里
+    const noAutoRemove = listQuestions(ctx, {
+      page: 1,
+      pageSize: 20,
+      filters: { wrongOnly: true, knowledgeKind: 'wrong', wrongAutoRemove: false }
+    });
+    expect(noAutoRemove.total).toBe(1);
     // 选择移出：即使关闭自动移除，也不再出现
     setWrongBookOverride(ctx, q, 'removed');
     expect(wrongCount(knowledgeCounts(ctx, 'wrong'))).toBe(0);
     expect(wrongCount(knowledgeCounts(ctx, 'wrong', { wrongAutoRemove: false }))).toBe(0);
+    expect(
+      listQuestions(ctx, {
+        page: 1,
+        pageSize: 20,
+        filters: { wrongOnly: true, knowledgeKind: 'wrong', wrongAutoRemove: false }
+      }).total
+    ).toBe(0);
     // 再答错：覆盖自动失效，重新进错题本
     const s3 = startSession(ctx, { mode: 'sequential', title: '覆盖再错', questionIds: [q] });
     saveAnswer(ctx, {

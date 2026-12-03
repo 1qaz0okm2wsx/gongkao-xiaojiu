@@ -204,6 +204,13 @@ export function PapersPage(): JSX.Element {
   const [region, setRegion] = useState<string>('全部');
   const [year, setYear] = useState<number | 'all'>('all');
   const [keyword, setKeyword] = useState(searchParams.get('keyword') ?? '');
+
+  // 顶栏全局搜索：已经停在试卷页时再次提交新关键字，URL 变化必须同步到筛选框。
+  // 旧实现只在挂载时读一次 searchParams，同页搜索不会生效（题库页已有正确实现）。
+  const urlKeyword = searchParams.get('keyword');
+  useEffect(() => {
+    setKeyword(urlKeyword ?? '');
+  }, [urlKeyword]);
   const [page, setPage] = useState(1);
   const [busySource, setBusySource] = useState<string | null>(null);
   const [detail, setDetail] = useState<PaperDetail | null>(null);
@@ -1045,9 +1052,12 @@ export function PapersPage(): JSX.Element {
                 {pdfMessage !== null && <p className="mt-1 text-xs text-slate-500">{pdfMessage}</p>}
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <button type="button" className="btn-outline text-xs" onClick={() => void openPdf()}>
-                  <FileText size={13} /> 原卷 PDF
-                </button>
+                {(detail.paper.pdfAvailable ??
+                  (detail.paper.pdfFile !== null && detail.paper.pdfFile.trim() !== '')) && (
+                  <button type="button" className="btn-outline text-xs" onClick={() => void openPdf()}>
+                    <FileText size={13} /> 原卷 PDF
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-primary text-xs"

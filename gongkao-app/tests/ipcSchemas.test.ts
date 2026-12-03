@@ -49,6 +49,25 @@ describe('IPC Zod 校验：新字段不被静默 strip', () => {
     expect(parsed.studyMode).toBe(true);
   });
 
+  it('session:start 保留 collectionKind', () => {
+    const parsed = reqSchemas['session:start'].parse({
+      mode: 'special_drill',
+      title: '错题练习',
+      questionIds: ['q1'],
+      collectionKind: 'wrong'
+    });
+    expect(parsed.collectionKind).toBe('wrong');
+  });
+
+  it('question:list 保留错题本的 wrongAutoRemove（否则「保留」与开关都被 strip）', () => {
+    const parsed = reqSchemas['question:list'].parse({
+      page: 1,
+      pageSize: 20,
+      filters: { wrongOnly: true, knowledgeKind: 'wrong', wrongAutoRemove: false }
+    });
+    expect(parsed.filters.wrongAutoRemove).toBe(false);
+  });
+
   it('session:startByScope 保留 order 与 studyMode', () => {
     const parsed = reqSchemas['session:startByScope'].parse({
       kind: 'wrong',

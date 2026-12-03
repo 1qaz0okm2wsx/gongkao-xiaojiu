@@ -83,7 +83,7 @@ let missingSolutions = 0;
 let bytes = 0;
 
 for (const paper of catalog.papers) {
-  const base = String(paper.pdfFile ?? '').replace(/\.pdf$/, '');
+  const base = String(paper.jsonFile ?? paper.pdfFile ?? '').replace(/\.(?:pdf|json)$/i, '');
   const file = join(DST, paper.folder ?? '', `${base}.json`);
   if (!existsSync(file)) continue;
   const bundle = JSON.parse(readFileSync(file, 'utf8'));
