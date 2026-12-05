@@ -110,12 +110,32 @@ function syncPersonalAfterNote(targetId: string | undefined): void {
 /**
  * 聚合多包导入结果：渲染层/APP 只能看到一个 result 时，任何后续包的失败或取消
  * 都不能被第一个包的成功掩盖（旧实现 find(imported>0) 会把失败包隐藏）。
+ *
+ * 失败条目的包归属：`ContentImportResult.failures` 的既有契约是 `string[]`，
+ * 内容包里每条失败形如「shard-0001.json 第 3 题：题干为空」，只带分片、不带包，
+ * 而多包聚合时 packId/version 被逗号拼成一串，用户看到「已取消 / 有 N 道题失败」
+ * 时无法判断是**哪一包**出的问题。此处把 `[packId@version]` 前缀补进每条失败文本：
+ * - 纯展示用途，不改变失败条目的类型与既有字段语义（仍是 string[]，仍可 join 展示）；
+ * - 渲染层四个消费点（ContentPackPanel / ContentRepoPanel / RecoveryPage / App.tsx）
+ *   都是 `failures.slice(...).join('；')`，无需改动即可显示包名；
+ * - 不参与任何导入判定逻辑（写库、重试、失败计数都只看数组长度）。
+ * 注：若要改成结构化对象（{packId, version, shard, reason}），需要同时改
+ * shared/types.ts 的 ContentImportResult 与四个渲染层消费点，超出本任务范围。
  */
 function aggregateContentResults(
   results: readonly ContentImportResult[]
 ): ContentImportResult | null {
   if (results.length === 0) return null;
-  const failures = results.flatMap((result) => result.failures ?? []);
+  const failures = results.flatMap((result) => {
+    const own = result.failures ?? [];
+    if (own.length === 0) return [];
+    // version 为空（旧包/手工构造）时只显示 packId，不留一个空荡荡的 '@'
+    const packLabel =
+      result.version.trim() === ''
+        ? result.packId
+        : `${result.packId}@${result.version}`;
+    return own.map((failure) => `[${packLabel}] ${failure}`);
+  });
   return {
     packId: results.map((result) => result.packId).join(','),
     version: results.map((result) => result.version).join(','),
@@ -320,7 +340,13 @@ export const contentHandlers: Partial<{
   },
 
   'essay:evaluate': async (payload) => {
-    return evaluateDraft(getDb(), payload.id);
+    const ctx = getDb();
+    const result = await evaluateDraft(ctx, payload.id);
+    // evaluateDraft 在 ok 时会把 AI 反馈写回 essay_drafts.ai_feedback（essayService.ts:122），
+    // 属于用户数据变更，必须与 essay:saveDraft 一样调度导出，否则在 1.5s 防抖窗口内
+    // 退出且 flush 失败时，AI 反馈会随缓存重建而丢失。
+    if (result.ok) scheduleUserDataExport(ctx, 1500, { collections: ['essay-drafts'] });
+    return result;
   },
 
   'essay:getHighlights': (payload) => {

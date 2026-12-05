@@ -242,6 +242,20 @@ function typeMeta(type) {
   return TYPE_META[type] ?? { module: 'shenlun_summary', subModule: '申论' };
 }
 
+/**
+ * 内容包 manifest 的试卷 source 不能带「粉笔 / 网友回忆版」等抓取标记
+ * （contentPackService.validateManifest 会直接拒绝）。catalog 里有 61 套卷的
+ * source 沿用了源文件名，这里只清理发布包元数据，不改源 catalog / 题干内容。
+ */
+function cleanPaperSource(value) {
+  return String(value ?? '')
+    .replace(/（网友回忆版）/g, '')
+    .replace(/网友回忆版/g, '')
+    .replace(/粉笔/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 const ACCESSORY_TITLES = {
   demonstrate: '解析',
   zstz: '知识拓展',
@@ -279,7 +293,8 @@ for (const item of QUEUE) {
       info: bundle.info ?? {},
       payload: {
         materials: Array.isArray(solution.materials) ? solution.materials : [],
-        solutions: solution.solutions
+        solutions: solution.solutions,
+        q2subQuestionIds: solution.q2subQuestionIds ?? {}
       }
     });
   } catch (error) {
@@ -321,6 +336,19 @@ for (const { item, info, payload } of papers) {
   for (const q of payload.solutions) {
     if (q === null || typeof q !== 'object' || typeof q.id !== 'number') {
       skipped.push({ paperId: item.paperId, source: item.source, reason: '题目缺少 id' });
+      continue;
+    }
+    // 粉笔把「认真阅读给定资料，简要回答下面两题」这类导语也放进 solutions，
+    // 用 q2subQuestionIds 指向真正小题。导语没有答案/解析，不是可作答题目，
+    // 单独成题会让卷面题量虚高，并产生「无参考答案 / 无解析」的假题。
+    // 只跳过「type=26 且登记了子题」的导语；没有子题的 type=26 是真实综合题。
+    const subIds = payload.q2subQuestionIds[String(q.id)];
+    if (Number(q.type) === 26 && Array.isArray(subIds) && subIds.length > 0) {
+      skipped.push({
+        paperId: item.paperId,
+        source: item.source,
+        reason: `题目 shenlun-${q.id} 是导语母题（含 ${subIds.length} 道子题），不单独成题`
+      });
       continue;
     }
     // 粉笔题目 id 在行测/申论之间存在历史碰撞（如 23911）；加科目前缀保证 external_id 全局唯一，
@@ -411,7 +439,14 @@ for (const { item, info, payload } of papers) {
       const title = ACCESSORY_TITLES[acc.label] ?? String(acc.label ?? '解析');
       explanationParts.push(`### ${title}\n\n${md}`);
     }
-    if (typeof q.solution === 'string' && q.solution.trim() !== '' && !/<p/i.test(q.solution)) {
+    // 源数据里有一批解析只写在 `solution`（HTML，含「第一步/第二步」作答思路），
+    // 没有非 reference 的 accessory。旧逻辑因 `/<p/i` 判定直接跳过，导致 74 题
+    // 明明有解析却被标成「源数据未提供解析」。这里在其它解析为空时用它兜底。
+    if (
+      explanationParts.length === 0 &&
+      typeof q.solution === 'string' &&
+      q.solution.trim() !== ''
+    ) {
       const md = htmlToMarkdown(q.solution);
       if (md !== '') explanationParts.push(`### 解析\n\n${md}`);
     }
@@ -456,7 +491,7 @@ for (const { item, info, payload } of papers) {
   const difficulty = Number(info.paperMeta?.difficulty);
   paperMeta.push({
     id: `fenbi-shenlun-${item.paperId}`,
-    source: item.source,
+    source: cleanPaperSource(item.source),
     year: item.year,
     region: item.region,
     examType: item.group,

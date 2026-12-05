@@ -4,10 +4,11 @@
  * - contextIsolation + preload 窄接口；渲染进程零 Node 能力（纯本地学习软件，不启用沙箱）。
  * - IPC 在 app ready 前注册；数据库在首次调用时惰性初始化。
  */
-import { app, BrowserWindow, dialog, Menu, screen, shell } from 'electron';
+import { app, BrowserWindow, dialog, Menu, Notification, screen, shell } from 'electron';
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { registerIpcHandlers, startUserDataInitialization } from './ipc/register';
+import { setCloseRecoveryActions } from './closeRecovery';
 import { closeDb, getDb, openSqlite } from './db/client';
 import {
   exportAllUserData,
@@ -265,9 +266,36 @@ function describeSaveError(error: unknown): string {
 }
 
 /**
+ * 保存失败提示：此时窗口已经最小化，页面内横幅可能看不到，所以同时发系统通知。
+ * 通知不可用（系统禁用/无权限）不影响应用继续运行。
+ */
+function notifyCloseSaveFailed(win: BrowserWindow, message: string): void {
+  if (!win.isDestroyed()) {
+    try {
+      win.webContents.send('app:closeSaveFailed', { message });
+    } catch (error) {
+      console.warn('[close] 无法向渲染层发送保存失败提示:', error);
+    }
+  }
+  try {
+    if (Notification.isSupported()) {
+      new Notification({
+        title: '个人数据保存失败，窗口已最小化',
+        body: `${message}\n恢复窗口后可重试保存；应用不会自动退出。`
+      }).show();
+    }
+  } catch (error) {
+    console.warn('[close] 无法发送系统通知:', error);
+  }
+}
+
+/**
  * 关闭前保存：先让渲染层 flush 防抖内容，最小化窗口，把个人数据导出到桌面
- * user-data 的 staging 目录并校验，再目录级切换；只有用户确认后才真正退出。
- * 失败时提供「重试 / 留在应用 / 不保存直接退出」，避免永久锁死进程。
+ * user-data 的 staging 目录并校验，再目录级切换；校验通过后才弹「可以安全退出」。
+ *
+ * 保存失败时按用户要求**默认最小化并保持运行**（不弹模态框、不提供默认退出），
+ * 同时通过系统通知 + 页面内非模态横幅告知失败原因；用户恢复窗口后可选择
+ * 「重试保存」或明确「不保存直接退出」。
  */
 async function beginCloseSave(): Promise<void> {
   if (closeInProgress) return;
@@ -335,29 +363,25 @@ async function beginCloseSave(): Promise<void> {
   } catch (error) {
     console.error('[close] 个人数据保存失败:', error);
     closeInProgress = false;
-    restoreWindow(win);
-    const result = await dialog.showMessageBox({
-      type: 'error',
-      title: '个人数据保存失败',
-      message: '关闭前保存个人数据失败。',
-      detail: `${describeSaveError(error)}
-
-你可以重试保存；如果磁盘/桌面目录持续不可写，也可以选择「不保存直接退出」（本次未落盘的改动会丢失）。`,
-      buttons: ['重试保存', '留在应用', '不保存直接退出'],
-      defaultId: 0,
-      cancelId: 1,
-      noLink: true
-    });
-    if (result.response === 0) {
-      void beginCloseSave();
-    } else if (result.response === 2) {
-      // 用户明确选择不保存直接退出：保留数据库，避免下次启动丢掉未导出的作答。
-      purgeCacheOnQuit = false;
-      isQuitting = true;
-      app.quit();
-    }
+    // 用户要求：数据库与文件对比正确才弹「保存完成 / 可退出」；
+    // 否则点 X 默认最小化，应用保持运行，绝不在这里直接退出或弹出默认退出选项。
+    if (!win.isDestroyed()) win.minimize();
+    notifyCloseSaveFailed(win, describeSaveError(error));
   }
 }
+
+// 关闭保存失败后的用户动作由 IPC handler 触发；默认动作（点 X）永远是最小化，不退出。
+setCloseRecoveryActions({
+  retry: () => {
+    void beginCloseSave();
+  },
+  forceQuit: () => {
+    // 只有用户明确选择「不保存直接退出」才走到这里；保留数据库，避免下次启动丢作答。
+    purgeCacheOnQuit = false;
+    isQuitting = true;
+    app.quit();
+  }
+});
 
 function createWindow(): void {
   // 窗口尺寸按屏幕工作区自适应（小屏如 1280×800 不超出屏幕）

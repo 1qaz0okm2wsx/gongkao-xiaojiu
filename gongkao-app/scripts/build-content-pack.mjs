@@ -244,6 +244,8 @@ if (papersFile !== undefined) {
 }
 
 // 把原卷 PDF 复制到内容包内，manifest 中的 papers[].pdfFile 指向 pdf/<file>。
+/** 实际复制进内容包的 PDF 文件名；没有复制的一律不写 pdfFile，避免 manifest 出现悬空路径。 */
+const copiedPdfFiles = new Set();
 if (papers !== undefined && pdfDir !== undefined) {
   const targetDir = join(buildingDir, 'pdf');
   mkdirSync(targetDir, { recursive: true });
@@ -261,8 +263,19 @@ if (papers !== undefined && pdfDir !== undefined) {
       console.error(`原卷 PDF 体积异常: ${targetPdf}`);
       process.exit(1);
     }
+    copiedPdfFiles.add(fileName);
   }
   console.log(`  pdf/: ${papers.filter((p) => typeof p.pdfFile === 'string' && p.pdfFile !== '').length} 份原卷`);
+}
+
+/** 只在 PDF 真的随包复制时才保留 pdfFile 字段。 */
+function papersForManifest(list) {
+  if (list === undefined) return undefined;
+  return list.map((paper) => {
+    if (typeof paper.pdfFile !== 'string' || paper.pdfFile === '') return paper;
+    if (copiedPdfFiles.has(basename(paper.pdfFile))) return paper;
+    return Object.fromEntries(Object.entries(paper).filter(([key]) => key !== 'pdfFile'));
+  });
 }
 
 const shards = [];
@@ -300,7 +313,7 @@ const manifest = {
   createdAt: new Date().toISOString(),
   questionCount: rows.length,
   shards,
-  ...(papers !== undefined ? { papers } : {}),
+  ...(papers !== undefined ? { papers: papersForManifest(papers) } : {}),
   ...(seedOnly ? { seedOnly: true } : {})
 };
 writeFileSync(join(buildingDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf-8');

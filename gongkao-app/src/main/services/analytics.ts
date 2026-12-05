@@ -266,6 +266,11 @@ function globalAverageTimeCompat(
 /**
  * 错因分布（双视角）：wrong=真实错题（is_correct=0）；lucky=蒙对标记（用户自标"蒙对"，
  * 含答对但没把握的题——粉笔复盘同款视角）；all=两者合并。蒙对题也是薄弱点信号。
+ *
+ * lucky 必须同时限定 `is_correct = 1`：UI 侧 PracticePage.tsx:558-559 对**答对**的题只允许
+ * 选「蒙对」，但对**答错**的题允许选全部标签（含「蒙对」）。若只按标签过滤，答错且标了
+ * 「蒙对」的记录会被计入「蒙对」视角，而「蒙对 = 答对但没把握」的语义并不成立——
+ * 答错题已经由 wrong 视角统计，同一题不该在两个视角里重复出现。
  */
 export function errorDistribution(
   ctx: DbContext,
@@ -273,12 +278,14 @@ export function errorDistribution(
   scope: ErrorDistScope = 'all'
 ): ErrorDistributionItem[] {
   const cutoff = cutoffFor(days);
+  // is_correct 为 NULL（主观题/未判分）时两种视角都不计入：lucky 要求明确答对，
+  // wrong 要求明确答错，避免把未判分记录算进任一视角。
   const scopeCond =
     scope === 'wrong'
       ? 'is_correct = 0'
       : scope === 'lucky'
-        ? "error_reason_tag = '蒙对'"
-        : "is_correct = 0 OR error_reason_tag = '蒙对'";
+        ? "is_correct = 1 AND error_reason_tag = '蒙对'"
+        : "is_correct = 0 OR (is_correct = 1 AND error_reason_tag = '蒙对')";
   const rows = queryAll<ErrorAggRow>(
     ctx.raw,
     `SELECT error_reason_tag AS tag, COUNT(*) AS count
@@ -393,12 +400,12 @@ export function overviewStats(ctx: DbContext): OverviewStats {
     'SELECT COUNT(*) AS c FROM practice_sessions WHERE study_mode = 0 AND finished_at IS NOT NULL AND finished_at >= ?',
     [todayStart]
   );
-  // 错题数：走 question_latest_outcome 物化表（索引查找，替代 ROW_NUMBER 全表扫描）
+  // 错题数：与错题本列表 / 知识树 / 组卷池**同一口径**（复用 wrongBookScopeSql）。
+  // 历史 bug：这里曾只写 `qlo.is_correct = 0`，导致「答对后选择保留」的题在错题本里
+  // 看得见、首页计数却少一个；「选择移出」的题已不在错题本，首页却仍然计入。
   const wrong = queryOne<CountRow>(
     ctx.raw,
-    `SELECT COUNT(*) AS c FROM question_latest_outcome qlo
-     JOIN questions q ON q.id = qlo.question_id
-     WHERE qlo.is_correct = 0`
+    `SELECT COUNT(*) AS c FROM questions q WHERE ${wrongBookScopeSql('q')}`
   );
   const notes = queryOne<CountRow>(ctx.raw, 'SELECT COUNT(*) AS c FROM notes');
 
@@ -670,48 +677,81 @@ export interface KnowledgeFilter {
   wrongAutoRemove?: boolean | undefined;
 }
 
+/** 时间范围片段（` AND col >= since AND col <= until`；未传/<=0 视为不限，返回空串） */
+function rangeSql(col: string, since: number | null, until: number | null): string {
+  const parts: string[] = [];
+  if (since !== null) parts.push(`${col} >= ${Math.floor(since)}`);
+  if (until !== null) parts.push(`${col} <= ${Math.floor(until)}`);
+  return parts.length > 0 ? ` AND ${parts.join(' AND ')}` : '';
+}
+
+/** 从筛选参数取出时间范围（<=0 与未传都视为不限） */
+function filterRange(filter?: KnowledgeFilter): { since: number | null; until: number | null } {
+  return {
+    since: filter?.sinceMs !== undefined && filter.sinceMs > 0 ? filter.sinceMs : null,
+    until: filter?.untilMs !== undefined && filter.untilMs > 0 ? filter.untilMs : null
+  };
+}
+
+/**
+ * 错题口径 SQL 片段——**全仓唯一实现**。
+ *
+ * 语义：`((最近一次作答仍错) OR 逐题保留) AND NOT 逐题移出`
+ * - base：默认（wrongAutoRemove=true）看 question_latest_outcome 物化表的最近一次作答；
+ *   wrongAutoRemove=false 时退化为「曾经错过」（answer_records 里存在 is_correct=0 记录）。
+ * - kept：错题训练答对后用户选择「保留」→ 即使最近一次答对也仍在错题本。
+ * - removed：选择「移出」→ 无论 base/kept 如何都不在错题本（优先于 kept）。
+ *
+ * `filter` 省略时**不含时间过滤**，供组卷等没有时间筛选行的调用点复用；
+ * 传入 filter 时时间过滤按 answered_at / wbo.updated_at 生效。
+ *
+ * 调用点：knowledgeWhereSql('wrong')（知识树统计 / 题库列表 wrongOnly）、
+ * sessionService.wrongQuestionPool（错题变式组卷）。历史教训：这三处曾各写一份，
+ * 结果「保留」的题进得了列表却进不了组卷池、「移出」的题反被组卷池抽到。
+ */
+export function wrongBookScopeSql(alias: string, filter?: KnowledgeFilter): string {
+  const { since, until } = filterRange(filter);
+  const timeCond = (col: string): string => rangeSql(col, since, until);
+  const autoRemove = filter?.wrongAutoRemove !== false; // 默认 true
+  const base = !autoRemove
+    ? // 关闭自动移除：曾经错过即算错题（任何一条 is_correct=0 记录，按时间过滤）
+      `EXISTS (
+        SELECT 1 FROM answer_records ar
+        WHERE ar.question_id = ${alias}.id AND ar.is_correct = 0${timeCond('ar.answered_at')}
+      )`
+    : // 开启自动移除（默认）：每题最近一次作答仍错；时间过滤作用于最近一次记录。
+      // 走 question_latest_outcome 物化表（PK 查找 + (is_correct, answered_at) 索引），
+      // 不再对 answer_records 做 ROW_NUMBER 全表扫描。
+      `${alias}.id IN (
+        SELECT qlo.question_id FROM question_latest_outcome qlo
+        WHERE qlo.is_correct = 0${timeCond('qlo.answered_at')}
+      )`;
+  // 逐题覆盖：错题训练答对后用户选择「保留」→ kept；选择「移出」→ removed。
+  const kept = `EXISTS (
+    SELECT 1 FROM wrong_book_overrides wbo
+    WHERE wbo.question_id = ${alias}.id AND wbo.state = 'kept'${timeCond('wbo.updated_at')}
+  )`;
+  const removed = `EXISTS (
+    SELECT 1 FROM wrong_book_overrides wbo
+    WHERE wbo.question_id = ${alias}.id AND wbo.state = 'removed'
+  )`;
+  return `((${base}) OR ${kept}) AND NOT ${removed}`;
+}
+
 /**
  * 题目集合口径（三种知识树共用，统计与开练必须同口径）：
- * - wrong：每题最近一次作答仍为错（订正答对即自动移出错题）；
+ * - wrong：每题最近一次作答仍为错（订正答对即自动移出错题），逐题 kept/removed 覆盖生效；
  * - favorite：任一作答记录带收藏标记；
  * - note：存在关联到该题的笔记。
  */
 export function knowledgeWhereSql(kind: KnowledgeKind, alias: string, filter?: KnowledgeFilter): string {
-  const since = filter?.sinceMs !== undefined && filter.sinceMs > 0 ? filter.sinceMs : null;
-  const until = filter?.untilMs !== undefined && filter.untilMs > 0 ? filter.untilMs : null;
+  const { since, until } = filterRange(filter);
   // 时间过滤片段（按记录时间 answered_at / 笔记 updated_at）
-  const timeCond = (col: string): string => {
-    const parts: string[] = [];
-    if (since !== null) parts.push(`${col} >= ${Math.floor(since)}`);
-    if (until !== null) parts.push(`${col} <= ${Math.floor(until)}`);
-    return parts.length > 0 ? ` AND ${parts.join(' AND ')}` : '';
-  };
+  const timeCond = (col: string): string => rangeSql(col, since, until);
 
   if (kind === 'wrong') {
-    const autoRemove = filter?.wrongAutoRemove !== false; // 默认 true
-    const base = !autoRemove
-      ? // 关闭自动移除：曾经错过即算错题（任何一条 is_correct=0 记录，按时间过滤）
-        `EXISTS (
-          SELECT 1 FROM answer_records ar
-          WHERE ar.question_id = ${alias}.id AND ar.is_correct = 0${timeCond('ar.answered_at')}
-        )`
-      : // 开启自动移除（默认）：每题最近一次作答仍错；时间过滤作用于最近一次记录。
-        // 走 question_latest_outcome 物化表（PK 查找 + (is_correct, answered_at) 索引），
-        // 不再对 answer_records 做 ROW_NUMBER 全表扫描。
-        `${alias}.id IN (
-          SELECT qlo.question_id FROM question_latest_outcome qlo
-          WHERE qlo.is_correct = 0${timeCond('qlo.answered_at')}
-        )`;
-    // 逐题覆盖：错题训练答对后用户选择「保留」→ kept；选择「移出」→ removed。
-    const kept = `EXISTS (
-      SELECT 1 FROM wrong_book_overrides wbo
-      WHERE wbo.question_id = ${alias}.id AND wbo.state = 'kept'${timeCond('wbo.updated_at')}
-    )`;
-    const removed = `EXISTS (
-      SELECT 1 FROM wrong_book_overrides wbo
-      WHERE wbo.question_id = ${alias}.id AND wbo.state = 'removed'
-    )`;
-    return `((${base}) OR ${kept}) AND NOT ${removed}`;
+    // 与错题变式组卷池共用同一片段：任何一处单独改口径都会让「保留/移出」互相矛盾。
+    return wrongBookScopeSql(alias, filter);
   }
   if (kind === 'favorite') {
     return `${alias}.id IN (
@@ -971,10 +1011,12 @@ export function scopeQuestionIds(ctx: DbContext, scope: 'undone' | 'wrong'): Set
     );
     return new Set(rows.map((r) => r.question_id));
   }
+  // 错题范围开练：必须与错题本列表**同一口径**（复用 wrongBookScopeSql）。
+  // 历史 bug：这里曾只写 `qlo.is_correct = 0`，导致「按错题范围开练」会抽到用户
+  // 已经选择「移出错题本」的题，反而抽不到「答对后选择保留」的题——直接违背用户意图。
   const rows = queryAll<QuestionIdRow>(
     ctx.raw,
-    `SELECT qlo.question_id AS question_id FROM question_latest_outcome qlo
-     WHERE qlo.is_correct = 0`
+    `SELECT q.id AS question_id FROM questions q WHERE ${wrongBookScopeSql('q')}`
   );
   return new Set(rows.map((r) => r.question_id));
 }

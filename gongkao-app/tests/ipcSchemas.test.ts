@@ -99,12 +99,35 @@ describe('IPC Zod 校验：新字段不被静默 strip', () => {
     const parsed = reqSchemas['session:list'].parse({
       page: 1,
       pageSize: 20,
-      kind: 'study',
+      kind: 'drill',
       sinceMs: 1_700_000_000_000,
       untilMs: 1_800_000_000_000
     });
-    expect(parsed.kind).toBe('study');
+    expect(parsed.kind).toBe('drill');
     expect(parsed.sinceMs).toBe(1_700_000_000_000);
     expect(parsed.untilMs).toBe(1_800_000_000_000);
+  });
+
+  /**
+   * 回归保护：背题模式已于 schema v14 移除，kind='study' 必须被拒绝而不是
+   * 「接受但恒返回空集」——后者是契约欺骗，调用方无法区分「没有背题场次」和「功能已删除」。
+   */
+  it("session:list 拒绝已移除的 kind='study'", () => {
+    expect(() =>
+      reqSchemas['session:list'].parse({ page: 1, pageSize: 20, kind: 'study' })
+    ).toThrow();
+  });
+
+  /**
+   * 关闭保存失败后的动作只有两个：retry（重试保存）与 forceQuit（明确不保存退出）。
+   * 默认动作「点 X」由主进程直接最小化，不经过这里，避免渲染层误传未知动作导致退出。
+   */
+  it('app:closeRecovery 只接受 retry / forceQuit', () => {
+    expect(reqSchemas['app:closeRecovery'].parse({ action: 'retry' })).toEqual({ action: 'retry' });
+    expect(reqSchemas['app:closeRecovery'].parse({ action: 'forceQuit' })).toEqual({
+      action: 'forceQuit'
+    });
+    expect(() => reqSchemas['app:closeRecovery'].parse({ action: 'quit' })).toThrow();
+    expect(() => reqSchemas['app:closeRecovery'].parse({ action: 'retry', extra: 1 })).toThrow();
   });
 });

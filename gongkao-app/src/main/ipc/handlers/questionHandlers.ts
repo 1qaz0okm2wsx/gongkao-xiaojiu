@@ -5,6 +5,7 @@
 import type { IpcMainInvokeEvent } from 'electron';
 import { dialog } from 'electron';
 import { readFileSync, existsSync, statSync, openSync, writeSync, fsyncSync, closeSync, renameSync, rmSync } from 'node:fs';
+import path from 'node:path';
 import type { ExportQuestionsReq, ExportQuestionsRes, IpcContract } from '../contract';
 import type { ImportProgress } from '@shared/types';
 import {
@@ -54,6 +55,40 @@ function exportTimestamp(date: Date = new Date()): string {
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(
     date.getHours()
   )}${pad(date.getMinutes())}`;
+}
+
+/**
+ * E2E fixture 目录前缀校验（P3-10）。
+ *
+ * 自动化脚本无法操作原生文件对话框，因此 `GONGKAO_E2E=1` 时允许固定 token 跳过
+ * 单次凭证校验。但「跳过凭证」不能让渲染层读取**任意**本地文件：生产构建若误带该
+ * 环境变量（或用户环境被污染），被注入的渲染层就能用公开的固定 token 探测磁盘上的
+ * 任意 JSON/CSV。所以 e2e 分支必须同时满足：
+ *   1. `GONGKAO_E2E=1`；
+ *   2. `GONGKAO_E2E_FIXTURE_DIR` 已指定（未指定则直接拒绝，不退回旧行为）；
+ *   3. 目标路径经 `path.resolve` 后确实落在该目录内。
+ *
+ * 边界处理（Windows 大小写不敏感）：
+ * - 用 `path.relative` 判断包含关系，而不是字符串 `startsWith`：`C:\fx-evil` 相对
+ *   `C:\fx` 得到 `..\fx-evil`，不会被误判为在目录内（`startsWith` 会命中）。
+ * - Windows 下 `path.relative` 大小写不敏感（`C:\FX` vs `c:\fx` 得 `''`），
+ *   与真实文件系统语义一致，不会把同一目录的不同大小写写法误判为越界。
+ * - 相对结果为空字符串表示路径就是目录本身，不是文件，按越界拒绝。
+ */
+function resolveE2eFixturePath(candidate: string): string {
+  const fixtureDir = process.env['GONGKAO_E2E_FIXTURE_DIR'] ?? '';
+  if (fixtureDir.trim() === '') {
+    throw new Error(
+      'E2E 模式未配置 fixture 目录（GONGKAO_E2E_FIXTURE_DIR），已拒绝读取任意本地文件'
+    );
+  }
+  const base = path.resolve(fixtureDir);
+  const resolved = path.resolve(candidate);
+  const relative = path.relative(base, resolved);
+  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error(`E2E 模式下只允许读取 fixture 目录内的文件：${candidate}`);
+  }
+  return resolved;
 }
 
 /**
@@ -207,9 +242,13 @@ export const questionHandlers: Partial<{
   'import:parseFile': (payload, event) => {
     // E2E 脚本无法操作原生文件对话框，显式测试模式下才允许固定 fixture token；
     // 生产运行（未设置 GONGKAO_E2E）必须走主进程 dialog 签发的单次凭证。
+    // e2e 分支同时受 fixture 目录白名单约束（见 resolveE2eFixturePath），
+    // 不再等于「跳过校验即可读任意路径」。
     const e2eFixtureToken =
       process.env['GONGKAO_E2E'] === '1' && payload.fileToken === 'e2e-fixture';
-    if (!e2eFixtureToken) {
+    if (e2eFixtureToken) {
+      resolveE2eFixturePath(payload.path);
+    } else {
       // 只允许读取主进程 dialog 刚签发凭证的那个文件，渲染层不能自行指定任意路径。
       consumeFileToken(payload.fileToken, payload.path, event.sender.id);
     }

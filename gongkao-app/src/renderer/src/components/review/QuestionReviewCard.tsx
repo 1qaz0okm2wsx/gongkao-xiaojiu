@@ -5,6 +5,8 @@
  * 与粉笔解析页一致，但去掉了会员广告/解析视频等推广位。
  */
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
+import { SourceMissingNotice } from '@renderer/components/common/SourceMissingNotice';
+import { isMissingSourceAnswer, isMissingSourceExplanation } from '@renderer/lib/sourceContent';
 import { QuestionNoteInline } from '@renderer/components/practice/QuestionNoteInline';
 import {
   DIFFICULTY_LABELS,
@@ -103,7 +105,9 @@ export function QuestionReviewCard({
         <span>
           正确答案：
           <span className="font-bold text-green-700 dark:text-green-300">
-            {answerText(question.correctAnswer, question)}
+            {isMissingSourceAnswer(question.correctAnswer)
+              ? '源数据缺失'
+              : answerText(question.correctAnswer, question)}
           </span>
         </span>
         {latest !== undefined && latest.userAnswer !== null && (
@@ -113,11 +117,17 @@ export function QuestionReviewCard({
         )}
       </div>
 
-      {question.explanation !== '' && (
-        <div>
-          <div className="mb-1 text-xs font-semibold text-slate-500 dark:text-slate-400">解析</div>
-          <MarkdownView content={question.explanation} className="text-sm" />
-        </div>
+      {isMissingSourceAnswer(question.correctAnswer) && <SourceMissingNotice kind="answer" />}
+
+      {isMissingSourceExplanation(question.explanation) ? (
+        <SourceMissingNotice kind="explanation" />
+      ) : (
+        question.explanation !== '' && (
+          <div>
+            <div className="mb-1 text-xs font-semibold text-slate-500 dark:text-slate-400">解析</div>
+            <MarkdownView content={question.explanation} className="text-sm" />
+          </div>
+        )
       )}
 
       <QuestionNoteInline

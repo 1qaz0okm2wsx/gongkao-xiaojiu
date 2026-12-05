@@ -168,9 +168,9 @@ export interface SaveQuestionReq {
   tags: string[];
 }
 
-/** 练习历史筛选：kind=全部/练习/试卷/背题；时间按开始时间过滤 */
+/** 练习历史筛选：kind=全部/练习/试卷/专题练习；时间按开始时间过滤。背题模式已于 schema v14 移除，无 'study' */
 export interface SessionListReq extends PageReq {
-  kind?: 'all' | 'practice' | 'paper' | 'drill' | 'study' | undefined;
+  kind?: 'all' | 'practice' | 'paper' | 'drill' | undefined;
   sinceMs?: number | undefined;
   untilMs?: number | undefined;
   /** 只列出真正开始作答过的场次：组卷后未答一题就离开/交卷的空白场次不进练习历史 */
@@ -319,13 +319,19 @@ export interface IpcEventContract {
   'source:progress': SourceImportProgress;
   /** 个人数据缓存初始化完成（启动后台任务；失败不阻塞界面） */
   'app:dataReady': AppDataReadyPayload;
+  /**
+   * 关闭前保存失败：主进程已把窗口最小化并保持运行（不会自动退出）。
+   * 渲染层据此显示非模态提示，提供「重试保存 / 不保存直接退出」。
+   */
+  'app:closeSaveFailed': { message: string };
 }
 
 export const IPC_EVENT_CHANNELS = [
   'import:progress',
   'content:progress',
   'source:progress',
-  'app:dataReady'
+  'app:dataReady',
+  'app:closeSaveFailed'
 ] as const;
 export type IpcEventChannel = (typeof IPC_EVENT_CHANNELS)[number];
 
@@ -567,6 +573,12 @@ export interface IpcContract {
   'app:info': { req: Record<string, never>; res: { info: AppInfo } };
   /** 播放系统提示音（后台导入完成等非阻塞提醒） */
   'app:beep': { req: Record<string, never>; res: OkRes };
+  /**
+   * 关闭保存失败后的用户选择：
+   * - retry：重新保存（默认路径是最小化，不退出）
+   * - forceQuit：用户明确选择“不保存直接退出”
+   */
+  'app:closeRecovery': { req: { action: 'retry' | 'forceQuit' }; res: OkRes };
 
   /* 题库内容包 / 数据库恢复 */
   /** 启动门禁：数据库健康状态 + 内置内容包/仓库配置概览 */

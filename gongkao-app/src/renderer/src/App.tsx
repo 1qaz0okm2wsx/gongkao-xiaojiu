@@ -285,6 +285,8 @@ export function App(): JSX.Element {
   });
   /** 内容包导入完成后递增，用于重挂当前路由，让页面重新拉取新题库。 */
   const [contentVersion, setContentVersion] = useState(0);
+  /** 关闭前保存失败原因；主进程已把窗口最小化并保持运行，这里只做非模态提示。 */
+  const [closeSaveError, setCloseSaveError] = useState<string | null>(null);
   const progress = useContentProgress();
   const importRunningRef = useRef(false);
   const lastStatusRef = useRef<RecoveryStatus | null>(null);
@@ -401,6 +403,24 @@ export function App(): JSX.Element {
     return off;
   }, []);
 
+  // 关闭保存失败：主进程只最小化、不退出；恢复窗口后显示非模态提示，由用户决定重试或强制退出。
+  useEffect(() => {
+    const off = onEvent('app:closeSaveFailed', (payload) => {
+      setCloseSaveError(payload.message);
+    });
+    return off;
+  }, []);
+
+  const retryCloseSave = useCallback(() => {
+    // 先收起旧提示；若重试仍失败，主进程会再次发事件把横幅弹回来。
+    setCloseSaveError(null);
+    void invoke('app:closeRecovery', { action: 'retry' }).catch(() => undefined);
+  }, []);
+
+  const forceQuitWithoutSave = useCallback(() => {
+    void invoke('app:closeRecovery', { action: 'forceQuit' }).catch(() => undefined);
+  }, []);
+
   const retry = useCallback(() => {
     resumeBundledAfterRetryRef.current = true;
     setAttempt((n) => n + 1);
@@ -445,6 +465,37 @@ export function App(): JSX.Element {
 
   return (
     <HashRouter>
+      {closeSaveError !== null && (
+        <div
+          role="alert"
+          className="fixed inset-x-4 bottom-4 z-[100] mx-auto max-w-3xl rounded-lg border border-red-300 bg-white p-4 shadow-xl dark:border-red-800 dark:bg-slate-900"
+        >
+          <div className="font-semibold text-red-700 dark:text-red-300">
+            个人数据保存失败，窗口已最小化
+          </div>
+          <p className="mt-1 break-words text-sm text-slate-600 dark:text-slate-300">
+            {closeSaveError}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            应用不会自动退出。建议先排除磁盘/目录问题并重试保存；只有明确选择“不保存直接退出”才会丢弃本次未落盘的改动。
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className="btn-primary" onClick={retryCloseSave}>
+              重试保存并退出
+            </button>
+            <button type="button" className="btn-outline" onClick={forceQuitWithoutSave}>
+              不保存直接退出
+            </button>
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => setCloseSaveError(null)}
+            >
+              继续使用
+            </button>
+          </div>
+        </div>
+      )}
       <ContentVersionContext.Provider value={contentVersion}>
         <Routes>
           <Route element={<Layout />}>

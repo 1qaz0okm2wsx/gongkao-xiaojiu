@@ -426,17 +426,17 @@ if (e2e !== '') {
     `count=${payload.exportCount} canceled=${payload.exportCanceled}`);
   const expectedPackTotal = payload.bundledPackTotal;
   check(
-    '16. 安装包内两个真实内容包可见（行测 39 套 3491 题 / 申论 1652 套 5968 题）',
+    '16. 安装包内两个真实内容包可见（行测 39 套 3491 题 / 申论 1652 套 5943 题）',
     packagedPackPresent &&
       payload.dbHealthy === true &&
       Array.isArray(payload.bundledPacks) &&
       payload.bundledPacks.some((p) => p.packId === 'fenbi-real-papers' && p.questionCount === 3491) &&
-      payload.bundledPacks.some((p) => p.packId === 'fenbi-shenlun' && p.questionCount === 5968) &&
-      expectedPackTotal === 9459,
+      payload.bundledPacks.some((p) => p.packId === 'fenbi-shenlun' && p.questionCount === 5943) &&
+      expectedPackTotal === 9434,
     `present=${packagedPackPresent} packs=${JSON.stringify(payload.bundledPacks)} total=${expectedPackTotal}`
   );
   check(
-    '17. 首次导入 9459 题（两包）；重复 ensureBundled 幂等',
+    '17. 首次导入 9434 题（两包）；重复 ensureBundled 幂等',
     payload.ensureImported === expectedPackTotal &&
       payload.ensureTotal === expectedPackTotal &&
       payload.afterEnsureTotal === expectedPackTotal &&

@@ -19,7 +19,10 @@ vi.mock('electron', () => ({
 }));
 
 import { closeDb, getDb } from '@main/db/client';
-import { composeShenlunSourceQuestions } from '@main/services/sourceLibraryService';
+import {
+  composeShenlunSourceQuestions,
+  importShenlunSourcePaper
+} from '@main/services/sourceLibraryService';
 
 const sourceRoot = path.resolve(process.cwd(), '历年试卷', '题库');
 const hasSource = existsSync(path.join(sourceRoot, '申论', 'catalog.json'));
@@ -78,5 +81,39 @@ describeIfSource('申论真实源题库智能组卷', () => {
       .prepare("SELECT COUNT(*) AS c FROM questions WHERE module LIKE 'shenlun_%'")
       .get() as { c: number };
     expect(count.c).toBe(5);
+  }, 180_000);
+
+  it('导语母题不单独成题：2010 国考副省级只导入 5 道可作答小题', async () => {
+    const ctx = getDb();
+    const result = await importShenlunSourcePaper(ctx, 97);
+    expect(result.questionCount).toBe(5);
+    const rows = ctx.raw
+      .prepare(
+        `SELECT q.external_id AS externalId
+         FROM paper_questions pq
+         JOIN questions q ON q.id = pq.question_id
+         WHERE pq.paper_id = ?
+         ORDER BY pq.section_index, pq.question_number`
+      )
+      .all('fenbi-shenlun-97') as Array<{ externalId: string }>;
+    expect(rows.map((row) => row.externalId)).toEqual([
+      'shenlun-9701',
+      'shenlun-9702',
+      'shenlun-9710',
+      'shenlun-9720',
+      'shenlun-9730'
+    ]);
+    expect(rows.some((row) => row.externalId === 'shenlun-9700')).toBe(false);
+  }, 180_000);
+
+  it('solution 字段里的 HTML 解析会被保留，不再误标为源数据缺失', async () => {
+    const ctx = getDb();
+    await importShenlunSourcePaper(ctx, 37);
+    const row = ctx.raw
+      .prepare("SELECT explanation FROM questions WHERE external_id = 'shenlun-3721'")
+      .get() as { explanation: string } | undefined;
+    expect(row).toBeDefined();
+    expect(row?.explanation).not.toContain('粉笔源数据未提供解析');
+    expect(row?.explanation).toContain('第一步');
   }, 180_000);
 });

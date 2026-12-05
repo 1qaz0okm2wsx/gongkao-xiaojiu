@@ -48,6 +48,9 @@ export function QuestionReviewList({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // 防重入：busy 的 setState 是异步的，快速双击「错题训练 / 开始练习全部」仍会发出两次
+  // session:startByScope，第二个会话无人进入，成为练习历史的孤儿记录。用同步 ref 在入口拦截。
+  const startingRef = useRef(false);
   const requestSeqRef = useRef(0);
 
   useEffect(() => {
@@ -94,14 +97,19 @@ export function QuestionReviewList({
         if (seq !== requestSeqRef.current) return;
         setItems((prev) => {
           const base = append ? prev : [];
-          const seen = new Set(
-            base.map((item) => item.detail?.question.fingerprint ?? item.summary.id)
-          );
+          // 服务端分页列表只按主键 id 去重，绝不按题干内容（fingerprint）去重。
+          // question:list 的 total 与分页都由服务端给出，前端再按内容合并会让
+          // items.length 永远小于 total，hasMore 恒为 true，「加载更多」永远点不完。
+          // 注：questions.fingerprint 目前带唯一索引（questions_fingerprint_uq），
+          // 因此按 fingerprint 去重恰好等价于按 id 去重；但列表的正确性不应依赖
+          // 这条与展示无关的库内不变量，按内容去重属于越权，一旦该不变量变化就会静默丢行。
+          // 保留 id 去重只用于挡住「加载更多」快速双击导致的同一页重复追加
+          // （loadingMore 的 setState 同样是异步的），id 唯一，不会丢弃真实行。
+          const seen = new Set(base.map((item) => item.summary.id));
           const fresh: Item[] = [];
           for (const item of details) {
-            const key = item.detail?.question.fingerprint ?? item.summary.id;
-            if (seen.has(key)) continue;
-            seen.add(key);
+            if (seen.has(item.summary.id)) continue;
+            seen.add(item.summary.id);
             fresh.push(item);
           }
           return [...base, ...fresh];
@@ -126,7 +134,8 @@ export function QuestionReviewList({
   }, [load]);
 
   const startPractice = async (): Promise<void> => {
-    if (busy) return;
+    if (startingRef.current) return;
+    startingRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -141,6 +150,7 @@ export function QuestionReviewList({
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      startingRef.current = false;
       setBusy(false);
     }
   };

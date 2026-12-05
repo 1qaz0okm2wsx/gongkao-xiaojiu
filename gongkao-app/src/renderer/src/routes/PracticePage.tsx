@@ -6,8 +6,9 @@
  * 模块首题前展示「模块引导卡」；解析面板默认收起、提交后展开（信息条 + 解析 + 考点 + 来源 + 笔记，无广告）。
  * 键盘：← → 翻题；A/B/C/D 或 1-4 选；Enter 提交当前题；Ctrl+Enter 交卷。
  * 多题模式：同一 groupId 的题组共享材料分屏展示。
- * 背题模式（session.studyMode）：直接展示答案与解析，隐藏计时/交卷，选项与标记全部只读；
- * 界面与 store 双重拦截 session:saveAnswer，确保不污染错题本、正确率与统计。
+ * 背题模式：**已于 schema v14 移除**（见 src/main/db/client.ts:479 的迁移）。
+ * 本文件保留的 `const studyMode = false;` 是该功能移除后的正确终态（不再是 session.studyMode），
+ * 相关的只读分支已不可达，仅为避免大范围改动而保留；新增代码请勿依赖它们。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -35,6 +36,8 @@ import { useSessionStore } from '@renderer/stores/sessionStore';
 import type { PerQuestionState } from '@renderer/stores/sessionStore';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
+import { SourceMissingNotice } from '@renderer/components/common/SourceMissingNotice';
+import { isMissingSourceAnswer, isMissingSourceExplanation } from '@renderer/lib/sourceContent';
 import { DraftPad } from '@renderer/components/practice/DraftPad';
 import { NoteEditorPopover } from '@renderer/components/practice/NoteEditorPopover';
 import { QuestionNoteInline } from '@renderer/components/practice/QuestionNoteInline';
@@ -47,7 +50,21 @@ import {
   MIN_COUNTDOWN_SECONDS,
   QUESTION_TYPE_LABELS
 } from '@shared/constants';
-import type { ExamModule, Question, QuestionHistory, ScoreDistribution, SessionScoreResult } from '@shared/types';
+import type {
+  ExamModule,
+  Question,
+  QuestionHistory,
+  ScoreDistribution,
+  SessionFinishRes,
+  SessionScoreResult
+} from '@shared/types';
+
+/**
+ * 倒计时自动交卷的重试预算：最多 3 次尝试（含首次）、间隔 1s。
+ * 收敛在 doFinish 内部而不是交给每秒 check 无限重试——见 doFinish 的注释。
+ */
+const AUTO_FINISH_MAX_ATTEMPTS = 3;
+const AUTO_FINISH_RETRY_DELAY_MS = 1000;
 
 /* ============================== 计时器 ============================== */
 
@@ -310,6 +327,7 @@ function ExplanationPanel({
   const perQuestion = useSessionStore((s) => s.perQuestion);
   const index = useSessionStore((s) => s.index);
   const setErrorReason = useSessionStore((s) => s.setErrorReason);
+  // 背题模式已于 schema v14 移除（见 client.ts:479）；恒 false 是正确终态，勿改回读 session.studyMode。
   const studyMode = false;
   const reviewMode = useSessionStore((s) => s.reviewMode);
 
@@ -401,6 +419,7 @@ function ExplanationPanel({
   }
 
   const correctAnswer = per?.correctAnswer ?? q.correctAnswer;
+  const missingSourceAnswer = isMissingSourceAnswer(correctAnswer);
   const correctText = formatAnswerText(correctAnswer, q);
   const userText = formatAnswerText(per?.userAnswer ?? null, q);
   const objectiveType =
@@ -426,7 +445,11 @@ function ExplanationPanel({
       <div className="flex items-center gap-3 bg-slate-50 px-6 py-3 dark:bg-slate-800/60">
         <div className="min-w-0 flex-1">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          <InfoStat value={correctText} label="正确答案" tone={studyMode || isObjective ? 'green' : 'default'} />
+          <InfoStat
+            value={missingSourceAnswer ? '源数据缺失' : correctText}
+            label="正确答案"
+            tone={missingSourceAnswer ? 'default' : studyMode || isObjective ? 'green' : 'default'}
+          />
           {studyMode ? (
             <InfoStat value="背题" label="模式（不记录作答）" tone="blue" />
           ) : (
@@ -463,8 +486,11 @@ function ExplanationPanel({
       </div>
       {!collapsed && (
         <div className="max-h-[52vh] overflow-auto px-6 py-4">
+          {missingSourceAnswer && <SourceMissingNotice kind="answer" />}
           <SectionTitle>解析</SectionTitle>
-          {q.explanation !== '' ? (
+          {isMissingSourceExplanation(q.explanation) ? (
+            <SourceMissingNotice kind="explanation" />
+          ) : q.explanation !== '' ? (
             <MarkdownView content={q.explanation} className="mt-2 text-[15px]" />
           ) : (
             <p className="mt-2 text-sm text-slate-400">本题暂无解析。</p>
@@ -678,6 +704,7 @@ function QuestionCard({
   const toggleUncertain = useSessionStore((s) => s.toggleUncertain);
   const toggleFavorite = useSessionStore((s) => s.toggleFavorite);
   const index = useSessionStore((s) => s.index);
+  // 背题模式已于 schema v14 移除（见 client.ts:479）；恒 false 是正确终态，勿改回读 session.studyMode。
   const studyMode = false;
 
   const per = perQuestion[q.id];
@@ -1313,6 +1340,7 @@ export function PracticePage(): JSX.Element {
   const loadSession = useSessionStore((s) => s.loadSession);
   const reset = useSessionStore((s) => s.reset);
   const session = useSessionStore((s) => s.session);
+  // 背题模式已于 schema v14 移除（见 client.ts:479）；恒 false 是正确终态，勿改回读 session.studyMode。
   const studyMode = false;
   const questions = useSessionStore((s) => s.questions);
   const perQuestion = useSessionStore((s) => s.perQuestion);
@@ -1401,6 +1429,8 @@ export function PracticePage(): JSX.Element {
   /** 错题训练中已询问过「是否移出错题本」的题目，避免重复弹窗。 */
   const wrongPromptedRef = useRef<Set<string>>(new Set());
   const [autoSubmitted, setAutoSubmitted] = useState(false);
+  /** 自动交卷重试耗尽：提示用户手动交卷（此时 autoFinishRef 仍为 true，自动路径已停） */
+  const [autoFinishError, setAutoFinishError] = useState(false);
 
   useEffect(() => {
     if (sessionId !== undefined) {
@@ -1410,6 +1440,7 @@ export function PracticePage(): JSX.Element {
       autoFinishRef.current = false;
       wrongPromptedRef.current.clear();
       setAutoSubmitted(false);
+      setAutoFinishError(false);
       void loadSession(sessionId);
     }
     return () => reset();
@@ -1560,24 +1591,60 @@ export function PracticePage(): JSX.Element {
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [settingsOpen]);
 
-  const doFinish = useCallback(async (): Promise<void> => {
-    if (submittedRef.current) return;
-    submittedRef.current = true;
-    // 复盘模式：会话已交卷，不重复调用主进程（否则会用新时间覆盖原总用时）
-    if (reviewMode) {
-      openResult();
+  /**
+   * 交卷。`auto=true` 表示由倒计时归零触发。
+   *
+   * 为什么重试收敛在这里、而不是让每秒 check 反复调 doFinish：
+   * check 的节拍是 1s，若只在失败时复位 autoFinishRef，下一秒就会再开一轮；
+   * 主进程持续失败（数据库锁、磁盘满）时等于每秒打一次 session:finish 的无限重试，
+   * 只会把主进程压得更死。所以这里做**有界**重试（3 次 / 间隔 1s），
+   * 耗尽后把 autoFinishRef 保留为 true 作为「本场自动交卷终点闩」，
+   * 让 check 彻底停下，交还用户手动交卷。
+   *
+   * 手动交卷不重试：用户在屏幕前，失败必须立刻可见（store 会写 actionError），
+   * 静默重试 2s 只会让人以为「点了没反应」。
+   */
+  const doFinish = useCallback(
+    async (opts?: { auto?: boolean }): Promise<void> => {
+      if (submittedRef.current) return;
+      submittedRef.current = true;
+      // 复盘模式：会话已交卷，不重复调用主进程（否则会用新时间覆盖原总用时）
+      if (reviewMode) {
+        openResult();
+        setConfirmSubmit(false);
+        setSheetOpen(false);
+        return;
+      }
+      const isAuto = opts?.auto === true;
+      const maxAttempts = isAuto ? AUTO_FINISH_MAX_ATTEMPTS : 1;
+      let res: SessionFinishRes | null = null;
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        res = await finish();
+        if (res !== null) break;
+        // 最后一次失败后不再等待：重试预算已耗尽，直接进入失败收尾
+        if (attempt < maxAttempts) {
+          await new Promise<void>((resolve) => {
+            window.setTimeout(resolve, AUTO_FINISH_RETRY_DELAY_MS);
+          });
+        }
+      }
       setConfirmSubmit(false);
+      if (res === null) {
+        // 无论自动还是手动，失败都要解锁，否则用户再也点不动交卷
+        submittedRef.current = false;
+        if (isAuto) {
+          // autoFinishRef 故意不复位：见上方注释，复位会让每秒 check 再开一轮无限重试。
+          // autoSubmitted 复位，避免结果页/横幅谎称「已自动交卷」。
+          setAutoSubmitted(false);
+          setAutoFinishError(true);
+        }
+        return;
+      }
+      setAutoFinishError(false);
       setSheetOpen(false);
-      return;
-    }
-    const res = await finish();
-    setConfirmSubmit(false);
-    if (res === null) {
-      submittedRef.current = false;
-      return;
-    }
-    setSheetOpen(false);
-  }, [finish, openResult, reviewMode]);
+    },
+    [finish, openResult, reviewMode]
+  );
 
   // 错题训练：答对后询问是否移出错题本；选择保留会写 kept 覆盖，不再靠全局开关。
   useEffect(() => {
@@ -1630,10 +1697,14 @@ export function PracticePage(): JSX.Element {
         0,
         Math.floor((Date.now() - current.startedAt - st.pausedTotalMs) / 1000)
       );
-      if (current.durationSeconds - elapsed <= 0) {
+      // 口径必须与 <Timer> 的显示完全一致（见 Timer 内 Math.max(MIN_COUNTDOWN_SECONDS, ...)）：
+      // 历史/绕过 UI 创建的会话 durationSeconds 可能 < 120，主进程只对**新建**会话强制 >=120。
+      // 若此处直接用原始 durationSeconds，界面还在显示剩余时间、后台却已交卷 → 用户「无预警交卷」。
+      const limitSeconds = Math.max(MIN_COUNTDOWN_SECONDS, current.durationSeconds);
+      if (limitSeconds - elapsed <= 0) {
         autoFinishRef.current = true;
         setAutoSubmitted(true);
-        void doFinish();
+        void doFinish({ auto: true });
       }
     };
     check();
@@ -1904,6 +1975,23 @@ export function PracticePage(): JSX.Element {
           className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
         >
           考试时间到，已自动交卷并生成成绩报告。
+        </div>
+      )}
+      {autoFinishError && finished === null && (
+        <div
+          role="alert"
+          className="flex shrink-0 items-center justify-between gap-3 border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300"
+        >
+          <span>
+            考试时间已到，但自动交卷连续失败（已重试 {AUTO_FINISH_MAX_ATTEMPTS} 次）。请点击右上角「交卷」手动提交，否则本次作答可能丢失。
+          </span>
+          <button
+            type="button"
+            className="btn-ghost shrink-0 px-2 py-0.5 text-xs"
+            onClick={() => void doFinish()}
+          >
+            立即交卷
+          </button>
         </div>
       )}
       {actionError !== null && (

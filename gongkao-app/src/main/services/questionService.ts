@@ -33,7 +33,7 @@ import { hasAnswerValue, summarizeStem } from '@shared/text';
 import { deleteNoteFts } from '@main/db/client';
 import { deleteHighlightsForQuestions } from './essayService';
 import { dropLatestOutcomes, refreshLatestOutcome, setLatestFlag } from './latestOutcome';
-import { knowledgeWhereSql } from './analytics';
+import { knowledgeWhereSql, wrongBookScopeSql } from './analytics';
 import { normalizeChoiceAnswer } from './grade';
 import { countQuestionImages } from './imageStats';
 import { queryAll, queryOne, type SqlParam } from '@main/db/sql';
@@ -286,7 +286,7 @@ export function listQuestions(ctx: DbContext, req: ListQuestionsReq): PageRes<Qu
             q.has_images, q.image_count, q.created_at,
             EXISTS(SELECT 1 FROM notes n WHERE n.target_type = 'question' AND n.target_id = q.id) AS has_note,
             EXISTS(SELECT 1 FROM question_latest_flags qf WHERE qf.question_id = q.id AND qf.marked_favorite = 1) AS favorite,
-            EXISTS(SELECT 1 FROM question_latest_outcome qlo WHERE qlo.question_id = q.id AND qlo.is_correct = 0) AS wrong
+            CASE WHEN ${wrongBookScopeSql('q')} THEN 1 ELSE 0 END AS wrong
      FROM questions q
      ${whereSql}
      ${orderSql}

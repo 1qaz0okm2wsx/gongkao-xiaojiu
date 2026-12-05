@@ -1,6 +1,6 @@
 # PROGRESS — 公考小究开发进度
 
-> **📦 当前交付物**：`release/公考小究-0.7.1-x64-setup.exe`（563.8MB，2026-12-03 22:24 按最终源码重建）+ 完整 `release/win-unpacked`（免安装版）；`verify:package` 12/12、`verify:packaged-main` 21/21；`verify:live` 44/44、`verify:recovery` 11/11、`verify:all-buttons` 15 页全过。
+> **📦 当前交付物**：`release/公考小究-0.7.1-x64-setup.exe`（563.4MB / 590,757,166 字节，2026-12-05 15:41 按第三轮修复源码重建）+ 完整 `release/win-unpacked`（免安装版）；`verify:package` 12/12、`verify:packaged-main` 21/21；`verify:live` 44/44、`verify:recovery` 11/11。
 > 打包输出目录已固定为 `release`，**不再新建 release-v2/v3/… 历史目录**；历史重复目录已清理，
 > 仅 `release/win-unpacked` 里残留一个被系统锁定的旧 asar（不影响安装包，重启后可删，见 `CLEANUP-RELEASES.md`）。
 > **安装包必须从纯英文父目录启动**（本机实测中文父目录会让 NSIS 直接 exit 2）：用 `release/install-from-ascii-path.cmd`。

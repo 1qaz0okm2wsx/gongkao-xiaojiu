@@ -30,6 +30,7 @@ import path from 'node:path';
 import { app } from 'electron';
 import type { DbContext } from '@main/db/client';
 import { resolveSourceRoot } from './sourceLibraryService';
+import { wrongBookScopeSql } from './analytics';
 
 interface PersonalCatalogEntry {
   subject: 'xingce' | 'shenlun';
@@ -500,8 +501,8 @@ export function syncQuestionCollections(ctx: DbContext): void {
                   WHERE ar.question_id = q.id AND ar.user_answer IS NOT NULL) AS attemptCount,
                 (SELECT COUNT(*) FROM answer_records ar
                   WHERE ar.question_id = q.id AND ar.is_correct = 0) AS wrongCount
-         FROM question_latest_outcome lo JOIN questions q ON q.id = lo.question_id
-         WHERE lo.is_correct = 0 AND ${subject.moduleLike}
+         FROM questions q LEFT JOIN question_latest_outcome lo ON lo.question_id = q.id
+         WHERE ${wrongBookScopeSql('q')} AND ${subject.moduleLike}
          ORDER BY lo.answered_at DESC`
       )
       .all() as Array<Record<string, unknown>>;

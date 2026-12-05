@@ -203,10 +203,11 @@ export const analyticsHandlers: Partial<{
   },
 
   'drill:start': (payload) => {
-    const found = getDrill(getDb(), payload.id);
+    const ctx = getDb();
+    const found = getDrill(ctx, payload.id);
     if (found === null) throw new Error(`专题练习不存在: ${payload.id}`);
     if (found.questionIds.length === 0) throw new Error('该专题练习没有题目');
-    const started = startSession(getDb(), {
+    const started = startSession(ctx, {
       mode: 'special_drill',
       title: found.drill.title,
       questionIds: found.questionIds,
@@ -214,7 +215,10 @@ export const analyticsHandlers: Partial<{
       durationSeconds: undefined,
       studyMode: payload.studyMode === true
     });
-    updateDrillStatus(getDb(), payload.id, 'in_progress');
+    updateDrillStatus(ctx, payload.id, 'in_progress');
+    // 开练会把 drills.status 写为 in_progress，与 drill:updateStatus 同属用户数据变更，
+    // 必须一并调度导出，否则 1.5s 防抖窗口内退出且 flush 失败时专题状态会回退。
+    scheduleUserDataExport(ctx, 1500, { collections: ['drills'] });
     return { sessionId: started.sessionId };
   }
 };

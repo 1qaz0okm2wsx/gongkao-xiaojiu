@@ -32,6 +32,8 @@ import { captureSessionEndSnapshot } from './goalService';
 import { refreshLatestOutcome, setLatestFlag } from './latestOutcome';
 import { rowToQuestion } from './questionService';
 import { scoreSession } from './scoring';
+import { wrongBookScopeSql } from './analytics';
+import { clearWrongBookOverride } from './wrongBookService';
 import { ATTEMPTED_SQL, RAW_ATTEMPTED_SQL, queryAll, queryOne } from '@main/db/sql';
 import { hasAnswerValue } from '@shared/text';
 import type { SessionStartReq } from '@main/ipc/contract';
@@ -135,6 +137,11 @@ export function startSession(
   }
 
   const now = Date.now();
+  // 背题模式已于 schema v14 移除（见 db/client.ts 的迁移）：入参 studyMode 仅为兼容旧客户端保留，
+  // 一律按普通做题落库。显式告警而不是静默丢弃，避免调用方以为「传了 true 就是背题」。
+  if (req.studyMode === true) {
+    console.warn('[session] 背题模式已移除，studyMode 入参被忽略（按普通做题处理）');
+  }
   // 不再静默把 1 分钟改成 2 分钟：界面显示与实际倒计时必须一致，非法输入明确报错。
   if (req.durationSeconds !== undefined && req.durationSeconds < MIN_COUNTDOWN_SECONDS) {
     throw new Error(`倒计时最少 ${Math.floor(MIN_COUNTDOWN_SECONDS / 60)} 分钟`);
@@ -332,6 +339,14 @@ export function saveAnswer(
     // 记录、会话计数、每题最近作答、每题收藏/存疑状态全部在同一事务内提交或回滚。
     // 延期判分的原始答案不能刷新「最近一次判分」，否则未交卷就会进错题本。
     if (!deferGrading || !attempted) refreshLatestOutcome(ctx, req.questionId);
+    // 「本次是真实作答且判分为错」→ 之前的逐题 kept/removed 覆盖失效，本题重新按最新作答
+    // 进入错题本。否则 removed 一旦写入就永不解除：用户移出错题本后再答错，也回不来。
+    // 必须与作答记录同事务，避免「答错已落库、覆盖却没清掉」的中间态。
+    // 注：refreshLatestOutcome 内部对「最近一次为错」也有一段清理；这里显式再调一次，
+    // 是为了把该不变量钉在唯一写作答的服务入口上，不依赖物化表维护函数的副作用。
+    if (attempted && !deferGrading && isCorrect === false) {
+      clearWrongBookOverride(ctx, req.questionId);
+    }
     return {
       isCorrect,
       correctAnswer: question.correctAnswer,
@@ -710,7 +725,7 @@ export function listSessions(
   page: number,
   pageSize: number,
   filter?: {
-    kind?: 'all' | 'practice' | 'paper' | 'drill' | 'study' | undefined;
+    kind?: 'all' | 'practice' | 'paper' | 'drill' | undefined;
     sinceMs?: number | undefined;
     untilMs?: number | undefined;
     hideEmpty?: boolean | undefined;
@@ -720,14 +735,16 @@ export function listSessions(
   const params: Array<string | number> = [];
   const kind = filter?.kind ?? 'all';
   // 练习历史只认「真正开始作答」的场次：组卷成功但一题未答就离开/交卷的空白卷不展示。
-  // 背题模式本身就是只浏览、不记录作答，仍保留在历史里。
+  // 旧条件 `(answered_count > 0 OR study_mode = 1)` 里的后半段在 schema v14 之后恒为假
+  // （迁移已把 study_mode 全表清零，且 startSession 硬编码写 0），保留只会误导读者。
   if (filter?.hideEmpty === true) {
-    clauses.push('(answered_count > 0 OR study_mode = 1)');
+    clauses.push('answered_count > 0');
   }
-  // 口径：练习 = 非试卷、非背题（含顺序/随机/自适应/专题）；试卷 = mode='paper'；背题 = study_mode=1
-  if (kind === 'study') {
-    clauses.push('study_mode = 1');
-  } else if (kind === 'paper') {
+  // 口径：练习 = 非试卷、非专题（含顺序/随机/自适应）；试卷 = mode='paper'；专题 = mode='special_drill'。
+  // 背题模式已于 schema v14 移除（study_mode 已全表清零），故不再有 kind='study' 分支——
+  // 旧实现里它恒返回空集，是误导调用方的死代码。
+  // 保留的 `study_mode = 0` 是防御性条件：万一有绕过迁移的旧数据/导入包，也不把它算进做题口径。
+  if (kind === 'paper') {
     clauses.push("mode = 'paper'", 'study_mode = 0');
   } else if (kind === 'drill') {
     clauses.push("mode = 'special_drill'", 'study_mode = 0');
@@ -851,17 +868,29 @@ export function deleteSessions(ctx: DbContext, ids: readonly string[]): { delete
 }
 
 /**
- * 错题池：最近一次「已作答」仍错误的题目（未掌握）。
+ * 错题池：最近一次「已作答」仍错误的题目（未掌握），逐题 kept/removed 覆盖生效。
+ *
+ * 口径与错题本列表 / 知识树**完全一致**：直接复用 analytics 的 wrongBookScopeSql
+ * （`((最近一次仍错) OR kept) AND NOT removed`）。历史 bug：本函数曾只写 `qlo.is_correct = 0`，
+ * 导致「错题训练答对后选择保留」的题在错题本列表里看得见、却抽不进错题变式组卷；
+ * 而「选择移出」的题只要 qlo 仍为错，反而还会被组卷抽到，与「移出」语义完全相反。
+ *
  * 走 question_latest_outcome 物化表（PK/索引查找）——物化表已按 ATTEMPTED_SQL 口径预筛，
  * 「仅浏览未作答」的记录不会顶掉真错题状态（旧实现直接对 answer_records 取 ROW_NUMBER，
- * 用户重看一遍错题就会把它从错题池里挤掉）。JOIN questions 保证只返回现存题。
+ * 用户重看一遍错题就会把它从错题池里挤掉）。
+ *
+ * LEFT JOIN questions / question_latest_outcome：
+ * - JOIN questions 保证只返回现存题（题目被删则物化行/覆盖行都不该再被抽到）；
+ * - LEFT JOIN 物化表只用于取 answered_at 排序，不能写成 INNER JOIN——「保留」的题可能
+ *   已经没有任何作答记录（删会话会把物化行一起清掉，但逐题覆盖行仍保留），
+ *   INNER JOIN 会把这类题静默丢掉。无记录的题 answered_at 为 NULL，DESC 时排在最后。
  */
 export function wrongQuestionPool(ctx: DbContext, limit: number): string[] {
   const rows = queryAll<{ question_id: string }>(
     ctx.raw,
-    `SELECT qlo.question_id AS question_id FROM question_latest_outcome qlo
-     JOIN questions q ON q.id = qlo.question_id
-     WHERE qlo.is_correct = 0 AND q.module NOT LIKE 'shenlun_%'
+    `SELECT q.id AS question_id FROM questions q
+     LEFT JOIN question_latest_outcome qlo ON qlo.question_id = q.id
+     WHERE ${wrongBookScopeSql('q')} AND q.module NOT LIKE 'shenlun_%'
      ORDER BY qlo.answered_at DESC
      LIMIT ?`,
     [limit]

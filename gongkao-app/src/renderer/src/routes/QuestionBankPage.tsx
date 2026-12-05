@@ -23,6 +23,8 @@ import type { ListQuestionsReq, QuestionDetailRes } from '@main/ipc/contract';
 import { QuestionEditor } from '@renderer/routes/QuestionEditor';
 import { ImportWizard } from '@renderer/routes/ImportWizard';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
+import { SourceMissingNotice } from '@renderer/components/common/SourceMissingNotice';
+import { isMissingSourceAnswer, isMissingSourceExplanation } from '@renderer/lib/sourceContent';
 import { confirmDialog } from '@renderer/components/common/confirm';
 import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
 import { describeTrueFalseAnswer } from '@shared/text';
@@ -748,17 +750,26 @@ export function QuestionBankPage({ embedded = false }: { embedded?: boolean } = 
             )}
             <div className="mt-3 rounded-md bg-green-50 p-3 text-sm text-green-800 dark:bg-green-900/30 dark:text-green-300">
               正确答案：
-              {detail.question.type === 'true_false'
-                ? describeTrueFalseAnswer(detail.question.correctAnswer, detail.question.options)
-                : Array.isArray(detail.question.correctAnswer)
-                  ? detail.question.correctAnswer.join('、')
-                  : detail.question.correctAnswer}
+              {isMissingSourceAnswer(detail.question.correctAnswer)
+                ? '源数据缺失'
+                : detail.question.type === 'true_false'
+                  ? describeTrueFalseAnswer(detail.question.correctAnswer, detail.question.options)
+                  : Array.isArray(detail.question.correctAnswer)
+                    ? detail.question.correctAnswer.join('、')
+                    : detail.question.correctAnswer}
             </div>
-            {detail.question.explanation !== '' && (
-              <div className="mt-3">
-                <div className="text-xs font-semibold text-slate-500">解析</div>
-                <MarkdownView content={detail.question.explanation} />
-              </div>
+            {isMissingSourceAnswer(detail.question.correctAnswer) && (
+              <SourceMissingNotice kind="answer" />
+            )}
+            {isMissingSourceExplanation(detail.question.explanation) ? (
+              <SourceMissingNotice kind="explanation" />
+            ) : (
+              detail.question.explanation !== '' && (
+                <div className="mt-3">
+                  <div className="text-xs font-semibold text-slate-500">解析</div>
+                  <MarkdownView content={detail.question.explanation} />
+                </div>
+              )
             )}
             {detail.question.tags.length > 0 && (
               <div className="mt-3">

@@ -163,6 +163,13 @@ function prepareEnvironment() {
   env['GONGKAO_USER_DATA_DIR'] = USER_DATA_DIR;
   env['GONGKAO_PERSONAL_DATA_DIR'] = PERSONAL_DIR;
   env['GONGKAO_E2E'] = '1';
+  // E2E 后门已收紧：主进程 import:parseFile 的 e2e 分支现在要求固定 token 之外，
+  // path 还必须落在本目录内（questionHandlers.ts resolveE2eFixturePath，用 path.relative
+  // 判 .. 前缀，防止 /fixtures-evil 这类前缀误命中）。不设该变量时主进程直接拒绝，
+  // 所以这里必须显式声明，否则下方第 8 步的「导入向导」成功分支一旦可达就会报错。
+  // 说明：该成功分支当前因 contextBridge 暴露的 window.api 不可写而不可达
+  // （patch.ok 恒 false，脚本实际走降级分支），此处保留以便将来注入策略变化后仍可用。
+  env['GONGKAO_E2E_FIXTURE_DIR'] = join(APP_ROOT, 'tests', 'fixtures');
   // 自动化全链路默认隐藏窗口，避免真实窗口在用户桌面停留；--keep-open 时保留可见便于排查。
   if (!KEEP_OPEN) env['GONGKAO_HEADLESS'] = '1';
   env['TEMP'] = TEMP_DIR;

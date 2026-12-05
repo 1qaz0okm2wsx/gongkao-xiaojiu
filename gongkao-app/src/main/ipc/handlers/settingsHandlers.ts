@@ -10,6 +10,7 @@ import { restoreDatabaseFromFile } from '@main/services/dbRestore';
 import { resolvePersonalDataRoot } from '@main/services/personalDataService';
 import { issueFileToken } from '@main/services/fileAccessToken';
 import { scheduleUserDataExport } from '@main/services/userDataService';
+import { runCloseRecovery } from '@main/closeRecovery';
 import { appKv } from '@main/db/schema';
 import { eq } from 'drizzle-orm';
 
@@ -144,6 +145,12 @@ export const settingsHandlers: Partial<{
 
   'app:beep': () => {
     shell.beep();
+    return { ok: true };
+  },
+
+  'app:closeRecovery': (payload) => {
+    // 默认「保存失败 → 最小化并保持运行」由主进程完成；这里只处理用户明确点选的动作。
+    runCloseRecovery(payload.action);
     return { ok: true };
   },
 

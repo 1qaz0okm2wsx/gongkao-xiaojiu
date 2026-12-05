@@ -42,6 +42,11 @@ import type { KvGetReq, KvSetReq } from './contract';
 
 const emptyObject = z.object({}).strict() as z.ZodType<Record<string, never>>;
 
+/** 关闭保存失败后的用户选择；只允许两个明确动作，默认（点 X）不在这里。 */
+const closeRecoveryReqSchema = z
+  .object({ action: z.enum(['retry', 'forceQuit']) })
+  .strict() as z.ZodType<{ action: 'retry' | 'forceQuit' }>;
+
 const pageReq: z.ZodType<PageReq> = z.object({
   page: z.number().int().min(1),
   pageSize: z.number().int().min(1).max(200)
@@ -531,7 +536,8 @@ export const reqSchemas: { [K in IpcChannel]: z.ZodType<IpcContract[K]['req']> }
   'session:list': z.object({
     page: z.number().int().min(1),
     pageSize: z.number().int().min(1).max(200),
-    kind: z.enum(['all', 'practice', 'paper', 'drill', 'study']).optional(),
+    // 背题模式已于 schema v14 移除：不再接受 kind='study'（历史上恒返回空集，属契约欺骗）
+    kind: z.enum(['all', 'practice', 'paper', 'drill']).optional(),
     sinceMs: z.number().int().positive().max(4_000_000_000_000).optional(),
     untilMs: z.number().int().positive().max(4_000_000_000_000).optional(),
     hideEmpty: z.boolean().optional()
@@ -638,6 +644,7 @@ export const reqSchemas: { [K in IpcChannel]: z.ZodType<IpcContract[K]['req']> }
   'dialog:openFile': openFileReqSchema,
   'app:info': emptyObject,
   'app:beep': emptyObject,
+  'app:closeRecovery': closeRecoveryReqSchema,
   'content:status': emptyObject,
   'content:ensureBundled': emptyObject,
   'content:pickPack': emptyObject,

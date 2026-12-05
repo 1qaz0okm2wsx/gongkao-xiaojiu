@@ -45,14 +45,21 @@ for (const item of QUEUE) {
   const bundle = JSON.parse(readFileSync(file, 'utf8').replace(/^﻿/, ''));
   const solutions = bundle.solutions?.solutions ?? [];
   const materials = bundle.solutions?.materials ?? [];
+  // 导语母题（type=26 且 q2subQuestionIds 登记了子题）不是可作答题目：
+  // 不计入卷面题量 / questionIds，否则卷面会多出一道没有答案的「假题」。
+  const subsMap = bundle.solutions?.q2subQuestionIds ?? {};
+  const answerable = solutions.filter((q) => {
+    const subs = subsMap[String(q?.id)];
+    return !(Number(q?.type) === 26 && Array.isArray(subs) && subs.length > 0);
+  });
   let images = 0;
   for (const m of materials) images += countImg(m.content);
-  for (const q of solutions) {
+  for (const q of answerable) {
     images += countImg(q.content);
     for (const a of q.solutionAccessories ?? []) images += countImg(a.content);
   }
-  const questionIds = solutions.map((q) => q.id);
-  const refs = solutions.filter((q) => {
+  const questionIds = answerable.map((q) => q.id);
+  const refs = answerable.filter((q) => {
     const ref = (q.solutionAccessories ?? []).find((a) => a.label === 'reference');
     return ref && typeof ref.content === 'string' && ref.content.trim() !== '';
   }).length;
@@ -67,7 +74,7 @@ for (const item of QUEUE) {
     source: item.source,
     folder: item.folder,
     difficulty: Number.isFinite(difficulty) ? difficulty : null,
-    questionCount: solutions.length,
+    questionCount: answerable.length,
     materialCount: materials.length,
     referenceCount: refs,
     imageCount: images,
@@ -79,11 +86,11 @@ for (const item of QUEUE) {
     pdfFile: `${item.folder}/${base}.pdf`
   };
   papers.push(row);
-  totalQuestions += solutions.length;
+  totalQuestions += answerable.length;
   totalImages += images;
   const g = (groupStats[item.group] ??= { papers: 0, questions: 0 });
   g.papers += 1;
-  g.questions += solutions.length;
+  g.questions += answerable.length;
 }
 
 const catalog = {

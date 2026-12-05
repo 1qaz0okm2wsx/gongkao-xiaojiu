@@ -142,7 +142,11 @@ if (existsSync(asarPath)) {
         ['analytics:sessionScore', '按卷成绩计算通道'],
         ['按试卷章节预设分值逐题分摊', '成绩计算说明'],
         ['GONGKAO_SOURCE_LIBRARY_ROOT', '源题库目录覆盖'],
-        ['source:stats', '轻量源题库统计']
+        ['source:stats', '轻量源题库统计'],
+        ['wrongBookScopeSql', '错题口径唯一实现'],
+        ['q2subQuestionIds', '申论导语母题识别'],
+        ['app:closeSaveFailed', '关闭保存失败事件'],
+        ['app:closeRecovery', '关闭保存失败恢复通道']
       ];
       const missing = markers.filter(([m]) => !main.includes(m)).map(([m, label]) => `${label}(${m})`);
       check(

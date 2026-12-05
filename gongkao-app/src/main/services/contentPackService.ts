@@ -1793,10 +1793,15 @@ export function importPackPaperById(
     }
     const summary = executeImport(ctx, dtos, 'skip', null, true);
     // 复用整包导入的试卷/卷面关联逻辑，但只传这一套卷；PDF 会复制到 userData/content-assets。
+    // Map 的值必须是**入库时写入 questions.fingerprint 的那个值**（importPackPapers 用它
+    // 查 inArray(questions.fingerprint, ...)，见本文件 importPackPapers 的指纹分支）。
+    // 这里曾误传 dto.fingerprintKey（粉笔题目 id，未归一化的原始 key）：它不是指纹，
+    // 空值/原 key 都查不到行，只是靠 externalId 兜底才没暴露；一旦 external_id 为空
+    // 就彻底失效。必须与 importVerifiedPack（本文件另一处）一致用 computeDtoFingerprint。
     const resolved = importPackPapers(
       ctx,
       { ...manifest, papers: [paper] },
-      new Map(dtos.map((dto) => [dto.externalId ?? '', dto.fingerprintKey ?? ''])),
+      new Map(dtos.map((dto) => [dto.externalId ?? '', computeDtoFingerprint(dto)])),
       dir
     );
     return {

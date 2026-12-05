@@ -59,7 +59,24 @@ function explanationOf(solution) {
   const accessories = Array.isArray(solution.solutionAccessories)
     ? solution.solutionAccessories
     : [];
-  return accessories.some((item) => meaningfulHtml(item?.content) !== '');
+  // `reference` 是参考答案，不是解析；把它算作解析会掩盖「有答案、没解析」的真实缺口。
+  return accessories.some(
+    (item) => item?.label !== 'reference' && meaningfulHtml(item?.content) !== ''
+  );
+}
+
+/**
+ * 粉笔申论把「认真阅读给定资料，简要回答下面两题」这类导语也放进 solutions，
+ * 用 q2subQuestionIds 指向真正小题。导语没有答案/解析，不是可作答题目，
+ * 不计入卷面题量。只跳过「type=26 且登记了子题」的导语。
+ */
+function answerableSolutions(data) {
+  const solutions = Array.isArray(data?.solutions?.solutions) ? data.solutions.solutions : [];
+  const subsMap = data?.solutions?.q2subQuestionIds ?? {};
+  return solutions.filter((solution) => {
+    const subs = subsMap[String(solution?.id)];
+    return !(Number(solution?.type) === 26 && Array.isArray(subs) && subs.length > 0);
+  });
 }
 
 function answerOf(solution) {
@@ -156,8 +173,8 @@ for (const subject of SUBJECTS) {
       );
       continue;
     }
-    const solutions = data?.solutions?.solutions;
-    if (!Array.isArray(solutions) || solutions.length !== paper.questionCount) {
+    const solutions = answerableSolutions(data);
+    if (solutions.length !== paper.questionCount) {
       solutionMismatch += 1;
       continue;
     }

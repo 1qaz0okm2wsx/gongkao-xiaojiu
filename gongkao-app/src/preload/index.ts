@@ -99,6 +99,7 @@ const INVOKE_CHANNELS: ReadonlySet<string> = new Set<string>([
   'dialog:openFile',
   'app:info',
   'app:beep',
+  'app:closeRecovery',
   'app:openDataDir',
   'content:status',
   'content:ensureBundled',
@@ -118,7 +119,8 @@ const EVENT_CHANNELS: ReadonlySet<string> = new Set<string>([
   'import:progress',
   'content:progress',
   'source:progress',
-  'app:dataReady'
+  'app:dataReady',
+  'app:closeSaveFailed'
 ]);
 
 const api: IpcApi = {

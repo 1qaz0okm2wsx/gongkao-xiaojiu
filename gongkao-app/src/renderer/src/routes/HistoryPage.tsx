@@ -19,7 +19,11 @@ const PAGE_SIZE = 20;
 type HistoryDetail = { questions: Question[]; records: AnswerRecordView[] };
 const DAY_MS = 86_400_000;
 
-type SessionKindFilter = 'all' | 'practice' | 'paper' | 'drill' | 'study';
+/**
+ * 练习历史类型筛选。背题模式已于 schema v14 移除（见 main/db/client.ts 迁移），
+ * 故不再有 'study' 选项——列表里也不可能有 study_mode=1 的场次。
+ */
+type SessionKindFilter = 'all' | 'practice' | 'paper' | 'drill';
 type TimeRangeFilter = 'all' | '7d' | '30d';
 
 const KIND_FILTERS: ReadonlyArray<{ value: SessionKindFilter; label: string }> = [

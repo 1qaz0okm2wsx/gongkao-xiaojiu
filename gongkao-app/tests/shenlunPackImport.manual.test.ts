@@ -1,7 +1,7 @@
 /**
  * tests/shenlunPackImport.manual.test.ts — 真实导入「粉笔申论题库（全部年份）」内容包。
  *
- * 该包 682MB / 5968 题，只在显式设置 SHENLUN_PACK_TEST=1 时运行，避免普通测试套件
+ * 该包 684MB / 5943 题，只在显式设置 SHENLUN_PACK_TEST=1 时运行，避免普通测试套件
  * 每次加载超大内容包。验证项全部为真实 SQLite 查询。
  */
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -43,17 +43,17 @@ afterAll(() => {
 
 describe.skipIf(!RUN)('申论内容包真实导入', () => {
   it(
-    '导入 5968 题 / 1652 套卷，参考答案、解析、材料与图片真实入库',
+    '导入 5943 题 / 1652 套卷，参考答案、解析、材料与图片真实入库',
     async () => {
       const ctx = getDb();
       const result = await importContentPackFromDirectory(ctx, PACK_DIR, { source: 'directory' });
       expect(result.packId).toBe('fenbi-shenlun');
-      expect(result.imported).toBe(5968);
-      expect(result.total).toBe(5968);
+      expect(result.imported).toBe(5943);
+      expect(result.total).toBe(5943);
       expect(result.cancelled).toBe(false);
 
       const questions = ctx.raw.prepare('SELECT COUNT(*) AS c FROM questions').get() as { c: number };
-      expect(questions.c).toBe(5968);
+      expect(questions.c).toBe(5943);
 
       const papers = ctx.raw.prepare("SELECT COUNT(*) AS c FROM papers WHERE id LIKE 'fenbi-shenlun-%'").get() as {
         c: number;
@@ -65,7 +65,8 @@ describe.skipIf(!RUN)('申论内容包真实导入', () => {
           "SELECT COUNT(*) AS c FROM papers WHERE id LIKE 'fenbi-shenlun-%' AND pdf_file IS NOT NULL AND pdf_file != ''"
         )
         .get() as { c: number };
-      expect(papersWithPdf.c).toBe(1652);
+      // 新内容包不再写悬空 pdfFile，导入后不应有任何 PDF 路径
+      expect(papersWithPdf.c).toBe(0);
 
       const links = ctx.raw
         .prepare(
@@ -74,7 +75,7 @@ describe.skipIf(!RUN)('申论内容包真实导入', () => {
            WHERE p.id LIKE 'fenbi-shenlun-%'`
         )
         .get() as { c: number };
-      expect(links.c).toBe(5987);
+      expect(links.c).toBe(5962);
 
       const missingAnswer = ctx.raw
         .prepare("SELECT COUNT(*) AS c FROM questions WHERE module LIKE 'shenlun_%' AND (correct_answer IS NULL OR json_extract(correct_answer, '$') = '')")
@@ -86,7 +87,7 @@ describe.skipIf(!RUN)('申论内容包真实导入', () => {
           "SELECT COUNT(*) AS c FROM questions WHERE module LIKE 'shenlun_%' AND correct_answer LIKE '%（粉笔源数据未提供参考答案）%'"
         )
         .get() as { c: number };
-      expect(placeholders.c).toBe(23);
+      expect(placeholders.c).toBe(0);
 
       const sample = ctx.raw
         .prepare(
@@ -122,9 +123,13 @@ describe.skipIf(!RUN)('申论内容包真实导入', () => {
       expect(markerQ?.stem).not.toContain('[materialid]');
       expect(markerQ?.material ?? '').toContain('土法官');
 
-      // 2012 国考“认真阅读给定资料”导语题应挂整卷材料
+      // 导语母题不再单独成题；子题仍应挂完整材料
+      const parentQ = ctx.raw
+        .prepare("SELECT id FROM questions WHERE external_id = 'shenlun-2252895'")
+        .get() as { id: string } | undefined;
+      expect(parentQ).toBeUndefined();
       const leadQ = ctx.raw
-        .prepare("SELECT material FROM questions WHERE external_id = 'shenlun-2252895'")
+        .prepare("SELECT material FROM questions WHERE external_id = 'shenlun-2252898'")
         .get() as { material: string | null } | undefined;
       expect((leadQ?.material ?? '').length).toBeGreaterThan(100);
       expect(leadQ?.material ?? '').toContain('地下黑加工点');
@@ -134,7 +139,7 @@ describe.skipIf(!RUN)('申论内容包真实导入', () => {
           `SELECT type, COUNT(*) AS c FROM questions WHERE module LIKE 'shenlun_%' GROUP BY type`
         )
         .all() as Array<{ type: string; c: number }>;
-      expect(kinds).toEqual([{ type: 'essay', c: 5968 }]);
+      expect(kinds).toEqual([{ type: 'essay', c: 5943 }]);
 
       // 申论专题必须覆盖全部 5 个模块；截图里只有归纳概括说明导入不完整或旧库。
       const moduleRows = ctx.raw

@@ -1004,7 +1004,12 @@ interface SourceMaterial {
 interface SourceBundle {
   paperId: number;
   info: { name?: string };
-  solutions: { solutions: SourceQuestion[]; materials?: SourceMaterial[] };
+  solutions: {
+    solutions: SourceQuestion[];
+    materials?: SourceMaterial[];
+    /** 粉笔「导语母题」→ 真正小题 id 的映射；母题本身不是可作答题目。 */
+    q2subQuestionIds?: Record<string, number[] | undefined>;
+  };
   keypoints: Array<Array<{ name?: string }>>;
 }
 
@@ -2575,6 +2580,24 @@ const SHENLUN_TYPE_META: Record<number, { module: QuestionImportDto['module']; s
   26: { module: 'shenlun_analysis', subModule: '综合题' }
 };
 
+/**
+ * 粉笔申论把「认真阅读给定资料，简要回答下面两题」这类导语也放进 `solutions`，
+ * 并通过 `q2subQuestionIds` 指向真正的小题。导语本身没有参考答案/解析，
+ * 不是一道可作答的题；若当独立题导入，会出现「卷面 6 题里第 1 题没有答案」，
+ * 还把卷面题量抬高 1 题。这里统一识别并跳过。
+ *
+ * 判定必须同时满足「type=26（综合题）且该 id 在 q2subQuestionIds 中有非空子题列表」，
+ * 不能只按 type=26 过滤：约 600 道没有子题的 type=26 是真实可作答的综合题。
+ */
+export function isShenlunParentPrompt(
+  question: { id: number; type: number },
+  subsMap: Record<string, number[] | undefined>
+): boolean {
+  if (Number(question.type) !== 26) return false;
+  const subs = subsMap[String(question.id)];
+  return Array.isArray(subs) && subs.length > 0;
+}
+
 const SHENLUN_ACCESSORY_TITLES: Record<string, string> = {
   demonstrate: '解析',
   zstz: '知识拓展',
@@ -2597,8 +2620,19 @@ async function buildShenlunDtos(
   if (!existsSync(file)) throw new Error(`源 JSON 不存在：${file}`);
   const bundle = readSourceBundle(file);
   const solutions = bundle.solutions.solutions as unknown as ShenlunQuestion[];
-  if (solutions.length !== paper.questionCount) {
-    throw new Error(`源题量不符：catalog=${paper.questionCount}，JSON=${solutions.length}`);
+  const subsMap = bundle.solutions.q2subQuestionIds ?? {};
+  const answerable = solutions.filter((question) => {
+    // 异常条目保留下来，交给下方循环抛出「缺少 id」而不是被静默过滤。
+    if (question === null || typeof question !== 'object') return true;
+    return !isShenlunParentPrompt(question, subsMap);
+  });
+  const parentPromptCount = solutions.length - answerable.length;
+  // catalog 的 questionCount 只统计可作答小题；导语母题不计入卷面题量。
+  if (answerable.length !== paper.questionCount) {
+    throw new Error(
+      `源题量不符：catalog=${paper.questionCount}，JSON=${answerable.length}` +
+        (parentPromptCount > 0 ? `（另有 ${parentPromptCount} 道导语母题已跳过）` : '')
+    );
   }
   const materials = bundle.solutions.materials ?? [];
   const materialsById = new Map(
@@ -2610,7 +2644,7 @@ async function buildShenlunDtos(
   // 先把整套卷的图片全部缓存；任何一张失败就让整套卷导入失败，不产生半套卷。
   const urls = new Set<string>();
   for (const material of materials) collectImageUrls(material.content ?? '', urls);
-  for (const question of solutions) {
+  for (const question of answerable) {
     collectImageUrls(question.content ?? '', urls);
     collectImageUrls(question.material ?? '', urls);
     collectImageUrls(question.solution ?? '', urls);
@@ -2621,7 +2655,7 @@ async function buildShenlunDtos(
 
   const dtos: QuestionImportDto[] = [];
   const warnings: string[] = [];
-  for (const question of solutions) {
+  for (const question of answerable) {
     if (question === null || typeof question !== 'object' || typeof question.id !== 'number') {
       throw new Error('申论源 JSON 存在缺少 id 的题目');
     }
@@ -2683,10 +2717,12 @@ async function buildShenlunDtos(
       const title = SHENLUN_ACCESSORY_TITLES[accessory.label ?? ''] ?? String(accessory.label ?? '解析');
       explanationParts.push(`### ${title}\n\n${md}`);
     }
+    // 与内容包构建保持一致：`solution` 里可能只有解析（HTML），
+    // 在没有其它解析 accessory 时用它兜底，不能因为含 `<p>` 就丢弃。
     if (
+      explanationParts.length === 0 &&
       typeof question.solution === 'string' &&
-      question.solution.trim() !== '' &&
-      !/<p/i.test(question.solution)
+      question.solution.trim() !== ''
     ) {
       const md = htmlToMarkdown(question.solution, assets);
       if (md !== '') explanationParts.push(`### 解析\n\n${md}`);
@@ -2909,13 +2945,33 @@ export async function importShenlunSourcePaper(
   const imported = importedPaperMap(ctx);
   const existing = imported.get(id);
   if (existing !== undefined && existing.linked >= paper.questionCount) {
-    return {
-      paperId: id,
-      imported: 0,
-      skipped: paper.questionCount,
-      total: paper.questionCount,
-      questionCount: paper.questionCount
-    };
+    // 即使不重新导入，也按 catalog 的最新 questionIds 重写试卷—题目关联：
+    // 旧库可能还挂着已从 catalog 移除的导语母题，只按 linked 计数会永远判为「已导入」。
+    const externalIds = paper.questionIds.map((questionId) => `shenlun-${questionId}`);
+    const rows = ctx.orm
+      .select({ id: questions.id, externalId: questions.externalId })
+      .from(questions)
+      .where(inArray(questions.externalId, externalIds))
+      .all();
+    const byExternal = new Map<string, string>();
+    for (const row of rows) {
+      if (row.externalId === null) continue;
+      byExternal.set(row.externalId, row.id);
+      // upsertPaper 按 catalog 的数字 questionId 取关联，必须同时提供裸数字别名。
+      const numericId = /^shenlun-(\d+)$/.exec(row.externalId)?.[1];
+      if (numericId !== undefined) byExternal.set(numericId, row.id);
+    }
+    if (byExternal.size === paper.questionCount) {
+      upsertPaper(ctx, paper, byExternal, root, id);
+      return {
+        paperId: id,
+        imported: 0,
+        skipped: paper.questionCount,
+        total: paper.questionCount,
+        questionCount: paper.questionCount
+      };
+    }
+    // 有关联缺失（旧库只导了一半）：继续走完整导入路径补齐。
   }
   const assets = new AssetStore(root);
   const { dtos } = await buildShenlunDtos(root, paper, assets);
