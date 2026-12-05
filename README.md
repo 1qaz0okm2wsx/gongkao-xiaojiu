@@ -9,6 +9,7 @@
 > GitHub Release：`https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.2`
 > 安装包资产：`gongkao-xiaojiu-0.7.2-x64-setup.exe`（590,757,062 字节，2026-12-05 16:38 按 v0.7.2 源码重建）
 > SHA-256：`e5c67b83e62bbd5afb32573abcbfca18df54d5d16f1a99284e7b3b33a8a70f7f`
+> 题库资产：`gongkao-xiaojiu-question-bank-v0.7.2.7z`（257,333,115 字节，SHA-256 `932f2232c388611ed2ddb7a76950d82cce4df42ec5f2b5ae4e1fd64da4de8209`）；仓库已公开，源码包不含题库，使用 `拉取题库.cmd` 拉取。
 
 > **启动桌面应用**：双击根目录 **`启动公考小究.cmd`**（或 `gongkao-app\release\启动公考小究.cmd`）。
 > 也可直接双击 `release\win-unpacked\公考小究.exe`：应用会从 exe 所在目录逐级向上查找 `历年试卷/题库`，能读到全部 7,474 套行测源卷。
@@ -42,6 +43,29 @@
 - **错题 / 收藏 / 笔记**：统一按题卡片展示；解析下方直接写笔记，3 秒、失焦或离开页面自动保存；同一道题只保留一条笔记；清爽无广告。
 - **界面去重**：「地区题库」「题目管理」不再出现在导航；首页重复的练习历史 / 预测分 / 错题 / 笔记 / 收藏栏已删除；题库从文件夹自动加载，界面不出现「导入」步骤。
 - **个人数据 JSON（方案 A）**：安装器创建、应用启动时补建 Windows 桌面 `gongkao-xiaojiu`；`user-data/` 是个人数据真源，SQLite 是可删除、可从 JSON 重建的缓存；关闭应用前先让渲染层保存防抖内容，导出到 staging 目录并校验 manifest/sha256/计数，再目录级切换并保留上一版快照。详见下方「数据存放位置（方案 A）」。
+
+## 从 GitHub 拉取题库（源码包默认不含题库）
+
+源码压缩包 / 仓库只包含源码与说明文档，**题库 JSON 作为 GitHub Release 资产单独分发**（仓库已公开）。
+首次使用或换机时：
+
+```bash
+cd gongkao-app
+npm install          # 安装依赖（含 7zip-bin，用于解压题库）
+node ../tools/fetch-question-bank.mjs
+```
+
+也可以直接双击项目根目录的 **`拉取题库.cmd`**。
+
+脚本会：
+
+1. 从公开 Release 下载 `gongkao-xiaojiu-question-bank-v0.7.2.7z`；
+2. 校验文件大小与 SHA-256（不匹配立即终止）；
+3. 解压到 `gongkao-app/历年试卷/题库`（行测 + 申论）；
+4. 自动建立 `历年试卷/题库答案及解析` 硬链接镜像；
+5. 已有题库默认拒绝覆盖，`--force` 会先备份旧目录再替换。
+
+`--help` 可查看 `--dest`、`--archive`、`--dry-run` 等参数。
 
 ## 一键更新粉笔题库
 

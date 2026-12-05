@@ -19,6 +19,7 @@
 - **数据清单**：新增 `tools/report-shenlun-gaps.mjs` 与 `历年试卷/题库/申论数据修复与缺失清单.md`（25 道导语母题 / 74 道补回解析 / 496 道仍缺解析题的参考答案全文）。
 - **全量验证**：typecheck / lint 0；`npm test` 428 通过 / 60 文件；`verify:ui` 25/25；`verify:live` 44/44；`verify:recovery` 11/11；`verify:all-buttons` 全页通过；`verify:source` PASS；`verify:content` / `verify:images` ALL PASS；`verify:package` 12/12；`verify:packaged-main` 21/21。
 - **发布**：`main` + tag `v0.7.2` 推送；Release `https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.2`，资产 `gongkao-xiaojiu-0.7.2-x64-setup.exe`（590,757,062 字节，SHA-256 `e5c67b83…a70f7f`）；源码由 tag 与 GitHub Source code 归档提供。
+- **题库分发**：仓库转为公开；源码包/仓库不含题库 JSON；题库作为 Release 资产 `gongkao-xiaojiu-question-bank-v0.7.2.7z`（257,333,115 字节，SHA-256 `932f2232…4de8209`）分发。独立脚本 `tools/fetch-question-bank.mjs` + 根目录 `拉取题库.cmd` 负责下载、校验、解压与答案镜像，**不改应用代码**。
 
 ## 2026-12-02 最终交付：界面去重 + 按卷成绩计算 + 内存优化 + 完整桌面包
 

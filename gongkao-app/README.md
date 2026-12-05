@@ -62,6 +62,10 @@ npm run dev         # 开发模式
 > better-sqlite3 为原生模块：Electron（ABI 130）与 Node（ABI 137）需要不同的二进制。
 > `scripts/native-setup.mjs`（已接入 postinstall / dev / test 脚本）自动下载并安放两份预编译包，
 > 本机无需 Visual Studio / Python；下载失败时可用 `npm run native:setup` 重试。
+>
+> **题库不在源码包内**：源码压缩包/仓库默认只含源码与说明。首次使用先 `npm install`，
+> 再双击根目录 `拉取题库.cmd`，或执行 `node ../tools/fetch-question-bank.mjs`，
+> 从 GitHub 公开 Release 下载并校验题库（行测 + 申论）。
 
 ## 开发命令
 
