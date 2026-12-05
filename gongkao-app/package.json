@@ -1,6 +1,6 @@
 {
   "name": "gongkao-xiaojiu",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "公考小究 — 本地离线优先的公考/行测/申论刷题工作台（Electron + React + TypeScript 严格模式）",
   "author": "公考小究 Contributors",
   "license": "MIT",

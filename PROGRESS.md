@@ -1,6 +1,6 @@
 # PROGRESS — 公考小究开发进度
 
-> **📦 当前交付物**：v0.7.1 Windows 安装包 `gongkao-app/release/公考小究-0.7.1-x64-setup.exe`（563.8MB，2026-12-03 22:24 按最终源码重建，`verify:package` 12/12、`verify:packaged-main` 21/21、`verify:live` 44/44、`verify:recovery` 11/11）。
+> **📦 当前交付物**：v0.7.2 Windows 安装包 `gongkao-app/release/公考小究-0.7.2-x64-setup.exe`（563.4MB / 590,757,062 字节，2026-12-05 16:38 按 v0.7.2 源码重建，`verify:package` 12/12、`verify:packaged-main` 21/21、`verify:live` 44/44、`verify:recovery` 11/11、`verify:all-buttons` 全页通过）。
 > **启动方式**：双击项目根目录 `启动公考小究.cmd`，或安装上述 setup。若 `release/win-unpacked` 缺少 `ffmpeg.dll`，说明它是打包中断留下的半成品，启动器会明确提示，请改用安装包。
 > 打包输出目录已固定为 `release`，**不再新建 release-v2/v3/… 历史目录**；历史重复目录已清理。
 > **安装包必须从纯英文父目录启动**（本机实测中文父目录会让 NSIS 直接 exit 2）：用 `release/install-from-ascii-path.cmd`。
@@ -12,6 +12,13 @@
 > **铁律：绝不关闭 / 重启 / 新开用户的 Edge，也不复制其浏览器配置；只能在用户已打开的同一个 Edge 窗口里用 UIA 操作。**
 > 锁协议：开始前在项目根创建 `.agent-lock`（内容=时间戳）；若已存在且 mtime < 15 分钟则本次跳过；结束时删除。
 
+
+## 2026-12-05 发布 v0.7.2（数据清单 + 全量验证 + 重打包）
+
+- **版本**：`package.json` / `package-lock.json` 升到 0.7.2；安装包 `release/公考小究-0.7.2-x64-setup.exe`（590,757,062 字节，2026-12-05 16:38）。
+- **数据清单**：新增 `tools/report-shenlun-gaps.mjs` 与 `历年试卷/题库/申论数据修复与缺失清单.md`（25 道导语母题 / 74 道补回解析 / 496 道仍缺解析题的参考答案全文）。
+- **全量验证**：typecheck / lint 0；`npm test` 428 通过 / 60 文件；`verify:ui` 25/25；`verify:live` 44/44；`verify:recovery` 11/11；`verify:all-buttons` 全页通过；`verify:source` PASS；`verify:content` / `verify:images` ALL PASS；`verify:package` 12/12；`verify:packaged-main` 21/21。
+- **发布**：`main` + tag `v0.7.2` 推送；Release `https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.2`，资产 `gongkao-xiaojiu-0.7.2-x64-setup.exe`（590,757,062 字节，SHA-256 `e5c67b83…a70f7f`）；源码由 tag 与 GitHub Source code 归档提供。
 
 ## 2026-12-02 全面审计修复（多智能体交叉巡查 + 真实 Electron 测试）
 

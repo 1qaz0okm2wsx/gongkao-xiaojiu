@@ -4,11 +4,11 @@
 
 技术栈：**Electron + React 18 + TypeScript（strict: true, noUncheckedIndexedAccess）+ Zustand + SQLite（better-sqlite3 + Drizzle ORM）+ TailwindCSS + Recharts + TipTap**。所有 IPC 均有类型契约并在主进程用 Zod 做运行时校验；渲染进程零 Node API。
 
-当前版本：**v0.7.1**。
+当前版本：**v0.7.2**。
 
-> GitHub Release：`https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.1`
-> 安装包资产：`gongkao-xiaojiu-0.7.1-x64-setup.exe`（590,757,166 字节，2026-12-05 15:41 按第三轮修复源码重建）
-> SHA-256：`74cc5e0e06023e791db78aa90fe041880a8dbea8853593d198bac57d484e624e`
+> GitHub Release：`https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.2`
+> 安装包资产：`gongkao-xiaojiu-0.7.2-x64-setup.exe`（590,757,062 字节，2026-12-05 16:38 按 v0.7.2 源码重建）
+> SHA-256：`e5c67b83e62bbd5afb32573abcbfca18df54d5d16f1a99284e7b3b33a8a70f7f`
 
 > **启动桌面应用**：双击根目录 **`启动公考小究.cmd`**（或 `gongkao-app\release\启动公考小究.cmd`）。
 > 也可直接双击 `release\win-unpacked\公考小究.exe`：应用会从 exe 所在目录逐级向上查找 `历年试卷/题库`，能读到全部 7,474 套行测源卷。
