@@ -1,0 +1,31 @@
+2026-11-30T08:28:10.777Z [INFO] 运行目录：C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-162810
+2026-11-30T08:28:10.779Z [INFO] 参数：subject=all dryRun=false force=false noPdf=false limit=0
+2026-11-30T08:28:10.779Z [STEP] ===== 环境诊断 =====
+2026-11-30T08:28:10.780Z [PASS] Windows — win32
+2026-11-30T08:28:10.780Z [PASS] Node — v24.21.0
+2026-11-30T08:28:10.780Z [RUN] powershell tools\uia-tabs-json.ps1 -Out C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-162810\edge-tabs.json
+2026-11-30T08:28:12.066Z [OUT] edge-tabs: {"ok":true,"edgeRunning":true,"windows":[{"tabs":[{"selected":false,"name":"�½���ǩҳ - ˯�� - �ڴ�ʹ���� - 106 MB"},{"selected":false,"name":"Issues �� Ebony-Vinyl/dsh-our-free-model - ˯�� - �ڴ�ʹ���� - 242 MB"},{"selected":false,"name":"XINGCE2027_CRAWL_DONE 3/3 ok 3 fail 0 - ˯�� - �ڴ�ʹ���� - 61.9 MB"},{"selected":false,"name":"�������� (�b-�b)�ĥ� �ɱ�~-bilibili - ˯�� - �ڴ�ʹ���� - 221 MB"},{"selected":false,"name":"ǳӰ��-��������_bilibili - ˯�� - �ڴ�ʹ���� - 121 MB"},{"selected":true,"name":"����ɽ����һ��ǵ����׸���_��������_bilibili - ��Ƶ���ڲ��� - �ڴ�ʹ���� - 669 MB"},{"selected":false,"name":"TeleAgent �ǳ����������� - ˯�� - �ڴ�ʹ���� - 145 MB"},{"selected":false,"name":"����-�뵽������ - �ڴ�ʹ���� - 239 MB"},{"selected":false,"name":"Meoo CLI ʹ��ָ�� - Meoo - ˯�� - �ڴ�ʹ���� - 161 MB"},{"selected":false,"name":"��ȡ������Ϣ - DeepSeek - ˯�� - �ڴ�ʹ���� - 145 MB"},{"selected":false,"name":"��Ԫ�ɶ� AI API Platform - �ڴ�ʹ���� - 112 MB"}],"name":"����ɽ����һ��ǵ����׸���_��������_bilibili ������ 10 ��ҳ�� - ���� - Microsoft? Edge"}]}
+2026-11-30T08:28:12.067Z [PASS] Edge 进程 — 1 个窗口
+2026-11-30T08:28:12.067Z [PASS] 可复用标签页 — 粉笔 0 / 空白 1
+2026-11-30T08:28:12.357Z [PASS] PowerShell UIA 脚本 — OK
+2026-11-30T08:28:12.371Z [PASS] 端口 8788 — 可用
+2026-11-30T08:28:12.535Z [PASS] 粉笔 xingce 列表接口 — 38 个标签 / 164ms
+2026-11-30T08:28:12.586Z [PASS] 粉笔 shenlun 列表接口 — 37 个标签 / 50ms
+2026-11-30T08:28:12.587Z [RUN] node tools\fenbi-enumerate.mjs --subject all --out-dir C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-162810
+2026-11-30T08:28:18.091Z [OUT] diagnose-enumerate: [enumerate] 申论 四川 37 套，累计 1416
+2026-11-30T08:28:18.091Z [OUT] diagnose-enumerate: [enumerate] 申论 天津 24 套，累计 1440
+2026-11-30T08:28:18.091Z [OUT] diagnose-enumerate: [enumerate] 申论 新疆 13 套，累计 1453
+2026-11-30T08:28:18.092Z [OUT] diagnose-enumerate: [enumerate] 申论 新疆兵团 9 套，累计 1462
+2026-11-30T08:28:18.092Z [OUT] diagnose-enumerate: [enumerate] 申论 云南 18 套，累计 1480
+2026-11-30T08:28:18.092Z [OUT] diagnose-enumerate: [enumerate] 申论 浙江 36 套，累计 1516
+2026-11-30T08:28:18.092Z [OUT] diagnose-enumerate: [enumerate] 申论 重庆 30 套，累计 1546
+2026-11-30T08:28:18.093Z [OUT] diagnose-enumerate: [enumerate] 申论 广州 8 套，累计 1554
+2026-11-30T08:28:18.093Z [OUT] diagnose-enumerate: [enumerate] 申论 深圳 21 套，累计 1575
+2026-11-30T08:28:18.093Z [OUT] diagnose-enumerate: [enumerate] 申论 选调生 63 套，累计 1638
+2026-11-30T08:28:18.093Z [OUT] diagnose-enumerate: [enumerate] 申论 公安招警和公检法 17 套，累计 1655
+2026-11-30T08:28:18.093Z [OUT] diagnose-enumerate: [enumerate] shenlun 共 1652 套 -> C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-162810\enumerated-shenlun.json
+2026-11-30T08:28:18.155Z [PASS] 本地差异 xingce — 目录 768 套 / 待下载 0 套
+2026-11-30T08:28:18.241Z [PASS] 本地差异 shenlun — 目录 1652 套 / 待下载 0 套
+2026-11-30T08:28:18.243Z [PASS] 内容包 fenbi-real-papers — v2026.11.30.2 / 3491 题
+2026-11-30T08:28:18.248Z [PASS] 内容包 fenbi-shenlun — v2026.11.30.3 / 5968 题
+2026-11-30T08:28:18.249Z [INFO] 最近一次更新：C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-162810

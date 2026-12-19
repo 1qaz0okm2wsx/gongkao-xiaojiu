@@ -1,0 +1,4 @@
+2026-11-30T08:29:38.933Z [shenlun-capture] listening on 127.0.0.1:8788, 1 papers, root=C:\Users\lmh12\Desktop\公考小究\gongkao-app\题库
+2026-11-30T08:29:42.149Z page [xingce] start pending=1
+2026-11-30T08:29:42.353Z paper 2012 国考 行测 43 (227673 bytes, 135 questions)
+2026-11-30T08:29:42.361Z summary {"subject":"xingce","done":1,"ok":1,"failed":[]}

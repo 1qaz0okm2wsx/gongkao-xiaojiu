@@ -1,0 +1,32 @@
+{
+ "runId": "20261130-163953",
+ "startedAt": "2026-11-30T08:39:53.768Z",
+ "finishedAt": "2026-11-30T08:39:59.058Z",
+ "args": {
+  "subject": "all",
+  "dryRun": false,
+  "force": false,
+  "noPdf": false,
+  "noPack": false,
+  "limit": 0
+ },
+ "steps": [
+  {
+   "name": "预检",
+   "at": "2026-11-30T08:39:53.772Z"
+  },
+  {
+   "name": "枚举粉笔公开目录",
+   "at": "2026-11-30T08:39:54.409Z"
+  }
+ ],
+ "pending": {
+  "xingce": 0,
+  "shenlun": 0
+ },
+ "crawl": {},
+ "postprocess": {},
+ "packs": {},
+ "errors": [],
+ "warnings": []
+}

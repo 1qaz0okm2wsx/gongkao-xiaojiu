@@ -1,0 +1,98 @@
+[queue] xingce 7474 套 -> C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-category\queue-xingce.json
+[queue] 分类：推荐=39 国考=39 国考模拟题=501 省考模拟题=6205 安徽=21 选调=77 福建=26 广西=21 贵州=18 海南=19 黑龙江=31 湖北=28 湖南=19 江西=27 辽宁=21 内蒙古=18 宁夏=16 山西=21 四川=32 西藏=5 云南=19 重庆=39 政法干警=13 北京=18 河南=24 新疆=25 青海=18 陕西=20 甘肃=15 山东=18 天津=23 广东=34 河北=19 吉林=29 江苏=53 上海=32 浙江=42 深圳市考=18 广州市考=8
+[crawl] 第 1 轮：待下载 7472 套
+[inject] ok=true committed=true tab=FENBI_CATEGORY_START xingce 7472 - 内存使用率 - 81.3 MB
+[progress] xingce JSON 31/7474
+[progress] xingce JSON 158/7474
+[progress] xingce JSON 318/7474
+[progress] xingce JSON 478/7474
+[progress] xingce JSON 634/7474
+[progress] xingce JSON 786/7474
+[progress] xingce JSON 946/7474
+[progress] xingce JSON 1103/7474
+[progress] xingce JSON 1258/7474
+[progress] xingce JSON 1416/7474
+[progress] xingce JSON 1575/7474
+[progress] xingce JSON 1735/7474
+[progress] xingce JSON 1885/7474
+[progress] xingce JSON 2044/7474
+[progress] xingce JSON 2203/7474
+[progress] xingce JSON 2353/7474
+[progress] xingce JSON 2511/7474
+[progress] xingce JSON 2669/7474
+[progress] xingce JSON 2828/7474
+[progress] xingce JSON 2981/7474
+[progress] xingce JSON 3140/7474
+[progress] xingce JSON 3296/7474
+[progress] xingce JSON 3448/7474
+[progress] xingce JSON 3607/7474
+[progress] xingce JSON 3763/7474
+[progress] xingce JSON 3919/7474
+[progress] xingce JSON 4070/7474
+[progress] xingce JSON 4230/7474
+[progress] xingce JSON 4390/7474
+[progress] xingce JSON 4541/7474
+[progress] xingce JSON 4700/7474
+[progress] xingce JSON 4859/7474
+[progress] xingce JSON 5020/7474
+[progress] xingce JSON 5170/7474
+[progress] xingce JSON 5330/7474
+[progress] xingce JSON 5488/7474
+[progress] xingce JSON 5647/7474
+[progress] xingce JSON 5799/7474
+[progress] xingce JSON 5959/7474
+[progress] xingce JSON 6119/7474
+[progress] xingce JSON 6271/7474
+[progress] xingce JSON 6431/7474
+[progress] xingce JSON 6592/7474
+[progress] xingce JSON 6743/7474
+[progress] xingce JSON 6908/7474
+[progress] xingce JSON 7072/7474
+[progress] xingce JSON 7232/7474
+[progress] xingce JSON 7384/7474
+[crawl] summary done=7472 ok=7472 failed=0
+[mirror] 已下载 7474/7474 套，开始镜像分类与答案目录
+[mirror] 新建硬链接/副本 7828 个
+
+=== 分类统计 ===
+推荐	应有 39	目录 39	题目 5185
+国考	应有 39	目录 39	题目 5185
+国考模拟题	应有 501	目录 501	题目 65965
+省考模拟题	应有 6205	目录 6205	题目 732260
+安徽	应有 21	目录 21	题目 2364
+北京	应有 18	目录 18	题目 2420
+福建	应有 26	目录 26	题目 3144
+甘肃	应有 15	目录 15	题目 1780
+广东	应有 34	目录 34	题目 3314
+广西	应有 21	目录 21	题目 2404
+贵州	应有 18	目录 18	题目 2122
+海南	应有 19	目录 19	题目 2204
+河北	应有 19	目录 19	题目 2378
+河南	应有 24	目录 24	题目 2920
+黑龙江	应有 31	目录 31	题目 3874
+湖北	应有 28	目录 28	题目 3420
+湖南	应有 19	目录 19	题目 2359
+吉林	应有 29	目录 29	题目 2873
+江苏	应有 53	目录 53	题目 6610
+江西	应有 27	目录 27	题目 3504
+辽宁	应有 21	目录 21	题目 2536
+内蒙古	应有 18	目录 18	题目 2219
+宁夏	应有 16	目录 16	题目 1964
+青海	应有 18	目录 18	题目 2130
+山东	应有 18	目录 18	题目 2080
+山西	应有 21	目录 21	题目 2614
+陕西	应有 20	目录 20	题目 2475
+上海	应有 32	目录 32	题目 4070
+四川	应有 32	目录 32	题目 3299
+天津	应有 23	目录 23	题目 2741
+西藏	应有 5	目录 5	题目 614
+新疆	应有 25	目录 25	题目 2720
+云南	应有 19	目录 19	题目 2234
+浙江	应有 42	目录 42	题目 4880
+重庆	应有 39	目录 39	题目 4474
+深圳市考	应有 18	目录 18	题目 1750
+广州市考	应有 8	目录 8	题目 800
+政法干警	应有 13	目录 13	题目 1584
+选调	应有 77	目录 77	题目 7218
+总计：7474/7474 套；缺 0 个分类-卷实例
+报告：C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-category\report-xingce.json

@@ -1,0 +1,180 @@
+URL=https://tokenrhythm.studio/account/account
+DOCUMENT name=基元律动 AI API Platform
+[1] Group '' cls= off=False pat=I
+[2] Group '' cls= off=False pat=I
+[3] Group '活动公告' cls=site-announcement off=False pat=
+[4] Group '' cls=slick-list off=False pat=I
+[5] Group '' cls=slick-slide slick-active slick-current off=False pat=I
+[6] Group '' cls=site-announcement-marquee off=False pat=
+[7] Text '🥚 Egg Alpha 004 盲盒体验招募来啦✨赢取68元活动token。 ' cls= off=False pat=
+[8] Hyperlink '立即报名→' cls= off=False pat=IV
+[9] List '' cls=slick-dots slick-dots-bottom site-announcement-dots off=False pat=
+[10] ListItem '' cls= off=False pat=
+[11] Button '切换到第 1 条公告' cls= off=False pat=I
+[12] ListItem '' cls=slick-active off=False pat=
+[13] Button '切换到第 2 条公告' cls= off=False pat=I
+[14] ListItem '' cls= off=False pat=
+[15] Button '切换到第 3 条公告' cls= off=False pat=I
+[16] Button '关闭站点通知' cls=site-announcement-close off=False pat=I
+[17] Group '' cls=site-header is-scrolled topbar off=False pat=
+[18] Hyperlink '返回首页' cls=site-header-logo off=False pat=IV
+[19] Group '基元律动' cls=brand-logo off=False pat=
+[20] Image '基元律动' cls= off=False pat=
+[21] Group '主导航' cls=site-header-nav off=False pat=
+[22] Hyperlink '模型' cls= off=False pat=IV
+[23] Hyperlink '体验' cls= off=False pat=IV
+[24] Hyperlink '文档' cls= off=False pat=IV
+[25] Hyperlink '用户中心' cls=active off=False pat=IV
+[26] Button '福利礼包' cls=first-recharge-gift-trigger off=False pat=E
+[27] Button '用户菜单' cls=user-avatar-link off=False pat=E
+[28] Group '' cls=page-shell account-shell token-account-shell account-page-headerless off=False pat=
+[29] Text '用户中心' cls= off=False pat=
+[30] Button '收起用户中心侧栏' cls= off=False pat=I
+[31] Group '' cls=account-side-nav off=False pat=
+[32] Hyperlink 'Token 用量' cls= off=False pat=IV
+[33] Text '费用管理' cls= off=False pat=
+[34] Hyperlink '充值' cls= off=False pat=IV
+[35] Hyperlink '订单管理' cls= off=False pat=IV
+[36] Hyperlink '我的账户' cls=active off=False pat=IV
+[37] Hyperlink '发票管理' cls= off=False pat=IV
+[38] Text '开发管理' cls= off=False pat=
+[39] Hyperlink 'API Key' cls= off=False pat=IV
+[40] Hyperlink '调用日志' cls= off=False pat=IV
+[41] Text '账户设置' cls= off=False pat=
+[42] Hyperlink '实名认证' cls= off=False pat=IV
+[43] Hyperlink '个人信息' cls= off=True pat=IV
+[44] Hyperlink '问题反馈（在新标签页打开）' cls=account-sidebar-feedback off=False pat=IV
+[45] Text '我的账户' cls=account-overview-sr-only off=True pat=
+[46] Group '我的账户余额' cls=account-wallet-card off=False pat=
+[47] Text '剩余可用 ' cls= off=True pat=
+[48] Text 'CNY' cls= off=True pat=
+[49] Group '' cls=exact-number-value off=True pat=
+[50] Text '¥278.69' cls= off=True pat=
+[51] Text '可用于模型调用' cls= off=True pat=
+[52] Text '累计获赠' cls= off=True pat=
+[53] Text '¥838.75' cls= off=True pat=
+[54] Text '充值赠送、兑换码与新人体验' cls= off=True pat=
+[55] Hyperlink '账户充值' cls=account-wallet-recharge off=True pat=IV
+[56] Button '兑换码' cls=ant-btn css-19u5a7b css-var-_R_2_ ant-btn-default ant-btn-color-default ant-btn-variant-outlined off=True pat=I
+[57] Hyperlink '订单管理' cls=account-wallet-orders off=True pat=IV
+[58] Text '其中模型专属赠金 ' cls= off=True pat=
+[59] Text '¥61.97' cls= off=True pat=
+[60] Text '，已包含在可用余额中，仅用于对应模型。' cls= off=True pat=
+[61] Hyperlink '充值最高享50%加量包 活动期间可重复参与。 查看活动' cls=account-wallet-promotion off=False pat=IV
+[62] Group '资金明细' cls=account-funds off=False pat=
+[63] Group '' cls= off=False pat=
+[64] Text '资金明细 资金明细数据范围' cls= off=False pat=
+[65] Group '资金明细数据范围' cls=account-funds-info off=False pat=
+[66] Text '金额单位：人民币元' cls= off=False pat=
+[67] Group '' cls=ant-spin css-19u5a7b css-var-_r_1s_ off=False pat=
+[68] Table '' cls= off=False pat=
+[69] DataItem '' cls= off=False pat=
+[70] DataItem '来源' cls=ant-table-cell off=False pat=
+[71] DataItem '到账金额' cls=ant-table-cell off=False pat=
+[72] DataItem '已消费' cls=ant-table-cell off=False pat=
+[73] DataItem '剩余可用' cls=ant-table-cell off=False pat=
+[74] DataItem '状态' cls=ant-table-cell off=False pat=
+[75] DataItem '有效期' cls=ant-table-cell off=False pat=
+[76] DataItem '' cls=ant-table-row ant-table-row-level-0 off=False pat=I
+[77] DataItem '充值本金' cls=ant-table-cell off=False pat=
+[78] DataItem '¥19.00' cls=ant-table-cell off=False pat=
+[79] DataItem '¥0.00' cls=ant-table-cell off=False pat=
+[80] DataItem '¥19.00' cls=ant-table-cell off=False pat=
+[81] DataItem '生效中' cls=ant-table-cell off=False pat=
+[82] DataItem '长期有效' cls=ant-table-cell off=False pat=
+[83] DataItem '' cls=ant-table-row ant-table-row-level-0 off=False pat=I
+[84] DataItem 'DeepSeek V4.1 Flash 1017 模型专属赠金' cls=ant-table-cell off=False pat=
+[85] DataItem '¥17.00' cls=ant-table-cell off=False pat=
+[86] DataItem '¥7.43' cls=ant-table-cell off=False pat=
+[87] Group '' cls=exact-number-value off=False pat=
+[88] DataItem '¥9.58' cls=ant-table-cell off=False pat=
+[89] Group '' cls=exact-number-value off=False pat=
+[90] DataItem '生效中' cls=ant-table-cell off=False pat=
+[91] DataItem '有效至 2026/11/30 23:59' cls=ant-table-cell off=False pat=
+[92] DataItem '' cls=ant-table-row ant-table-row-level-0 off=False pat=I
+[93] DataItem 'Kimi K3 模型专属赠金' cls=ant-table-cell off=False pat=
+[94] DataItem '¥17.00' cls=ant-table-cell off=False pat=
+[95] DataItem '¥0.00' cls=ant-table-cell off=False pat=
+[96] DataItem '¥17.00' cls=ant-table-cell off=False pat=
+[97] DataItem '生效中' cls=ant-table-cell off=False pat=
+[98] DataItem '有效至 2026/11/30 23:59' cls=ant-table-cell off=False pat=
+[99] DataItem '' cls=ant-table-row ant-table-row-level-0 off=False pat=I
+[100] DataItem 'Hy4 模型专属赠金' cls=ant-table-cell off=False pat=
+[101] DataItem '¥17.00' cls=ant-table-cell off=False pat=
+[102] DataItem '¥0.00' cls=ant-table-cell off=False pat=
+[103] DataItem '¥17.00' cls=ant-table-cell off=False pat=
+[104] DataItem '生效中' cls=ant-table-cell off=False pat=
+[105] DataItem '有效至 2026/11/30 23:59' cls=ant-table-cell off=False pat=
+[106] DataItem '' cls=ant-table-row ant-table-row-level-0 off=False pat=I
+[107] DataItem 'GLM-5.3 模型专属赠金' cls=ant-table-cell off=False pat=
+[108] DataItem '¥17.00' cls=ant-table-cell off=False pat=
+[109] DataItem '¥0.00' cls=ant-table-cell off=False pat=
+[110] DataItem '¥17.00' cls=ant-table-cell off=False pat=
+[111] DataItem '生效中' cls=ant-table-cell off=False pat=
+[112] DataItem '有效至 2026/11/30 23:59' cls=ant-table-cell off=False pat=
+[113] DataItem '' cls=ant-table-row ant-table-row-level-0 off=False pat=I
+[114] DataItem '充值活动赠额' cls=ant-table-cell off=False pat=
+[115] DataItem '¥4.75' cls=ant-table-cell off=False pat=
+[116] DataItem '¥3.94' cls=ant-table-cell off=False pat=
+[117] Group '' cls=exact-number-value off=True pat=
+[118] DataItem '¥0.82' cls=ant-table-cell off=False pat=
+[119] Group '' cls=exact-number-value off=True pat=
+[120] DataItem '生效中' cls=ant-table-cell off=False pat=
+[121] DataItem '长期有效' cls=ant-table-cell off=False pat=
+[122] DataItem '' cls=ant-table-row ant-table-row-level-0 off=True pat=I
+[123] DataItem '实名认证奖励' cls=ant-table-cell off=True pat=
+[124] DataItem '¥18.00' cls=ant-table-cell off=True pat=
+[125] DataItem '¥18.00' cls=ant-table-cell off=True pat=
+[126] DataItem '¥0.00' cls=ant-table-cell off=True pat=
+[127] DataItem '已用尽' cls=ant-table-cell off=True pat=
+[128] DataItem '2026/09/18 至 2026/10/19 赠送额度有效期说明' cls=ant-table-cell off=True pat=
+[129] Group '赠送额度有效期说明' cls= off=True pat=
+[130] DataItem '' cls=ant-table-row ant-table-row-level-0 off=True pat=I
+[131] DataItem '邀请奖励' cls=ant-table-cell off=True pat=
+[132] DataItem '¥68.00' cls=ant-table-cell off=True pat=
+[133] DataItem '¥24.46' cls=ant-table-cell off=True pat=
+[134] Group '' cls=exact-number-value off=True pat=
+[135] DataItem '¥0.00' cls=ant-table-cell off=True pat=
+[136] DataItem '已到期' cls=ant-table-cell off=True pat=
+[137] DataItem '2026/08/24 至 2026/09/24 赠送额度有效期说明' cls=ant-table-cell off=True pat=
+[138] Group '赠送额度有效期说明' cls= off=True pat=
+[139] DataItem '' cls=ant-table-row ant-table-row-level-0 off=True pat=I
+[140] DataItem '邀请奖励' cls=ant-table-cell off=True pat=
+[141] DataItem '¥68.00' cls=ant-table-cell off=True pat=
+[142] DataItem '¥68.00' cls=ant-table-cell off=True pat=
+[143] DataItem '¥0.00' cls=ant-table-cell off=True pat=
+[144] DataItem '已用尽' cls=ant-table-cell off=True pat=
+[145] DataItem '2026/08/19 至 2026/09/19 赠送额度有效期说明' cls=ant-table-cell off=True pat=
+[146] Group '赠送额度有效期说明' cls= off=True pat=
+[147] DataItem '' cls=ant-table-row ant-table-row-level-0 off=True pat=I
+[148] DataItem '邀请奖励' cls=ant-table-cell off=True pat=
+[149] DataItem '¥68.00' cls=ant-table-cell off=True pat=
+[150] DataItem '¥68.00' cls=ant-table-cell off=True pat=
+[151] DataItem '¥0.00' cls=ant-table-cell off=True pat=
+[152] DataItem '已用尽' cls=ant-table-cell off=True pat=
+[153] DataItem '2026/08/14 至 2026/09/14 赠送额度有效期说明' cls=ant-table-cell off=True pat=
+[154] Group '赠送额度有效期说明' cls= off=True pat=
+[155] DataItem '' cls=ant-table-row ant-table-row-level-0 off=True pat=I
+[156] DataItem '邀请奖励' cls=ant-table-cell off=True pat=
+[157] DataItem '¥68.00' cls=ant-table-cell off=True pat=
+[158] DataItem '¥68.00' cls=ant-table-cell off=True pat=
+[159] DataItem '¥0.00' cls=ant-table-cell off=True pat=
+[160] DataItem '已用尽' cls=ant-table-cell off=True pat=
+[161] DataItem '2026/08/12 至 2026/09/12 赠送额度有效期说明' cls=ant-table-cell off=True pat=
+[162] Group '赠送额度有效期说明' cls= off=True pat=
+[163] List '' cls=ant-pagination ant-pagination-end account-funds-pagination css-19u5a7b css-var-_r_28_ off=True pat=
+[164] ListItem '共 12 条' cls=ant-pagination-total-text off=True pat=
+[165] ListItem '上一页' cls=ant-pagination-prev ant-pagination-disabled off=True pat=
+[166] Button 'left' cls=ant-pagination-item-link off=True pat=I
+[167] Image 'left' cls=anticon anticon-left off=True pat=
+[168] ListItem '1' cls=ant-pagination-item ant-pagination-item-1 ant-pagination-item-active off=True pat=I
+[169] Text '1' cls= off=True pat=
+[170] ListItem '2' cls=ant-pagination-item ant-pagination-item-2 off=True pat=I
+[171] Text '2' cls= off=True pat=
+[172] ListItem '下一页' cls=ant-pagination-next off=True pat=I
+[173] Button 'right' cls=ant-pagination-item-link off=True pat=I
+[174] Image 'right' cls=anticon anticon-right off=True pat=
+[175] ListItem '10 条/页' cls=ant-pagination-options off=True pat=
+[176] Text '10 条/页' cls= off=True pat=
+[177] ComboBox '页码' cls=ant-select-input off=True pat=VE
+[178] Image 'down' cls=anticon anticon-down off=True pat=

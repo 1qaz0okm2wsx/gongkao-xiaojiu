@@ -1,0 +1,23 @@
+2026-11-30T08:39:53.770Z [INFO] 运行目录：C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-163953
+2026-11-30T08:39:53.772Z [INFO] 参数：subject=all dryRun=false force=false noPdf=false limit=0
+2026-11-30T08:39:53.772Z [STEP] ===== 预检 =====
+2026-11-30T08:39:53.786Z [RUN] powershell tools\uia-tabs-json.ps1 -Out C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-163953\edge-tabs.json
+2026-11-30T08:39:54.408Z [OUT] edge-tabs: {"ok":true,"edgeRunning":true,"windows":[{"tabs":[{"selected":false,"name":"新建标签页 - 睡眠 - 内存使用率 - 106 MB"},{"selected":false,"name":"Issues · Ebony-Vinyl/dsh-our-free-model - 睡眠 - 内存使用率 - 242 MB"},{"selected":true,"name":"FENBI_CRAWL_DONE shenlun 1/1 ok 1 fail 0 - 内存使用率 - 68.8 MB"},{"selected":false,"name":"哔哩哔哩 (゜-゜)つロ 干杯~-bilibili - 睡眠 - 内存使用率 - 221 MB"},{"selected":false,"name":"浅影阿-哔哩哔哩_bilibili - 睡眠 - 内存使用率 - 121 MB"},{"selected":false,"name":"“我↗滴↘Ma，这个版本简直难打的要Si啊”_哔哩哔哩_bilibili - 音频正在播放 - 内存使用率 - 512 MB"},{"selected":false,"name":"TeleAgent 星辰超级智能体 - 睡眠 - 内存使用率 - 145 MB"},{"selected":false,"name":"秒悟-想到即做到 - 内存使用率 - 239 MB"},{"selected":false,"name":"Meoo CLI 使用指南 - Meoo - 睡眠 - 内存使用率 - 161 MB"},{"selected":false,"name":"提取错误信息 - DeepSeek - 睡眠 - 内存使用率 - 145 MB"},{"selected":false,"name":"基元律动 AI API Platform - 内存使用率 - 112 MB"}],"name":"FENBI_CRAWL_DONE shenlun 1/1 ok 1 fail 0 和另外 10 个页面 - 个人 - Microsoft​ Edge"}]}
+2026-11-30T08:39:54.409Z [INFO] Edge 可复用标签页 11 个中匹配 2 个
+2026-11-30T08:39:54.409Z [STEP] ===== 枚举粉笔公开目录 =====
+2026-11-30T08:39:54.409Z [RUN] node tools\fenbi-enumerate.mjs --subject all --out-dir C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-163953
+2026-11-30T08:39:58.925Z [OUT] enumerate: [enumerate] 申论 四川 37 套，累计 1416
+2026-11-30T08:39:58.925Z [OUT] enumerate: [enumerate] 申论 天津 24 套，累计 1440
+2026-11-30T08:39:58.926Z [OUT] enumerate: [enumerate] 申论 新疆 13 套，累计 1453
+2026-11-30T08:39:58.926Z [OUT] enumerate: [enumerate] 申论 新疆兵团 9 套，累计 1462
+2026-11-30T08:39:58.926Z [OUT] enumerate: [enumerate] 申论 云南 18 套，累计 1480
+2026-11-30T08:39:58.926Z [OUT] enumerate: [enumerate] 申论 浙江 36 套，累计 1516
+2026-11-30T08:39:58.926Z [OUT] enumerate: [enumerate] 申论 重庆 30 套，累计 1546
+2026-11-30T08:39:58.927Z [OUT] enumerate: [enumerate] 申论 广州 8 套，累计 1554
+2026-11-30T08:39:58.927Z [OUT] enumerate: [enumerate] 申论 深圳 21 套，累计 1575
+2026-11-30T08:39:58.927Z [OUT] enumerate: [enumerate] 申论 选调生 63 套，累计 1638
+2026-11-30T08:39:58.927Z [OUT] enumerate: [enumerate] 申论 公安招警和公检法 17 套，累计 1655
+2026-11-30T08:39:58.927Z [OUT] enumerate: [enumerate] shenlun 共 1652 套 -> C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-163953\enumerated-shenlun.json
+2026-11-30T08:39:58.970Z [INFO] xingce：目录 768 套，本地缺失/待更新 0 套
+2026-11-30T08:39:59.056Z [INFO] shenlun：目录 1652 套，本地缺失/待更新 0 套
+2026-11-30T08:39:59.057Z [INFO] 所有公开试卷均已存在本地，无需下载。可用 --force 强制重抓。

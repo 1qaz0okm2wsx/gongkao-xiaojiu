@@ -1,0 +1,948 @@
+
+> gongkao-xiaojiu@0.6.0 test
+> node scripts/native-setup.mjs --node && vitest run
+
+[native] Node 副本可用（ABI 137）
+[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.[39m
+
+[1m[7m[36m RUN [39m[27m[22m [36mv2.1.9 [39m[90mC:/Users/lmh12/Desktop/公考小究/gongkao-app[39m
+
+[90mstderr[2m | tests/renderer/sessionStore.test.ts[2m > [22m[2m暂停计时口径（sessionStore 单测）[2m > [22m[2m收藏保存失败只回滚收藏字段，不覆盖请求期间的新答案
+[22m[39m[session] favorite toggle failed: Error: 收藏接口失败
+    at [90mC:\Users\lmh12\Desktop\公考小究\gongkao-app\[39mtests\renderer\sessionStore.test.ts:629:57
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:146:14
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:533:11
+    at runWithTimeout [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:39:7[90m)[39m
+    at runTest [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1056:17[90m)[39m
+[90m    at processTicksAndRejections (node:internal/process/task_queues:104:5)[39m
+    at runSuite [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1205:15[90m)[39m
+    at runSuite [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1205:15[90m)[39m
+    at runFiles [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1262:5[90m)[39m
+    at startTests [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1271:3[90m)[39m
+
+ [32m✓[39m tests/renderer/sessionStore.test.ts [2m([22m[2m9 tests[22m[2m)[22m[90m 26[2mms[22m[39m
+ [32m✓[39m tests/paperComposer.test.ts [2m([22m[2m28 tests[22m[2m)[22m[90m 30[2mms[22m[39m
+ [32m✓[39m tests/contentRepo.test.ts [2m([22m[2m13 tests[22m[2m)[22m[90m 235[2mms[22m[39m
+[90mstdout[2m | tests/scoring.test.ts[2m > [22m[2m卷面章节预设分值[2m > [22m[2m按每套卷实际章节题量分摊，而不是所有题同分
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/scoring.test.ts [2m([22m[2m10 tests[22m[2m)[22m[90m 97[2mms[22m[39m
+[90mstdout[2m | tests/contentPack.test.ts[2m > [22m[2m内容包校验[2m > [22m[2m篡改一个字节 → verify 抛错；导入被整包拒绝且不写库
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/contentPack.test.ts[2m > [22m[2m内容包导入[2m > [22m[2m幂等：首次 imported=18，再次 imported=0/skipped=18，指纹仍只有 18 条
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/sessionLifecycle.test.ts[2m > [22m[2m交卷用时（暂停扣除）[2m > [22m[2mtotalTimeSeconds 扣除渲染层上报的暂停时长
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/sessionLifecycle.test.ts [2m([22m[2m6 tests[22m[2m)[22m[90m 186[2mms[22m[39m
+[90mstdout[2m | tests/catalogAnalytics.test.ts[2m > [22m[2m考点目录聚合[2m > [22m[2m题量按题库统计，进度/正确率按每题最近一次作答（重复刷不虚增）
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/contentPack.test.ts[2m > [22m[2m内容包导入[2m > [22m[2mskip 策略不覆盖用户题干 / 答案 / 解析 / 标签 / 作答记录
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/catalogAnalytics.test.ts [2m([22m[2m8 tests[22m[2m)[22m[90m 236[2mms[22m[39m
+[90mstdout[2m | tests/latestOutcome.test.ts[2m > [22m[2mquestion_latest_flags 时间戳[2m > [22m[2m重复写同一个 true 不刷新 favoriteAt；先取消再收藏才刷新
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/latestOutcome.test.ts [2m([22m[2m9 tests[22m[2m)[22m[90m 273[2mms[22m[39m
+[90mstdout[2m | tests/roundTripAudit.test.ts[2m > [22m[2m读写往返审计：题干与题目全字段[2m > [22m[2m题目保存后详情返回的每个字段都与写入一致
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstderr[2m | tests/roundTripAudit.test.ts[2m > [22m[2m读写往返审计：AI 配置[2m > [22m[2m服务商/BaseURL/模型名读回一致；密钥只体现为 hasKey
+[22m[39m[ai] safeStorage unavailable: TypeError: Cannot read properties of undefined (reading 'isEncryptionAvailable')
+    at encryptApiKey [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\aiService.ts:202:21[90m)[39m
+    at saveAiConfig [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\aiService.ts:184:22[90m)[39m
+    at [90mC:\Users\lmh12\Desktop\公考小究\gongkao-app\[39mtests\roundTripAudit.test.ts:201:5
+[90m    at processTicksAndRejections (node:internal/process/task_queues:104:5)[39m
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:533:5
+    at runTest [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1056:11[90m)[39m
+    at runSuite [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1205:15[90m)[39m
+    at runSuite [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1205:15[90m)[39m
+    at runFiles [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1262:5[90m)[39m
+    at startTests [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1271:3[90m)[39m
+
+ [32m✓[39m tests/roundTripAudit.test.ts [2m([22m[2m11 tests[22m[2m)[22m[90m 185[2mms[22m[39m
+[90mstdout[2m | tests/dbIntegration.test.ts[2m > [22m[2mquestionService 集成（真实 SQLite）[2m > [22m[2m保存题目 -> 题干相同判重 -> 列表可查 -> 删除生效
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/dbIntegration.test.ts [2m([22m[2m10 tests[22m[2m)[22m[90m 292[2mms[22m[39m
+[90mstdout[2m | tests/contentPack.test.ts[2m > [22m[2m内容包导入[2m > [22m[2m编辑内容包题后再次导入同包：指纹不退化、整包仍能幂等跳过
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/questionExport.test.ts
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/questionExport.test.ts [2m([22m[2m13 tests[22m[2m)[22m[90m 134[2mms[22m[39m
+[90mstdout[2m | tests/p0Fixes.test.ts[2m > [22m[2mP0-2 deleteQuestions：不影响无关会话（真实 SQLite）[2m > [22m[2m不含被删题的会话物化计数完全不被触碰
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/p0Fixes.test.ts [2m([22m[2m8 tests[22m[2m)[22m[90m 298[2mms[22m[39m
+[90mstdout[2m | tests/contentPack.test.ts[2m > [22m[2m内容包导入[2m > [22m[2m溯源回填遇到分片损坏时安全降级，不阻断 content:status
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstderr[2m | tests/contentPack.test.ts[2m > [22m[2m内容包导入[2m > [22m[2m溯源回填遇到分片损坏时安全降级，不阻断 content:status
+[22m[39m[content] provenance backfill skipped (starter): shard unreadable Error: 分片 shard-0001.json 校验失败（sha256 不匹配）
+    at loadShardDtos [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\contentPackService.ts:514:11[90m)[39m
+    at Module.ensureProvenanceBackfill [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\contentPackService.ts:1271:27[90m)[39m
+    at [90mC:\Users\lmh12\Desktop\公考小究\gongkao-app\[39mtests\contentPack.test.ts:396:18
+    at Proxy.assertThrows [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4mchai[24m/index.js:2767:5[90m)[39m
+    at Proxy.methodWrapper [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4mchai[24m/index.js:1686:25[90m)[39m
+    at Proxy.<anonymous> [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/expect[24m/dist/index.js:1029:16[90m)[39m
+    at Proxy.overwritingMethodWrapper [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4mchai[24m/index.js:1735:33[90m)[39m
+    at Proxy.<anonymous> [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/expect[24m/dist/index.js:1509:21[90m)[39m
+    at Proxy.<anonymous> [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/expect[24m/dist/index.js:972:17[90m)[39m
+    at Proxy.methodWrapper [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4mchai[24m/index.js:1686:25[90m)[39m
+[content] provenance backfill skipped (starter): shard unreadable Error: 分片 shard-0001.json 校验失败（sha256 不匹配）
+    at loadShardDtos [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\contentPackService.ts:514:11[90m)[39m
+    at Module.ensureProvenanceBackfill [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\contentPackService.ts:1271:27[90m)[39m
+    at [90mC:\Users\lmh12\Desktop\公考小究\gongkao-app\[39mtests\contentPack.test.ts:397:12
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:146:14
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:533:11
+    at runWithTimeout [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:39:7[90m)[39m
+    at runTest [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1056:17[90m)[39m
+    at runSuite [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1205:15[90m)[39m
+    at runSuite [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1205:15[90m)[39m
+    at runFiles [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1262:5[90m)[39m
+
+[90mstdout[2m | tests/contentPack.test.ts[2m > [22m[2m内容包导入[2m > [22m[2m并发 ensureBundled（StrictMode 双执行）共享同一次导入
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/sourceLibrary.test.ts[2m > [22m[2m地区源题库[2m > [22m[2m总览：源卷可见但未入库，不计入已入库
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/dbRestore.test.ts[2m > [22m[2mrestoreDatabaseFromFile 成功恢复[2m > [22m[2m还原备份时的题目 / 会话 / 作答，覆盖备份后新增的数据，并清理安全副本
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/sourceLibrary.test.ts[2m > [22m[2m地区源题库[2m > [22m[2m概览缓存与轻量统计：列表不传章节明细，重复调用复用缓存
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/sourceLibrary.test.ts[2m > [22m[2m地区源题库[2m > [22m[2m导入源卷：真实题干/答案/解析入库，建立卷面顺序与地区
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/sourceLibrary.test.ts[2m > [22m[2m地区源题库[2m > [22m[2m删除保护：属于真题卷的题不允许直接删除，避免整卷缺题
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/sourceLibrary.test.ts[2m > [22m[2m地区源题库[2m > [22m[2m回源修复：题干被清空后按题目唯一 id 从源 JSON 恢复，并留下可追溯日志
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/sourceLibrary.test.ts[2m > [22m[2m地区源题库[2m > [22m[2m试卷完整性：关联被删后从源卷补回并重建卷面题号
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/sourceLibrary.test.ts[2m > [22m[2m地区源题库[2m > [22m[2m试卷字段校验：题位齐全但题干被清空时也会按唯一 id 回源修复
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/sourceLibrary.test.ts[2m > [22m[2m地区源题库[2m > [22m[2m编辑源题库题目不会把带 key 指纹改成普通指纹（否则内容包重导入会失败）
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/sourceLibrary.test.ts[2m > [22m[2m地区源题库[2m > [22m[2m判断题题型：源 type=5（choice 0/1）与 type=12（文字答案）都落为 true_false
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/sourceLibrary.test.ts[2m > [22m[2m地区源题库[2m > [22m[2mcatalog.json 损坏时总览安全降级为不可用，不抛裸 SyntaxError
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstderr[2m | tests/sourceLibrary.test.ts[2m > [22m[2m地区源题库[2m > [22m[2mcatalog.json 损坏时总览安全降级为不可用，不抛裸 SyntaxError
+[22m[39m[source] catalog unreadable: Error: catalog.json 无法解析：C:\Users\lmh12\AppData\Local\Temp\gongkao-source-wmUTjT\题库\catalog.json（Expected property name or '}' in JSON at position 1 (line 1 column 2)）
+    at readCatalog [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\sourceLibraryService.ts:240:11[90m)[39m
+    at Module.getSourceLibraryOverview [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\sourceLibraryService.ts:357:15[90m)[39m
+    at [90mC:\Users\lmh12\Desktop\公考小究\gongkao-app\[39mtests\sourceLibrary.test.ts:447:18
+    at Proxy.assertThrows [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4mchai[24m/index.js:2767:5[90m)[39m
+    at Proxy.methodWrapper [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4mchai[24m/index.js:1686:25[90m)[39m
+    at Proxy.<anonymous> [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/expect[24m/dist/index.js:1029:16[90m)[39m
+    at Proxy.overwritingMethodWrapper [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4mchai[24m/index.js:1735:33[90m)[39m
+    at Proxy.<anonymous> [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/expect[24m/dist/index.js:1509:21[90m)[39m
+    at Proxy.<anonymous> [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/expect[24m/dist/index.js:972:17[90m)[39m
+    at Proxy.methodWrapper [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4mchai[24m/index.js:1686:25[90m)[39m
+[source] catalog unreadable: Error: catalog.json 无法解析：C:\Users\lmh12\AppData\Local\Temp\gongkao-source-wmUTjT\题库\catalog.json（Expected property name or '}' in JSON at position 1 (line 1 column 2)）
+    at readCatalog [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\sourceLibraryService.ts:240:11[90m)[39m
+    at Module.getSourceLibraryOverview [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\sourceLibraryService.ts:357:15[90m)[39m
+    at [90mC:\Users\lmh12\Desktop\公考小究\gongkao-app\[39mtests\sourceLibrary.test.ts:448:22
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:146:14
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:533:11
+    at runWithTimeout [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:39:7[90m)[39m
+    at runTest [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1056:17[90m)[39m
+[90m    at processTicksAndRejections (node:internal/process/task_queues:104:5)[39m
+    at runSuite [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1205:15[90m)[39m
+    at runSuite [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1205:15[90m)[39m
+
+ [32m✓[39m tests/sourceLibrary.test.ts [2m([22m[2m11 tests[22m[2m)[22m[33m 677[2mms[22m[39m
+[90mstdout[2m | tests/contentPack.test.ts[2m > [22m[2m内容包导入[2m > [22m[2m有失败题时不写 pack state；修复后同一版本可重试补齐
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/contentPack.test.ts[2m > [22m[2m内容包导入[2m > [22m[2m分片之间取消：已导入分片保留，返回 cancelled=true
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/contentPack.test.ts[2m > [22m[2m数据库损坏恢复[2m > [22m[2m非 SQLite 文件：隔离旧库（改名保留）并新建库导入 starter
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/dbRestore.test.ts[2m > [22m[2m非法备份不会影响当前数据库[2m > [22m[2m文本文件 / 空文件 / 缺核心表的 SQLite 均抛错，当前连接与数据保持不变
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/dbRestore.test.ts[2m > [22m[2m非法备份不会影响当前数据库[2m > [22m[2m备份文件不存在时抛错，当前库不受影响
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/dbRestore.test.ts[2m > [22m[2mdb:restore handler 取消语义[2m > [22m[2m用户取消文件对话框时返回 { restored:false, dbPath:null } 且不改动数据库
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/contentPack.test.ts[2m > [22m[2m数据库损坏恢复[2m > [22m[2mseedOnly：非空题库不写入任何题，但记录 pack state
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/dbRestore.test.ts[2m > [22m[2m旧版本备份恢复后自动迁移[2m > [22m[2mv3 备份（无 study_mode / question_latest_outcome）恢复后升级到最新 schema
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+[db] 列迁移：practice_sessions.study_mode 已补列
+[db] 列迁移：questions.has_images 已补列
+[db] 列迁移：questions.image_count 已补列
+[db] 列迁移：questions.external_id 已补列
+[db] 列迁移：questions.region 已补列
+[db] 列迁移：practice_sessions.grading_mode 已补列
+[db] 列迁移：answer_records.graded_at 已补列
+[db] 列迁移：practice_sessions.last_active_at 已补列
+[db] 列迁移：practice_sessions.paused_total_ms 已补列
+[db] 列迁移：practice_sessions.paused_at 已补列
+[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/dbRestore.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 389[2mms[22m[39m
+[90mstdout[2m | tests/contentPack.test.ts[2m > [22m[2m试卷 source 唯一冲突[2m > [22m[2m同 source 已有另一个 id 时复用已有行，不抛 UNIQUE 约束错误
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstderr[2m | tests/contentPack.test.ts[2m > [22m[2m试卷 source 唯一冲突[2m > [22m[2m同 source 已有另一个 id 时复用已有行，不抛 UNIQUE 约束错误
+[22m[39m[content] 试卷 fenbi-xingce-999999 复用同 source 的已有行 legacy-paper
+
+[90mstdout[2m | tests/contentPack.test.ts[2m > [22m[2m恢复完成后文件系统状态[2m > [22m[2m隔离文件仍存在且新库可读（不删除旧库）
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/contentPack.test.ts [2m([22m[2m13 tests[22m[2m)[22m[33m 1433[2mms[22m[39m
+[90mstdout[2m | tests/goals.test.ts[2m > [22m[2mstudy_goals 学习目标（真实 SQLite）[2m > [22m[2m未设置时返回粉笔默认值；保存后读取一致；重复保存 upsert 不产生第二行
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/goals.test.ts [2m([22m[2m4 tests[22m[2m)[22m[90m 132[2mms[22m[39m
+[90mstdout[2m | tests/auditFixes.test.ts[2m > [22m[2m会话作答归属（真实 SQLite）[2m > [22m[2m拒绝写入不属于会话的题目；交卷后拒绝迟到保存
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/auditFixes.test.ts [2m([22m[2m9 tests[22m[2m)[22m[90m 263[2mms[22m[39m
+[90mstdout[2m | tests/sessionRedo.test.ts[2m > [22m[2m删除会话后重算 redo_count / last_redo_at（真实 SQLite）[2m > [22m[2m删除最近一场后：剩余记录的二刷次数归零、最近二刷时间置空
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/sessionRedo.test.ts [2m([22m[2m3 tests[22m[2m)[22m[90m 129[2mms[22m[39m
+[90mstdout[2m | tests/migration.test.ts[2m > [22m[2m迁移框架：v3 老库升级到最新版本（真实 SQLite）[2m > [22m[2m自动建 question_latest_outcome 表并按 ATTEMPTED_SQL 口径回填；补 study_mode 列
+[22m[39m[db] 列迁移：practice_sessions.study_mode 已补列
+[db] 列迁移：questions.has_images 已补列
+[db] 列迁移：questions.image_count 已补列
+[db] 列迁移：questions.external_id 已补列
+[db] 列迁移：questions.region 已补列
+[db] 列迁移：practice_sessions.grading_mode 已补列
+[db] 列迁移：answer_records.graded_at 已补列
+[db] 列迁移：practice_sessions.last_active_at 已补列
+[db] 列迁移：practice_sessions.paused_total_ms 已补列
+[db] 列迁移：practice_sessions.paused_at 已补列
+[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/migration.test.ts[2m > [22m[2m迁移框架：v3 老库升级到最新版本（真实 SQLite）[2m > [22m[2m迁移幂等：重复打开库不会重复回填或报错
+[22m[39m[db] 列迁移：practice_sessions.study_mode 已补列
+[db] 列迁移：questions.has_images 已补列
+[db] 列迁移：questions.image_count 已补列
+[db] 列迁移：questions.external_id 已补列
+[db] 列迁移：questions.region 已补列
+[db] 列迁移：practice_sessions.grading_mode 已补列
+[db] 列迁移：answer_records.graded_at 已补列
+[db] 列迁移：practice_sessions.last_active_at 已补列
+[db] 列迁移：practice_sessions.paused_total_ms 已补列
+[db] 列迁移：practice_sessions.paused_at 已补列
+[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/migration.test.ts[2m > [22m[2m迁移框架：v3 老库升级到最新版本（真实 SQLite）[2m > [22m[2m新建空库直接到最新版本，物化表存在且为空
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/migration.test.ts [2m([22m[2m3 tests[22m[2m)[22m[90m 265[2mms[22m[39m
+[90mstdout[2m | tests/aiConcurrency.test.ts
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/knowledgeFilter.test.ts[2m > [22m[2m错题本口径开关与时间筛选（真实 SQLite）[2m > [22m[2mwrongAutoRemove=true：订正答对后自动移出；false：曾经错过仍保留
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/knowledgeFilter.test.ts [2m([22m[2m4 tests[22m[2m)[22m[90m 119[2mms[22m[39m
+[90mstdout[2m | tests/importBatches.test.ts[2m > [22m[2mimport_batches 批次可追溯（真实 SQLite）[2m > [22m[2mexecuteImport 建批次行 + 回填统计 + 题目关联批次
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/importBatches.test.ts [2m([22m[2m4 tests[22m[2m)[22m[90m 143[2mms[22m[39m
+[90mstderr[2m | tests/aiConcurrency.test.ts[2m > [22m[2mAI in-flight 并发去重（P0-4）[2m > [22m[2m空 apiKey 保持旧密钥；clearApiKey=true 才真正删除
+[22m[39m[ai] safeStorage unavailable: TypeError: Cannot read properties of undefined (reading 'isEncryptionAvailable')
+    at encryptApiKey [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\aiService.ts:202:21[90m)[39m
+    at Module.saveAiConfig [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\aiService.ts:184:22[90m)[39m
+    at [90mC:\Users\lmh12\Desktop\公考小究\gongkao-app\[39mtests\aiConcurrency.test.ts:132:5
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:146:14
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:533:11
+    at runWithTimeout [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:39:7[90m)[39m
+    at runTest [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1056:17[90m)[39m
+    at runSuite [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1205:15[90m)[39m
+    at runSuite [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1205:15[90m)[39m
+    at runFiles [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1262:5[90m)[39m
+
+[90mstderr[2m | tests/aiConcurrency.test.ts[2m > [22m[2mAI in-flight 并发去重（P0-4）[2m > [22m[2m切换 provider/baseUrl 后不会复用旧密钥
+[22m[39m[ai] safeStorage unavailable: TypeError: Cannot read properties of undefined (reading 'isEncryptionAvailable')
+    at encryptApiKey [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\aiService.ts:202:21[90m)[39m
+    at Module.saveAiConfig [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\aiService.ts:184:22[90m)[39m
+    at [90mC:\Users\lmh12\Desktop\公考小究\gongkao-app\[39mtests\aiConcurrency.test.ts:158:5
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:146:14
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:533:11
+    at runWithTimeout [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:39:7[90m)[39m
+    at runTest [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1056:17[90m)[39m
+    at runSuite [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1205:15[90m)[39m
+    at runSuite [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1205:15[90m)[39m
+    at runFiles [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1262:5[90m)[39m
+
+[90mstderr[2m | tests/aiConcurrency.test.ts[2m > [22m[2mAI in-flight 并发去重（P0-4）[2m > [22m[2m同一端点留空 apiKey 仍保持旧密钥
+[22m[39m[ai] safeStorage unavailable: TypeError: Cannot read properties of undefined (reading 'isEncryptionAvailable')
+    at encryptApiKey [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\aiService.ts:202:21[90m)[39m
+    at Module.saveAiConfig [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\main\services\aiService.ts:184:22[90m)[39m
+    at [90mC:\Users\lmh12\Desktop\公考小究\gongkao-app\[39mtests\aiConcurrency.test.ts:189:5
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:146:14
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:533:11
+    at runWithTimeout [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:39:7[90m)[39m
+    at runTest [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1056:17[90m)[39m
+    at runSuite [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1205:15[90m)[39m
+    at runSuite [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1205:15[90m)[39m
+    at runFiles [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1262:5[90m)[39m
+
+ [32m✓[39m tests/aiConcurrency.test.ts [2m([22m[2m7 tests[22m[2m)[22m[90m 253[2mms[22m[39m
+[90mstdout[2m | tests/taxonomyIntegration.test.ts[2m > [22m[2m考点命名对齐端到端（真实 SQLite）[2m > [22m[2m扫描题库给出建议；应用后 subModule 改写且不影响作答记录
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/taxonomyIntegration.test.ts [2m([22m[2m3 tests[22m[2m)[22m[90m 116[2mms[22m[39m
+[90mstdout[2m | tests/materialHighlights.test.ts[2m > [22m[2m材料高亮的题组归一化（真实 SQLite）[2m > [22m[2m题组内任一题写入的高亮，同组其他题都能读到
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/materialHighlights.test.ts [2m([22m[2m6 tests[22m[2m)[22m[90m 102[2mms[22m[39m
+ [32m✓[39m tests/grade.test.ts [2m([22m[2m16 tests[22m[2m)[22m[90m 12[2mms[22m[39m
+ [32m✓[39m tests/csv.test.ts [2m([22m[2m15 tests[22m[2m)[22m[90m 16[2mms[22m[39m
+ [32m✓[39m tests/analyticsHelpers.test.ts [2m([22m[2m17 tests[22m[2m)[22m[90m 15[2mms[22m[39m
+ [2m[90m↓[39m[22m tests/shenlunPackImport.manual.test.ts [2m([22m[2m1 test[22m[2m | [22m[33m1 skipped[39m[2m)[22m
+ [32m✓[39m tests/sourcePoolSampler.test.ts [2m([22m[2m7 tests[22m[2m)[22m[90m 11[2mms[22m[39m
+[90mstdout[2m | tests/groupMaterial.test.ts[2m > [22m[2m题组材料一致性（真实 SQLite）[2m > [22m[2m编辑题组中一题的材料 → 同组其他题材料同步更新
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/groupMaterial.test.ts [2m([22m[2m4 tests[22m[2m)[22m[90m 136[2mms[22m[39m
+ [32m✓[39m tests/ipcSchemas.test.ts [2m([22m[2m8 tests[22m[2m)[22m[90m 35[2mms[22m[39m
+[90mstdout[2m | tests/perf.test.ts[2m > [22m[2m万级数据性能回归
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/perf.test.ts[2m > [22m[2m万级数据性能回归[2m > [22m[2m题库分页 < 600ms（1 万题，第 1 页）
+[22m[39m[perf] listQuestions 1w rows: 1ms, total=10000
+
+[90mstdout[2m | tests/perf.test.ts[2m > [22m[2m万级数据性能回归[2m > [22m[2m模块正确率聚合 < 600ms（5 万作答）
+[22m[39m[perf] moduleSummary 5w records: 251ms, modules=11
+
+[90mstdout[2m | tests/perf.test.ts[2m > [22m[2m万级数据性能回归[2m > [22m[2m错因分布聚合 < 600ms（5 万作答）
+[22m[39m[perf] errorDistribution 5w records: 19ms, items=0
+
+[90mstdout[2m | tests/perf.test.ts[2m > [22m[2m万级数据性能回归[2m > [22m[2m错题池 < 600ms（5 万作答，走物化表）
+[22m[39m[perf] wrongQuestionPool 5w records: 2ms, ids=0
+
+ [32m✓[39m tests/perf.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 1769[2mms[22m[39m
+ [32m✓[39m tests/taxonomyService.test.ts [2m([22m[2m11 tests[22m[2m)[22m[90m 52[2mms[22m[39m
+[90mstdout[2m | tests/notesSearch.test.ts[2m > [22m[2m笔记全文搜索[2m > [22m[2mFTS5 trigram 可用，且中文子串可检索（≥3 字走 FTS，2 字走 LIKE）
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/notesSearch.test.ts[2m > [22m[2m笔记全文搜索[2m > [22m[2m旧库 unicode61 分词的 notes_fts 自动迁移为 trigram，并可检索既有笔记
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+[db] notes_fts 分词器迁移：unicode61 -> trigram
+
+[90mstdout[2m | tests/sessionClearAnswer.test.ts[2m > [22m[2m延期判分清空答案[2m > [22m[2m清空旧答案后交卷按未作答处理，不按旧答案判分
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/notesSearch.test.ts [2m([22m[2m4 tests[22m[2m)[22m[90m 144[2mms[22m[39m
+ [32m✓[39m tests/sessionClearAnswer.test.ts [2m([22m[2m2 tests[22m[2m)[22m[90m 83[2mms[22m[39m
+[90mstdout[2m | tests/userDataSafety.test.ts[2m > [22m[2muser-data 失败保护[2m > [22m[2m空数据库 + 已有 user-data 时拒绝导出，且不删除旧会话
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+[90mstdout[2m | tests/userDataSafety.test.ts[2m > [22m[2muser-data 失败保护[2m > [22m[2mmanifest 损坏时启动检查返回 failed，且不会用空库覆盖
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/userDataSafety.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 894[2mms[22m[39m
+   [33m[2m✓[22m[39m user-data 失败保护[2m > [22m空数据库 + 已有 user-data 时拒绝导出，且不删除旧会话 [33m435[2mms[22m[39m
+ [32m✓[39m tests/topicCompose.test.ts [2m([22m[2m3 tests[22m[2m)[22m[90m 9[2mms[22m[39m
+[90mstdout[2m | tests/subjectiveScore.test.ts[2m > [22m[2m主观题得分口径[2m > [22m[2m纯主观场次不进入得分分布；客观场次按 judged 计算
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/subjectiveScore.test.ts [2m([22m[2m1 test[22m[2m)[22m[90m 79[2mms[22m[39m
+[90mstdout[2m | tests/userDataRoundtrip.test.ts[2m > [22m[2muser-data JSON 真源往返[2m > [22m[2m导出后删除 SQLite，再从 JSON 重建会话/作答/笔记/收藏/错题
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/userDataRoundtrip.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 571[2mms[22m[39m
+   [33m[2m✓[22m[39m user-data JSON 真源往返[2m > [22m导出后删除 SQLite，再从 JSON 重建会话/作答/笔记/收藏/错题 [33m553[2mms[22m[39m
+[90mstdout[2m | tests/userDataIncremental.test.ts[2m > [22m[2muser-data 增量导出[2m > [22m[2m只重写变更场次，并使用 session 目录格式
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/userDataIncremental.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 497[2mms[22m[39m
+   [33m[2m✓[22m[39m user-data 增量导出[2m > [22m只重写变更场次，并使用 session 目录格式 [33m468[2mms[22m[39m
+ [32m✓[39m tests/renderer/textDiff.test.ts [2m([22m[2m7 tests[22m[2m)[22m[90m 8[2mms[22m[39m
+ [32m✓[39m tests/fenbiNaming.test.ts [2m([22m[2m2 tests[22m[2m)[22m[90m 9[2mms[22m[39m
+[90mstdout[2m | tests/sourceCompose.integration.test.ts[2m > [22m[2m真实源题库智能组卷（预览）[2m > [22m[2m130 题精确、六模块符合配置、无重复
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/sourceCompose.integration.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 477[2mms[22m[39m
+   [33m[2m✓[22m[39m 真实源题库智能组卷（预览）[2m > [22m130 题精确、六模块符合配置、无重复 [33m458[2mms[22m[39m
+ [32m✓[39m tests/confirmDialog.test.ts [2m([22m[2m2 tests[22m[2m)[22m[90m 5[2mms[22m[39m
+ [2m[90m↓[39m[22m tests/shenlunCompose.integration.test.ts [2m([22m[2m1 test[22m[2m | [22m[33m1 skipped[39m[2m)[22m
+ [32m✓[39m tests/random.test.ts [2m([22m[2m8 tests[22m[2m)[22m[90m 59[2mms[22m[39m
+ [32m✓[39m tests/fingerprint.test.ts [2m([22m[2m5 tests[22m[2m)[22m[90m 13[2mms[22m[39m
+ [32m✓[39m tests/notesExport.test.ts [2m([22m[2m3 tests[22m[2m)[22m[90m 37[2mms[22m[39m
+ [32m✓[39m tests/imageStats.test.ts [2m([22m[2m2 tests[22m[2m)[22m[90m 5[2mms[22m[39m
+[90mstderr[2m | tests/renderer/flushRegistry.test.ts[2m > [22m[2mflushRegistry[2m > [22m[2m任一回调失败时 ok=false 并保留原因
+[22m[39m[flush] 组件保存失败: Error: 笔记保存失败
+    at [90mC:\Users\lmh12\Desktop\公考小究\gongkao-app\[39mtests\renderer\flushRegistry.test.ts:17:13
+    at [90mC:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\renderer\src\lib\flushRegistry.ts:27:13
+    at Array.map (<anonymous>)
+    at Module.flushAllPending [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\renderer\src\lib\flushRegistry.ts:25:32[90m)[39m
+    at [90mC:\Users\lmh12\Desktop\公考小究\gongkao-app\[39mtests\renderer\flushRegistry.test.ts:19:26
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:146:14
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:533:11
+    at runWithTimeout [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:39:7[90m)[39m
+    at runTest [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1056:17[90m)[39m
+[90m    at processTicksAndRejections (node:internal/process/task_queues:104:5)[39m
+
+[90mstderr[2m | tests/renderer/flushRegistry.test.ts[2m > [22m[2mflushRegistry[2m > [22m[2m回调同步抛错也不会中断其他回调
+[22m[39m[flush] 组件保存失败: Error: 同步失败
+    at [90mC:\Users\lmh12\Desktop\公考小究\gongkao-app\[39mtests\renderer\flushRegistry.test.ts:28:13
+    at [90mC:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\renderer\src\lib\flushRegistry.ts:27:13
+    at Array.map (<anonymous>)
+    at Module.flushAllPending [90m(C:\Users\lmh12\Desktop\公考小究\gongkao-app\[39msrc\renderer\src\lib\flushRegistry.ts:25:32[90m)[39m
+    at [90mC:\Users\lmh12\Desktop\公考小究\gongkao-app\[39mtests\renderer\flushRegistry.test.ts:33:26
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:146:14
+    at [90mfile:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:533:11
+    at runWithTimeout [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:39:7[90m)[39m
+    at runTest [90m(file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/[39mnode_modules/[4m@vitest/runner[24m/dist/index.js:1056:17[90m)[39m
+[90m    at processTicksAndRejections (node:internal/process/task_queues:104:5)[39m
+
+ [32m✓[39m tests/renderer/flushRegistry.test.ts [2m([22m[2m3 tests[22m[2m)[22m[90m 15[2mms[22m[39m
+ [2m[90m↓[39m[22m tests/xingce2027PackImport.manual.test.ts [2m([22m[2m1 test[22m[2m | [22m[33m1 skipped[39m[2m)[22m
+ [32m✓[39m tests/importStaging.test.ts [2m([22m[2m2 tests[22m[2m)[22m[90m 8[2mms[22m[39m
+[90mstdout[2m | tests/dedupeScan.test.ts[2m > [22m[2m全库查重[2m > [22m[2m同一归一连题干、不同 fingerprint 的两题会被发现
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/dedupeScan.test.ts [2m([22m[2m1 test[22m[2m)[22m[90m 60[2mms[22m[39m
+ [32m✓[39m tests/fileAccessToken.test.ts [2m([22m[2m2 tests[22m[2m)[22m[90m 6[2mms[22m[39m
+ [32m✓[39m tests/renderer/customPractice.test.ts [2m([22m[2m2 tests[22m[2m)[22m[90m 4[2mms[22m[39m
+ [32m✓[39m tests/urlSafety.test.ts [2m([22m[2m3 tests[22m[2m)[22m[90m 9[2mms[22m[39m
+ [32m✓[39m tests/renderer/markdownView.test.ts [2m([22m[2m1 test[22m[2m)[22m[90m 3[2mms[22m[39m
+ [32m✓[39m tests/imageQuestionSummary.test.ts [2m([22m[2m3 tests[22m[2m)[22m[90m 4[2mms[22m[39m
+[90mstdout[2m | tests/userDataSharding.test.ts[2m > [22m[2muser-data 顶层集合分片[2m > [22m[2m超过 2000 条 flags 时写 flags/part-*.json，且能重建
+[22m[39m[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+[db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+ [32m✓[39m tests/userDataSharding.test.ts [2m([22m[2m1 test[22m[2m)[22m[33m 2531[2mms[22m[39m
+   [33m[2m✓[22m[39m user-data 顶层集合分片[2m > [22m超过 2000 条 flags 时写 flags/part-*.json，且能重建 [33m2483[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m55 passed[39m[22m[2m | [22m[33m3 skipped[39m[90m (58)[39m
+[2m      Tests [22m [1m[32m347 passed[39m[22m[2m | [22m[33m3 skipped[39m[90m (350)[39m
+[2m   Start at [22m 16:37:29
+[2m   Duration [22m 9.86s[2m (transform 4.64s, setup 0ms, collect 42.01s, tests 13.59s, environment 17ms, prepare 10.25s)[22m
+

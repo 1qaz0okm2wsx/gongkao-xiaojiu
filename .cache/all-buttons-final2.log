@@ -1,0 +1,6 @@
+[all-buttons] home             点击 30 次 / 去重 30 个控件 / 下拉切换 0 次 / 离开页面 22 次
+[all-buttons] questions        点击 33 次 / 去重 33 个控件 / 下拉切换 25 次 / 离开页面 2 次
+[all-buttons] catalog          点击 24 次 / 去重 24 个控件 / 下拉切换 0 次 / 离开页面 1 次
+[all-buttons] papers           点击 14 次 / 去重 14 个控件 / 下拉切换 7 次 / 离开页面 7 次
+[all-buttons] source-library   点击 10 次 / 去重 10 个控件 / 下拉切换 3 次 / 离开页面 1 次
+EXIT=1

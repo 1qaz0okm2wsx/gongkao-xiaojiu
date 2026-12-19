@@ -1,0 +1,5 @@
+RELEASE_EXISTS https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.1
+RELEASE_BODY_UPDATED 200
+ASSET_REPLACED 827669106 204
+ASSET_UPLOADED gongkao-xiaojiu-0.7.1-x64-setup.exe 590757166 https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/download/v0.7.1/gongkao-xiaojiu-0.7.1-x64-setup.exe
+EXIT=0

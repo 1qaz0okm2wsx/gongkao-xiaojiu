@@ -1,0 +1,48 @@
+[1/36] 2026 国考 行政执法卷 (paperId=5823067)
+  [skip] info 已存在 (527 chars)
+  [skip] solutions 已存在 (163473 chars)
+  [ok] keypoints -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\5823067.keypoints.json (8150 chars)
+  [skip] PDF 已存在 (1649565 bytes)
+[2/36] 2026 国考 地市级 (paperId=5823068)
+  [skip] info 已存在 (375 chars)
+  [skip] solutions 已存在 (162130 chars)
+  [ok] keypoints -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\5823068.keypoints.json (8165 chars)
+  [skip] PDF 已存在 (1540846 bytes)
+[3/36] 2026 国考 副省级 (paperId=5823069)
+  [skip] info 已存在 (376 chars)
+  [skip] solutions 已存在 (171144 chars)
+  [ok] keypoints -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\5823069.keypoints.json (7649 chars)
+  [skip] PDF 已存在 (1508946 bytes)
+[4/36] 2025 国考 行政执法卷 (paperId=5525619)
+  [skip] info 已存在 (377 chars)
+  [skip] solutions 已存在 (152814 chars)
+  [ok] keypoints -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\5525619.keypoints.json (8898 chars)
+  [skip] PDF 已存在 (1613067 bytes)
+[5/36] 2025 国考 地市级 (paperId=5525621)
+  [skip] info 已存在 (375 chars)
+  [skip] solutions 已存在 (158008 chars)
+  [ok] keypoints -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\5525621.keypoints.json (8846 chars)
+  [skip] PDF 已存在 (1563673 bytes)
+[6/36] 2025 国考 副省级 (paperId=5525620)
+  [skip] info 已存在 (376 chars)
+  [skip] solutions 已存在 (168702 chars)
+  [ok] keypoints -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\5525620.keypoints.json (8141 chars)
+  [skip] PDF 已存在 (1570276 bytes)
+[7/36] 2024 国考 行政执法卷 (paperId=222386)
+  [skip] info 已存在 (372 chars)
+  [skip] solutions 已存在 (151222 chars)
+  [ok] keypoints -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\222386.keypoints.json (8885 chars)
+  [ok] PDF 2024-guokao-xingzhengzhifa.pdf (1421894 bytes) <- 2024年国家公务员录用考试《行测》题（行政执法卷网友回忆版）.pdf
+[8/36] 2024 国考 地市级 (paperId=222387)
+等待页面超时：https://tiku.fenbi.com/api/xingce/papers/222387（最后文本前 120 字：[[{"id":841832,"name":"重要会议讲话",
+"status":0},{"id":941826,"name":"其他建设","status":0}],[{"id":841821,"name":"经济建设","status":）
+所在位置 C:\Users\lmh12\Desktop\公考小究\tools\fenbi-export-papers.ps1:134 字符: 3
++   throw "等待页面超时：$url（最后文本前 120 字：$($last.Substring(0, [Math]::Min(120 ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (等待页面超时：https://...济建设","status":）:String) [], RuntimeExcept
+ion
+    + FullyQualifiedErrorId : 等待页面超时：https://tiku.fenbi.com/api/xingce/papers/222387（最后文本前 120 字：[[{"id"
+:841832,"name"    :"重要会议讲话","status":0},{"id":941826,"name":"其他建设","status":0}],[{"id":841821,"name":"经济建
+设","status":）
+ 
+EXIT:1

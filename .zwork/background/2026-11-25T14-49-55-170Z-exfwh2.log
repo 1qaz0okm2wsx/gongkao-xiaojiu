@@ -1,0 +1,15 @@
+
+electron.exe : 
+所在位置 行:1 字符: 285
++ ... erify.db'); & .\node_modules\electron\dist\electron.exe . --remote-de ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+DevTools listening on ws://127.0.0.1:9333/devtools/browser/5e396403-6238-4251-84fc-a16b790730f3
+Error occurred in handler for 'paper:composeAndStart': IpcValidationError: IPC 参数校验失败 [paper:composeAndStart]: duration
+Seconds: Number must be greater than or equal to 120
+    at C:\Users\lmh12\Desktop\公考小究\gongkao-app\out\main\index.js:3948:15
+    at WebContents.<anonymous> (node:electron/js2c/browser_init:2:87039)
+    at WebContents.emit (node:events:518:28)
+Renderer process crashed - see https://www.electronjs.org/docs/tutorial/application-debugging for potential debugging information.

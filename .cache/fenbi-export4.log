@@ -1,0 +1,53 @@
+[1/36] 2026 国考 行政执法卷 (paperId=5823067)
+  [skip] info 已存在 (527 chars)
+  [skip] solutions 已存在 (163473 chars)
+  [skip] keypoints 已存在 (8150 chars)
+  [skip] PDF 已存在 (1649565 bytes)
+[2/36] 2026 国考 地市级 (paperId=5823068)
+  [skip] info 已存在 (375 chars)
+  [skip] solutions 已存在 (162130 chars)
+  [skip] keypoints 已存在 (8165 chars)
+  [skip] PDF 已存在 (1540846 bytes)
+[3/36] 2026 国考 副省级 (paperId=5823069)
+  [skip] info 已存在 (376 chars)
+  [skip] solutions 已存在 (171144 chars)
+  [skip] keypoints 已存在 (7649 chars)
+  [skip] PDF 已存在 (1508946 bytes)
+[4/36] 2025 国考 行政执法卷 (paperId=5525619)
+  [skip] info 已存在 (377 chars)
+  [skip] solutions 已存在 (152814 chars)
+  [skip] keypoints 已存在 (8898 chars)
+  [skip] PDF 已存在 (1613067 bytes)
+[5/36] 2025 国考 地市级 (paperId=5525621)
+  [skip] info 已存在 (375 chars)
+  [skip] solutions 已存在 (158008 chars)
+  [skip] keypoints 已存在 (8846 chars)
+  [skip] PDF 已存在 (1563673 bytes)
+[6/36] 2025 国考 副省级 (paperId=5525620)
+  [skip] info 已存在 (376 chars)
+  [skip] solutions 已存在 (168702 chars)
+  [skip] keypoints 已存在 (8141 chars)
+  [skip] PDF 已存在 (1570276 bytes)
+[7/36] 2024 国考 行政执法卷 (paperId=222386)
+  [skip] info 已存在 (372 chars)
+  [skip] solutions 已存在 (151222 chars)
+  [skip] keypoints 已存在 (8885 chars)
+  [skip] PDF 已存在 (1421894 bytes)
+[8/36] 2024 国考 地市级 (paperId=222387)
+  [ok] info -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\222387.info.json (370 chars)
+  [ok] solutions -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\222387.solutions.json (148701 chars)
+  [ok] keypoints -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\222387.keypoints.json (8859 chars)
+  [ok] PDF 2024-guokao-dishiji.pdf (1539357 bytes) <- 2024年国家公务员录用考试《行测》题（地市级网友回忆版）.pdf
+[9/36] 2024 国考 副省级 (paperId=222388)
+  [ok] info -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\222388.info.json (370 chars)
+  [ok] solutions -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\222388.solutions.json (153952 chars)
+  [ok] keypoints -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\222388.keypoints.json (8136 chars)
+PDF 下载超时：2024 国考 副省级（检查 Edge 是否弹出多文件下载确认）
+所在位置 C:\Users\lmh12\Desktop\公考小究\tools\fenbi-export-papers.ps1:219 字符: 27
++ ... eq $found) { throw "PDF 下载超时：$($paper.source)（检查 Edge 是否弹出多文件下载确认）" }
++                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (PDF 下载超时：2024 国...ge 是否弹出多文件下载确认）:String) [], Runtim
+eException
+    + FullyQualifiedErrorId : PDF 下载超时：2024 国考 副省级（检查 Edge 是否弹出多文件下载确认）
+ 
+EXIT:1

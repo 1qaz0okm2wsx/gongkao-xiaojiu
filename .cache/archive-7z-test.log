@@ -1,0 +1,23 @@
+
+7-Zip (a) 21.07 (x64) : Copyright (c) 1999-2021 Igor Pavlov : 2021-12-26
+
+Scanning the drive for archives:
+1 file, 514171752 bytes (491 MiB)
+
+Testing archive: .cache\gongkao-src-v0.7.2.7z
+--
+Path = .cache\gongkao-src-v0.7.2.7z
+Type = 7z
+Physical Size = 514171752
+Headers Size = 118144
+Method = LZMA2:28
+Solid = +
+Blocks = 63
+
+Everything is Ok
+
+Folders: 1725
+Files: 15851
+Size:       4167808506
+Compressed: 514171752
+EXIT=0

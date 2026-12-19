@@ -1,0 +1,381 @@
+URL=https://chat.deepseek.com/a/chat/s/0c5a8166-55f1-4b72-acb0-29381fed9e95
+DOCUMENT name=提取错误信息 - DeepSeek
+[1] Group '' cls=zh_CN light off=False pat=I
+[2] Group '' cls= off=False pat=I
+[3] Group '' cls=e066abb8 off=False pat=I
+[4] Image '' cls= off=False pat=
+[5] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--m ds-button--icon-relative-m ds-button--sizing-content d05a0287 off=False pat=I
+[6] Image '' cls= off=False pat=
+[7] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--m ds-button--icon-relative-m ds-button--sizing-content _7d1f5e2 off=False pat=I
+[8] Image '' cls= off=False pat=
+[9] Group '' cls=_5a8ac7a a084f19e off=False pat=I
+[10] Image '' cls= off=False pat=
+[11] Text '开启新对话' cls= off=False pat=
+[12] Text 'Ctrl + J' cls= off=False pat=
+[13] Group '' cls=ds-scroll-area__vertical-bar off=False pat=I
+[14] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--m ds-button--icon-relative-m ds-button--sizing-content _8023265 off=False pat=I
+[15] Image '' cls= off=False pat=
+[16] Text '今天' cls= off=False pat=
+[17] Hyperlink '提取错误信息' cls=_546d736 b64fb9ae off=False pat=IV
+[18] Group '' cls=c08e6e93 off=False pat=I
+[19] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l _2090548 off=False pat=I
+[20] Image '' cls= off=False pat=
+[21] Text '昨天' cls= off=False pat=
+[22] Hyperlink '行政处罚异议成立标准' cls=_546d736 off=False pat=IV
+[23] Group '' cls=c08e6e93 off=False pat=I
+[24] Hyperlink '手机充电地点建议' cls=_546d736 off=False pat=IV
+[25] Group '' cls=c08e6e93 off=False pat=I
+[26] Text '7 天内' cls= off=False pat=
+[27] Hyperlink 'Claude选择项目会话' cls=_546d736 off=False pat=IV
+[28] Group '' cls=c08e6e93 off=False pat=I
+[29] Hyperlink '紫色苹果尤加利' cls=_546d736 off=False pat=IV
+[30] Group '' cls=c08e6e93 off=False pat=I
+[31] Hyperlink '粉笔题目爬取提示词' cls=_546d736 off=False pat=IV
+[32] Group '' cls=c08e6e93 off=False pat=I
+[33] Hyperlink '公考应用开发指令英译' cls=_546d736 off=False pat=IV
+[34] Group '' cls=c08e6e93 off=False pat=I
+[35] Hyperlink 'winget安装ClaudeCode' cls=_546d736 off=False pat=IV
+[36] Group '' cls=c08e6e93 off=False pat=I
+[37] Hyperlink '公考小究图标生成' cls=_546d736 off=False pat=IV
+[38] Group '' cls=c08e6e93 off=False pat=I
+[39] Hyperlink 'DeepSeek配置错误修复' cls=_546d736 off=False pat=IV
+[40] Group '' cls=c08e6e93 off=False pat=I
+[41] Hyperlink 'Edge窗口无法前置原因' cls=_546d736 off=False pat=IV
+[42] Group '' cls=c08e6e93 off=False pat=I
+[43] Hyperlink '英伟达专业显卡时间线' cls=_546d736 off=True pat=IV
+[44] Group '' cls=c08e6e93 off=True pat=I
+[45] Hyperlink '全球AI算力显卡换算' cls=_546d736 off=True pat=IV
+[46] Group '' cls=c08e6e93 off=True pat=I
+[47] Hyperlink '翻译API错误信息' cls=_546d736 off=True pat=IV
+[48] Group '' cls=c08e6e93 off=True pat=I
+[49] Hyperlink '英文选项翻译中文' cls=_546d736 off=True pat=IV
+[50] Group '' cls=c08e6e93 off=True pat=I
+[51] Hyperlink '糖尿病类型与治疗' cls=_546d736 off=True pat=IV
+[52] Group '' cls=c08e6e93 off=True pat=I
+[53] Hyperlink '美股交易时间详解' cls=_546d736 off=True pat=IV
+[54] Group '' cls=c08e6e93 off=True pat=I
+[55] Hyperlink '算式大小对比' cls=_546d736 off=True pat=IV
+[56] Group '' cls=c08e6e93 off=True pat=I
+[57] Text '30 天内' cls= off=True pat=
+[58] Hyperlink 'TypeScript桌面备考应用方案' cls=_546d736 off=True pat=IV
+[59] Group '' cls=c08e6e93 off=True pat=I
+[60] Hyperlink '做题解析即时反馈格式' cls=_546d736 off=True pat=IV
+[61] Group '' cls=c08e6e93 off=True pat=I
+[62] Hyperlink '考点信息确认' cls=_546d736 off=True pat=IV
+[63] Group '' cls=c08e6e93 off=True pat=I
+[64] Hyperlink '人口三率计算' cls=_546d736 off=True pat=IV
+[65] Group '' cls=c08e6e93 off=True pat=I
+[66] Hyperlink '劳动生产率解析' cls=_546d736 off=True pat=IV
+[67] Group '' cls=c08e6e93 off=True pat=I
+[68] Hyperlink '拉动增长公式' cls=_546d736 off=True pat=IV
+[69] Group '' cls=c08e6e93 off=True pat=I
+[70] Hyperlink '完整应用代码提示词' cls=_546d736 off=True pat=IV
+[71] Group '' cls=c08e6e93 off=True pat=I
+[72] Hyperlink '恩施公交早班时间' cls=_546d736 off=True pat=IV
+[73] Group '' cls=c08e6e93 off=True pat=I
+[74] Hyperlink '马克吐温竞选州长' cls=_546d736 off=True pat=IV
+[75] Group '' cls=c08e6e93 off=True pat=I
+[76] Hyperlink '湖北各市经济排名' cls=_546d736 off=True pat=IV
+[77] Group '' cls=c08e6e93 off=True pat=I
+[78] Hyperlink '刘翔奥运纪录12秒91' cls=_546d736 off=True pat=IV
+[79] Group '' cls=c08e6e93 off=True pat=I
+[80] Hyperlink '民族自治区制度确立时间' cls=_546d736 off=True pat=IV
+[81] Group '' cls=c08e6e93 off=True pat=I
+[82] Hyperlink '不等我先走改写' cls=_546d736 off=True pat=IV
+[83] Group '' cls=c08e6e93 off=True pat=I
+[84] Hyperlink '敢会能吃苦区别' cls=_546d736 off=True pat=IV
+[85] Group '' cls=c08e6e93 off=True pat=I
+[86] Hyperlink '身体力行释义' cls=_546d736 off=True pat=IV
+[87] Group '' cls=c08e6e93 off=True pat=I
+[88] Hyperlink '菠萝蜜营养价值' cls=_546d736 off=True pat=IV
+[89] Group '' cls=c08e6e93 off=True pat=I
+[90] Hyperlink '长安城构造图' cls=_546d736 off=True pat=IV
+[91] Group '' cls=c08e6e93 off=True pat=I
+[92] Hyperlink 'Canvas含义解析' cls=_546d736 off=True pat=IV
+[93] Group '' cls=c08e6e93 off=True pat=I
+[94] Hyperlink 'GitHub下载apitrace指南' cls=_546d736 off=True pat=IV
+[95] Group '' cls=c08e6e93 off=True pat=I
+[96] Hyperlink 'Khronos工具介绍' cls=_546d736 off=True pat=IV
+[97] Group '' cls=c08e6e93 off=True pat=I
+[98] Hyperlink '利川面积查询' cls=_546d736 off=True pat=IV
+[99] Group '' cls=c08e6e93 off=True pat=I
+[100] Hyperlink '香港现存重工业概览' cls=_546d736 off=True pat=IV
+[101] Group '' cls=c08e6e93 off=True pat=I
+[102] Hyperlink 'Claude界面翻译解释' cls=_546d736 off=True pat=IV
+[103] Group '' cls=c08e6e93 off=True pat=I
+[104] Hyperlink '炫酷赛车游戏HTML' cls=_546d736 off=True pat=IV
+[105] Group '' cls=c08e6e93 off=True pat=I
+[106] Hyperlink '和平精英改名方法' cls=_546d736 off=True pat=IV
+[107] Group '' cls=c08e6e93 off=True pat=I
+[108] Hyperlink '生态文明建设判断' cls=_546d736 off=True pat=IV
+[109] Group '' cls=c08e6e93 off=True pat=I
+[110] Hyperlink '字节跳动产品全梳理' cls=_546d736 off=True pat=IV
+[111] Group '' cls=c08e6e93 off=True pat=I
+[112] Hyperlink '二十大民生表述选D' cls=_546d736 off=True pat=IV
+[113] Group '' cls=c08e6e93 off=True pat=I
+[114] Hyperlink '公务员等级划分' cls=_546d736 off=True pat=IV
+[115] Group '' cls=c08e6e93 off=True pat=I
+[116] Hyperlink '大疆2025利润超200亿' cls=_546d736 off=True pat=IV
+[117] Group '' cls=c08e6e93 off=True pat=I
+[118] Hyperlink '人民民主表述辨析' cls=_546d736 off=True pat=IV
+[119] Group '' cls=c08e6e93 off=True pat=I
+[120] Hyperlink '家具巨头净利润对比' cls=_546d736 off=True pat=IV
+[121] Group '' cls=c08e6e93 off=True pat=I
+[122] Hyperlink '大模型理论起源追溯' cls=_546d736 off=True pat=IV
+[123] Group '' cls=c08e6e93 off=True pat=I
+[124] Hyperlink '缅甸产业史含诈骗' cls=_546d736 off=True pat=IV
+[125] Group '' cls=c08e6e93 off=True pat=I
+[126] Hyperlink '农村政策表述辨析' cls=_546d736 off=True pat=IV
+[127] Group '' cls=c08e6e93 off=True pat=I
+[128] Hyperlink '亩转平方千米' cls=_546d736 off=True pat=IV
+[129] Group '' cls=c08e6e93 off=True pat=I
+[130] Hyperlink '非公有制经济3项正确' cls=_546d736 off=True pat=IV
+[131] Group '' cls=c08e6e93 off=True pat=I
+[132] Hyperlink '生成公考政治笔记提示词' cls=_546d736 off=True pat=IV
+[133] Group '' cls=c08e6e93 off=True pat=I
+[134] Hyperlink '游戏菜单中文翻译' cls=_546d736 off=True pat=IV
+[135] Group '' cls=c08e6e93 off=True pat=I
+[136] Hyperlink '经济全球化哲理题解析' cls=_546d736 off=True pat=IV
+[137] Group '' cls=c08e6e93 off=True pat=I
+[138] Hyperlink '英寸厘米换算' cls=_546d736 off=True pat=IV
+[139] Group '' cls=c08e6e93 off=True pat=I
+[140] Hyperlink '斗罗同人小说名' cls=_546d736 off=True pat=IV
+[141] Group '' cls=c08e6e93 off=True pat=I
+[142] Hyperlink '秦岭古墓小说揭秘' cls=_546d736 off=True pat=IV
+[143] Group '' cls=c08e6e93 off=True pat=I
+[144] Hyperlink '提取图片字符' cls=_546d736 off=True pat=IV
+[145] Group '' cls=c08e6e93 off=True pat=I
+[146] Hyperlink '无畏契约Electron复刻提示词' cls=_546d736 off=True pat=IV
+[147] Group '' cls=c08e6e93 off=True pat=I
+[148] Hyperlink '循环命令类似概念' cls=_546d736 off=True pat=IV
+[149] Group '' cls=c08e6e93 off=True pat=I
+[150] Hyperlink '3D知识图谱MCP应用' cls=_546d736 off=True pat=IV
+[151] Group '' cls=c08e6e93 off=True pat=I
+[152] Hyperlink '圣经发行量最高' cls=_546d736 off=True pat=IV
+[153] Group '' cls=c08e6e93 off=True pat=I
+[154] Hyperlink '塑料燃烧黑烟遇水危害' cls=_546d736 off=True pat=IV
+[155] Group '' cls=c08e6e93 off=True pat=I
+[156] Hyperlink '指甲刀外壳燃烧有害' cls=_546d736 off=True pat=IV
+[157] Group '' cls=c08e6e93 off=True pat=I
+[158] Hyperlink '一级主任科员晋升路线' cls=_546d736 off=True pat=IV
+[159] Group '' cls=c08e6e93 off=True pat=I
+[160] Hyperlink '省考岗位取消概率' cls=_546d736 off=True pat=IV
+[161] Group '' cls=c08e6e93 off=True pat=I
+[162] Hyperlink '提取图片文字信息' cls=_546d736 off=True pat=IV
+[163] Group '' cls=c08e6e93 off=True pat=I
+[164] Hyperlink '大而化之释义' cls=_546d736 off=True pat=IV
+[165] Group '' cls=c08e6e93 off=True pat=I
+[166] Text '2026-10' cls= off=True pat=
+[167] Hyperlink '四川省考报名截止时间' cls=_546d736 off=True pat=IV
+[168] Group '' cls=c08e6e93 off=True pat=I
+[169] Hyperlink '资阳三县区发展对比' cls=_546d736 off=True pat=IV
+[170] Group '' cls=c08e6e93 off=True pat=I
+[171] Hyperlink '四川人事考试中心电话' cls=_546d736 off=True pat=IV
+[172] Group '' cls=c08e6e93 off=True pat=I
+[173] Hyperlink 'OPPO录屏声音设置' cls=_546d736 off=True pat=IV
+[174] Group '' cls=c08e6e93 off=True pat=I
+[175] Hyperlink '璧山资阳距离' cls=_546d736 off=True pat=IV
+[176] Group '' cls=c08e6e93 off=True pat=I
+[177] Hyperlink '王者荣耀关闭自动下载' cls=_546d736 off=True pat=IV
+[178] Group '' cls=c08e6e93 off=True pat=I
+[179] Hyperlink '肉鸽游戏解析' cls=_546d736 off=True pat=IV
+[180] Group '' cls=c08e6e93 off=True pat=I
+[181] Hyperlink '言语题型口诀辨析' cls=_546d736 off=True pat=IV
+[182] Group '' cls=c08e6e93 off=True pat=I
+[183] Hyperlink '生成笔记HTML文件' cls=_546d736 off=True pat=IV
+[184] Group '' cls=c08e6e93 off=True pat=I
+[185] Hyperlink '提取笔记转HTML' cls=_546d736 off=True pat=IV
+[186] Group '' cls=c08e6e93 off=True pat=I
+[187] Hyperlink '手写笔记结构还原' cls=_546d736 off=True pat=IV
+[188] Group '' cls=c08e6e93 off=True pat=I
+[189] Hyperlink '笔记内容HTML结构还原' cls=_546d736 off=True pat=IV
+[190] Group '' cls=c08e6e93 off=True pat=I
+[191] Hyperlink '笔记结构HTML还原' cls=_546d736 off=True pat=IV
+[192] Group '' cls=c08e6e93 off=True pat=I
+[193] Hyperlink '笔记结构HTML还原' cls=_546d736 off=True pat=IV
+[194] Group '' cls=c08e6e93 off=True pat=I
+[195] Hyperlink '主旨题解题要点HTML' cls=_546d736 off=True pat=IV
+[196] Group '' cls=c08e6e93 off=True pat=I
+[197] Hyperlink '逻辑谬误速查HTML' cls=_546d736 off=True pat=IV
+[198] Group '' cls=c08e6e93 off=True pat=I
+[199] Hyperlink '选词填空四类关系解析' cls=_546d736 off=True pat=IV
+[200] Group '' cls=c08e6e93 off=True pat=I
+[201] Hyperlink 'LoopX类似工具推荐' cls=_546d736 off=True pat=IV
+[202] Group '' cls=c08e6e93 off=True pat=I
+[203] Hyperlink '资料分析题目生成提示词' cls=_546d736 off=True pat=IV
+[204] Group '' cls=c08e6e93 off=True pat=I
+[205] Hyperlink '固定材料右侧滑动题目' cls=_546d736 off=True pat=IV
+[206] Group '' cls=c08e6e93 off=True pat=I
+[207] Hyperlink '浮光掠影详解' cls=_546d736 off=True pat=IV
+[208] Group '' cls=c08e6e93 off=True pat=I
+[209] Hyperlink '大而化之含义用法' cls=_546d736 off=True pat=IV
+[210] Group '' cls=c08e6e93 off=True pat=I
+[211] Hyperlink '一以贯之含义用法' cls=_546d736 off=True pat=IV
+[212] Group '' cls=c08e6e93 off=True pat=I
+[213] Hyperlink '选词填空解析' cls=_546d736 off=True pat=IV
+[214] Group '' cls=c08e6e93 off=True pat=I
+[215] Hyperlink '剑走偏锋释义场景' cls=_546d736 off=True pat=IV
+[216] Group '' cls=c08e6e93 off=True pat=I
+[217] Hyperlink '画地为牢释义场景' cls=_546d736 off=True pat=IV
+[218] Group '' cls=c08e6e93 off=True pat=I
+[219] Hyperlink '安装程序复制验证' cls=_546d736 off=True pat=IV
+[220] Group '' cls=c08e6e93 off=True pat=I
+[221] Hyperlink '环形跑道相遇问题解析' cls=_546d736 off=True pat=IV
+[222] Group '' cls=c08e6e93 off=True pat=I
+[223] Hyperlink '借位差3解析' cls=_546d736 off=True pat=IV
+[224] Group '' cls=c08e6e93 off=True pat=I
+[225] Group '' cls=_2afd28d off=False pat=I
+[226] Text '牧羊人' cls= off=False pat=
+[227] Image '' cls= off=False pat=
+[228] Group '' cls=_4cbcd96 off=False pat=I
+[229] Group '' cls=afa34042 e0a1edb7 e37a04e4 off=False pat=I
+[230] Text '提取错误信息' cls= off=False pat=
+[231] Button '' cls=ds-button ds-button--iconLabelPrimary ds-button--icon ds-button--capsule ds-button--l ds-button--icon-relative-m _57370c5 _5dedc1e off=False pat=I
+[232] Image '' cls= off=False pat=
+[233] Group '' cls=ds-virtual-list ds-virtual-list--printable ds-scroll-area ds-scroll-area--show-on-focus-within ds-scroll-area--enabled _2bd7b35 off=False pat=
+[234] Group '' cls=ds-scroll-area__vertical-bar off=False pat=I
+[235] Group '' cls=d29f3d7d ds-message _63c77b1 off=True pat=I
+[236] Group '' cls=cc804671 _4037039 off=True pat=I
+[237] Image '{52175247-25F3-4A17-89BF-CEFD1C247B17}.png' cls=_9f130b7 off=True pat=
+[238] Text '提取信息' cls= off=True pat=
+[239] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=True pat=I
+[240] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l d4910adc off=True pat=I
+[241] Group '' cls=ds-message _63c77b1 off=True pat=I
+[242] Group '' cls=_245c867 _34a54ec off=True pat=I
+[243] Image '' cls= off=True pat=
+[244] Text '已思考（用时 1 秒）' cls= off=True pat=
+[245] Image '' cls= off=True pat=
+[246] Group '' cls=c99b79f8 off=True pat=I
+[247] List '' cls= off=True pat=
+[248] ListItem '分析请求：◦ 输入：一张包含文本的图片。◦ 任务：提取信息 (Extract information)。' cls= off=True pat=
+[249] Text '分析请求' cls= off=True pat=
+[250] Text '：' cls= off=True pat=
+[251] List '' cls= off=True pat=
+[252] ListItem '输入：一张包含文本的图片。' cls= off=True pat=
+[253] Text '输入：一张包含文本的图片。' cls= off=True pat=
+[254] ListItem '任务：提取信息 (Extract information)。' cls= off=True pat=
+[255] Text '任务：提取信息 (Extract information)。' cls= off=True pat=
+[256] ListItem '分析图片：◦ 图片包含纯文本，白/浅灰背景。◦ 文本内容为：NotAllowedError: Permission denied by system' cls= off=True pat=
+[257] Text '分析图片' cls= off=True pat=
+[258] Text '：' cls= off=True pat=
+[259] List '' cls= off=True pat=
+[260] ListItem '图片包含纯文本，白/浅灰背景。' cls= off=True pat=
+[261] Text '图片包含纯文本，白/浅灰背景。' cls= off=True pat=
+[262] ListItem '文本内容为：NotAllowedError: Permission denied by system' cls= off=True pat=
+[263] Text '文本内容为：' cls= off=True pat=
+[264] Text 'NotAllowedError: Permission denied by system' cls= off=True pat=
+[265] ListItem '执行提取：◦ 直接读取图片中的文本。' cls= off=True pat=
+[266] Text '执行提取' cls= off=True pat=
+[267] Text '：' cls= off=True pat=
+[268] List '' cls= off=True pat=
+[269] ListItem '直接读取图片中的文本。' cls= off=True pat=
+[270] Text '直接读取图片中的文本。' cls= off=True pat=
+[271] ListItem '格式化输出：◦ 将提取的文本清晰地呈现给用户。' cls= off=True pat=
+[272] Text '格式化输出' cls= off=True pat=
+[273] Text '：' cls= off=True pat=
+[274] List '' cls= off=True pat=
+[275] ListItem '将提取的文本清晰地呈现给用户。' cls= off=True pat=
+[276] Text '将提取的文本清晰地呈现给用户。' cls= off=True pat=
+[277] Text '图片中的文本信息为：' cls= off=True pat=
+[278] Text 'NotAllowedError: Permission denied by system' cls= off=True pat=
+[279] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=True pat=I
+[280] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=True pat=I
+[281] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=True pat=I
+[282] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=True pat=I
+[283] Button '朗读' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=True pat=I
+[284] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=True pat=I
+[285] Button '本轮消耗额度' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=True pat=E
+[286] Group '' cls=d29f3d7d ds-message _63c77b1 off=True pat=I
+[287] Text '翻译成中文' cls= off=True pat=
+[288] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=True pat=I
+[289] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l d4910adc off=True pat=I
+[290] Group '' cls=ds-message _63c77b1 off=False pat=I
+[291] Group '' cls=_245c867 _34a54ec off=False pat=I
+[292] Image '' cls= off=False pat=
+[293] Text '已思考（用时 2 秒）' cls= off=False pat=
+[294] Image '' cls= off=False pat=
+[295] Group '' cls=c99b79f8 off=False pat=I
+[296] List '' cls= off=False pat=
+[297] ListItem '分析请求：◦ 用户要求将之前提取的文本“NotAllowedError: Permission denied by system”翻译成中文。' cls= off=True pat=
+[298] Text '分析请求' cls= off=True pat=
+[299] Text '：' cls= off=True pat=
+[300] List '' cls= off=True pat=
+[301] ListItem '用户要求将之前提取的文本“NotAllowedError: Permission denied by system”翻译成中文。' cls= off=True pat=
+[302] Text '用户要求将之前提取的文本“NotAllowedError: Permission denied by system”翻译成中文。' cls= off=True pat=
+[303] ListItem '分析源文本：◦ NotAllowedError：这是一个编程/技术术语，通常指操作未被允许的错误类型。可翻译为“不允许的错误”或保留原文并加注。◦ Permission denied：常见技术术语，意为“权限被拒绝”。◦...' cls= off=False pat=
+[304] Text '分析源文本' cls= off=True pat=
+[305] Text '：' cls= off=True pat=
+[306] List '' cls= off=False pat=
+[307] ListItem 'NotAllowedError：这是一个编程/技术术语，通常指操作未被允许的错误类型。可翻译为“不允许的错误”或保留原文并加注。' cls= off=True pat=
+[308] Text 'NotAllowedError' cls= off=True pat=
+[309] Text '：这是一个编程/技术术语，通常指操作未被允许的错误类型。可翻译为“不允许的错误”或保留原文并加注。' cls= off=True pat=
+[310] ListItem 'Permission denied：常见技术术语，意为“权限被拒绝”。' cls= off=False pat=
+[311] Text 'Permission denied' cls= off=False pat=
+[312] Text '：常见技术术语，意为“权限被拒绝”。' cls= off=False pat=
+[313] ListItem 'by system：意为“被系统”或“由系统”。' cls= off=False pat=
+[314] Text 'by system' cls= off=False pat=
+[315] Text '：意为“被系统”或“由系统”。' cls= off=False pat=
+[316] ListItem '构建翻译：◦ 直译：不允许错误：权限被系统拒绝。◦ 优化/技术语境翻译：不允许的错误：系统拒绝访问 或 NotAllowedError: 系统权限被拒绝。◦ 根据常见技术报错语境，最通顺且专业的翻译是：“NotAllow...' cls= off=False pat=
+[317] Text '构建翻译' cls= off=False pat=
+[318] Text '：' cls= off=False pat=
+[319] List '' cls= off=False pat=
+[320] ListItem '直译：不允许错误：权限被系统拒绝。' cls= off=False pat=
+[321] Text '直译：不允许错误：权限被系统拒绝。' cls= off=False pat=
+[322] ListItem '优化/技术语境翻译：不允许的错误：系统拒绝访问 或 NotAllowedError: 系统权限被拒绝。' cls= off=False pat=
+[323] Text '优化/技术语境翻译：' cls= off=False pat=
+[324] Text '不允许的错误：系统拒绝访问' cls= off=False pat=
+[325] Text ' 或 ' cls= off=False pat=
+[326] Text 'NotAllowedError: 系统权限被拒绝' cls= off=False pat=
+[327] Text '。' cls= off=False pat=
+[328] ListItem '根据常见技术报错语境，最通顺且专业的翻译是：“NotAllowedError：系统拒绝访问” 或 “不允许的错误：权限被系统拒绝”。' cls= off=False pat=
+[329] Text '根据常见技术报错语境，最通顺且专业的翻译是：“' cls= off=False pat=
+[330] Text 'NotAllowedError：系统拒绝访问' cls= off=False pat=
+[331] Text '” 或 “' cls= off=False pat=
+[332] Text '不允许的错误：权限被系统拒绝' cls= off=False pat=
+[333] Text '”。' cls= off=False pat=
+[334] ListItem '提供选项：◦ 提供直译和技术语境翻译，让用户根据具体场景选择。◦ 直译：不允许错误：权限被系统拒绝。◦ 技术语境：NotAllowedError：系统拒绝访问 / 权限被系统拒绝。' cls= off=False pat=
+[335] Text '提供选项' cls= off=False pat=
+[336] Text '：' cls= off=False pat=
+[337] List '' cls= off=False pat=
+[338] ListItem '提供直译和技术语境翻译，让用户根据具体场景选择。' cls= off=False pat=
+[339] Text '提供直译和技术语境翻译，让用户根据具体场景选择。' cls= off=False pat=
+[340] ListItem '直译：不允许错误：权限被系统拒绝。' cls= off=False pat=
+[341] Text '直译' cls= off=False pat=
+[342] Text '：不允许错误：权限被系统拒绝。' cls= off=False pat=
+[343] ListItem '技术语境：NotAllowedError：系统拒绝访问 / 权限被系统拒绝。' cls= off=False pat=
+[344] Text '技术语境' cls= off=False pat=
+[345] Text '：NotAllowedError：系统拒绝访问 / 权限被系统拒绝。' cls= off=False pat=
+[346] Text '这段文本翻译成中文是：' cls= off=False pat=
+[347] Text 'NotAllowedError：权限被系统拒绝' cls= off=False pat=
+[348] Text '（或 ' cls= off=False pat=
+[349] Text '系统拒绝访问' cls= off=False pat=
+[350] Text '）' cls= off=False pat=
+[351] Text '如果是技术语境下的报错信息，通常翻译为：' cls= off=False pat=
+[352] Text '
+' cls= off=False pat=
+[353] Text '不允许的错误：系统拒绝授予权限' cls= off=False pat=
+[354] Text ' 或 ' cls= off=False pat=
+[355] Text 'NotAllowedError：系统权限被拒绝' cls= off=False pat=
+[356] Text '。' cls= off=False pat=
+[357] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=False pat=I
+[358] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=False pat=I
+[359] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=False pat=I
+[360] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=False pat=I
+[361] Button '朗读' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=False pat=I
+[362] Button '' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=False pat=I
+[363] Button '本轮消耗额度' cls=ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363 off=False pat=E
+[364] Edit '给 DeepSeek 发送消息 ' cls=_27c9245 ds-scroll-area ds-scroll-area--show-on-focus-within ds-scroll-area--enabled d96f2d2a off=False pat=V
+[365] Group '' cls=f79352dc ds-toggle-button ds-toggle-button--m ds-toggle-button--selected off=False pat=I
+[366] Text '深度思考' cls= off=False pat=
+[367] Group '' cls=f79352dc ds-toggle-button ds-toggle-button--m ds-toggle-button--selected off=False pat=I
+[368] Text '智能搜索' cls= off=False pat=
+[369] Button '' cls=ds-button ds-button--iconLabelPrimary ds-button--icon ds-button--capsule ds-button--s ds-button--icon-relative-m f02f0e25 off=False pat=I
+[370] Image '' cls= off=False pat=
+[371] Button '' cls=ds-button ds-button--primary ds-button--filled ds-button--circle ds-button--m ds-button--icon-relative-m ds-button--disabled _52c986b bd74640a off=False pat=I
+[372] Image '' cls= off=False pat=
+[373] Text '内容由 AI 生成，请仔细甄别' cls= off=False pat=
+[374] Group '' cls=ds-virtual-list off=False pat=
+[375] Group '' cls=_81e7b5e off=False pat=I
+[376] Text '提取信息' cls= off=False pat=
+[377] Group '' cls=_81e7b5e _19d617c off=False pat=I
+[378] Text '翻译成中文' cls= off=False pat=

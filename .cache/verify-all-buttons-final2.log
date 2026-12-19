@@ -1,0 +1,7 @@
+
+> gongkao-xiaojiu@0.6.0 verify:all-buttons
+> node ../tools/verify-all-buttons.mjs
+
+[all-buttons] 开始 home
+[all-buttons] home             点击 440 次 / 去重 440 个控件 / 下拉切换 0 次 / 离开页面 5 次 / 未覆盖可点 214
+[all-buttons] 开始 questions

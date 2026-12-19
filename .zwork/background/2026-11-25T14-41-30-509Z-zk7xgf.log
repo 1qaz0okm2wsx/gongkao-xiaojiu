@@ -1,0 +1,10 @@
+
+electron.exe : 
+所在位置 行:1 字符: 260
++ ... erify.db'); & .\node_modules\electron\dist\electron.exe . --remote-de ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+DevTools listening on ws://127.0.0.1:9333/devtools/browser/5144ac83-2252-47a2-8566-056a85bcb0ba
+Renderer process crashed - see https://www.electronjs.org/docs/tutorial/application-debugging for potential debugging information.

@@ -1,0 +1,89 @@
+2026-11-30T08:33:47.189Z [INFO] 运行目录：C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-163347
+2026-11-30T08:33:47.190Z [INFO] 参数：subject=shenlun dryRun=false force=true noPdf=false limit=1
+2026-11-30T08:33:47.191Z [STEP] ===== 预检 =====
+2026-11-30T08:33:48.861Z [WARN] 发现旧的本地回传服务 PID=13584，停止后继续
+2026-11-30T08:33:49.551Z [RUN] powershell tools\uia-tabs-json.ps1 -Out C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-163347\edge-tabs.json
+2026-11-30T08:33:50.129Z [OUT] edge-tabs: {"ok":true,"edgeRunning":true,"windows":[{"tabs":[{"selected":false,"name":"�½���ǩҳ - ˯�� - �ڴ�ʹ���� - 106 MB"},{"selected":false,"name":"Issues �� Ebony-Vinyl/dsh-our-free-model - ˯�� - �ڴ�ʹ���� - 242 MB"},{"selected":true,"name":"FENBI_CRAWL_DONE xingce 1/1 ok 1 fail 0 - �ڴ�ʹ���� - 69.7 MB"},{"selected":false,"name":"�������� (�b-�b)�ĥ� �ɱ�~-bilibili - ˯�� - �ڴ�ʹ���� - 221 MB"},{"selected":false,"name":"ǳӰ��-��������_bilibili - ˯�� - �ڴ�ʹ���� - 121 MB"},{"selected":false,"name":"���ҨJ�ΨKMa������汾��ֱ�Ѵ��ҪSi����_��������_bilibili - ��Ƶ���ڲ��� - �ڴ�ʹ���� - 669 MB"},{"selected":false,"name":"TeleAgent �ǳ����������� - ˯�� - �ڴ�ʹ���� - 145 MB"},{"selected":false,"name":"����-�뵽������ - �ڴ�ʹ���� - 239 MB"},{"selected":false,"name":"Meoo CLI ʹ��ָ�� - Meoo - ˯�� - �ڴ�ʹ���� - 161 MB"},{"selected":false,"name":"��ȡ������Ϣ - DeepSeek - ˯�� - �ڴ�ʹ���� - 145 MB"},{"selected":false,"name":"��Ԫ�ɶ� AI API Platform - �ڴ�ʹ���� - 112 MB"}],"name":"FENBI_CRAWL_DONE xingce 1/1 ok 1 fail 0 ������ 10 ��ҳ�� - ���� - Microsoft? Edge"}]}
+2026-11-30T08:33:50.135Z [INFO] Edge 可复用标签页 11 个中匹配 2 个
+2026-11-30T08:33:50.135Z [STEP] ===== 枚举粉笔公开目录 =====
+2026-11-30T08:33:50.136Z [RUN] node tools\fenbi-enumerate.mjs --subject shenlun --out-dir C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-163347
+2026-11-30T08:33:52.904Z [OUT] enumerate: [enumerate] 申论 四川 37 套，累计 1416
+2026-11-30T08:33:52.904Z [OUT] enumerate: [enumerate] 申论 天津 24 套，累计 1440
+2026-11-30T08:33:52.904Z [OUT] enumerate: [enumerate] 申论 新疆 13 套，累计 1453
+2026-11-30T08:33:52.905Z [OUT] enumerate: [enumerate] 申论 新疆兵团 9 套，累计 1462
+2026-11-30T08:33:52.905Z [OUT] enumerate: [enumerate] 申论 云南 18 套，累计 1480
+2026-11-30T08:33:52.905Z [OUT] enumerate: [enumerate] 申论 浙江 36 套，累计 1516
+2026-11-30T08:33:52.905Z [OUT] enumerate: [enumerate] 申论 重庆 30 套，累计 1546
+2026-11-30T08:33:52.905Z [OUT] enumerate: [enumerate] 申论 广州 8 套，累计 1554
+2026-11-30T08:33:52.906Z [OUT] enumerate: [enumerate] 申论 深圳 21 套，累计 1575
+2026-11-30T08:33:52.906Z [OUT] enumerate: [enumerate] 申论 选调生 63 套，累计 1638
+2026-11-30T08:33:52.906Z [OUT] enumerate: [enumerate] 申论 公安招警和公检法 17 套，累计 1655
+2026-11-30T08:33:52.907Z [OUT] enumerate: [enumerate] shenlun 共 1652 套 -> C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-163347\enumerated-shenlun.json
+2026-11-30T08:33:53.013Z [INFO] shenlun：目录 1652 套，本地缺失/待更新 1 套
+2026-11-30T08:33:53.014Z [STEP] ===== 抓取 shenlun（1 套） =====
+2026-11-30T08:33:53.102Z [SERVER] 2026-11-30T08:33:53.103Z [shenlun-capture] listening on 127.0.0.1:8788, 1 papers, root=C:\Users\lmh12\Desktop\公考小究\gongkao-app\题库\申论
+2026-11-30T08:33:53.369Z [INFO] 本地回传服务已启动：http://127.0.0.1:8788
+2026-11-30T08:33:53.369Z [RUN] powershell tools\uia-fenbi-inject.ps1 -Port 8788 -Out C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-163347\inject-shenlun.json
+2026-11-30T08:33:58.817Z [OUT] inject: {"message":"crawler injected","title":"FENBI_CRAWL_DONE shenlun 1/1 ok 1 fail 0 ������ 10 ��ҳ�� - ���� - Microsoft? Edge","navigated":false,"committed":true,"tab":"FENBI_CRAWL_DONE shenlun 1/1 ok 1 fail 0 - �ڴ�ʹ���� - 69.7 MB","error":null,"port":8788,"ok":true,"window":"FENBI_CRAWL_DONE shenlun 1/1 ok 1 fail 0 ������ 10 ��ҳ�� - ���� - Microsoft? Edge"}
+2026-11-30T08:33:58.818Z [INFO] 已注入抓取脚本：tab=FENBI_CRAWL_DONE shenlun 1/1 ok 1 fail 0 - 内存使用率 - 69.7 MB navigated=false
+2026-11-30T08:33:58.819Z [SERVER] 2026-11-30T08:33:56.374Z page [shenlun] start pending=1
+2026-11-30T08:33:58.819Z [SERVER] 2026-11-30T08:33:56.508Z paper 2009 国考 副省级 申论 11 (39730 bytes, 5 questions)
+2026-11-30T08:33:58.820Z [SERVER] 2026-11-30T08:33:56.516Z summary {"subject":"shenlun","done":1,"ok":1,"failed":[]}
+2026-11-30T08:34:00.826Z [PROGRESS] shenlun JSON 1/1（PDF 1）
+2026-11-30T08:34:00.827Z [INFO] shenlun 抓取完成：成功 1/1，失败 0
+2026-11-30T08:34:01.217Z [STEP] ===== 整理申论 1 套（目录 / 答案 / PDF） =====
+2026-11-30T08:34:01.221Z [RUN] node tools\fenbi-shenlun-catalog.mjs --queue C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-163347\shenlun-queue.json
+2026-11-30T08:34:01.991Z [OUT] shenlun-catalog: [shenlun-catalog] 试卷 1652/1652，题目 5987，图片 5749，缺失 0
+2026-11-30T08:34:01.991Z [OUT] shenlun-catalog: [shenlun-catalog] groups {"小模考":{"papers":730,"questions":2433},"国考":{"papers":41,"questions":212},"省考":{"papers":772,"questions":3039},"市考":{"papers":29,"questions":75},"选调":{"papers":63,"questions":162},"公安招警":{"papers":17,"questions":66}}
+2026-11-30T08:34:01.992Z [RUN] node tools\shenlun-pdf-render.mjs --paper 11 --mode both
+2026-11-30T08:34:02.294Z [OUT] shenlun-pdf-11: [shenlun-pdf] 待处理 1 套（mode=both, concurrency=4）
+2026-11-30T08:34:02.294Z [OUT] shenlun-pdf-11: [shenlun-pdf] 1/1 paper=0 answer=0 failed=0
+2026-11-30T08:34:02.294Z [OUT] shenlun-pdf-11: [shenlun-pdf] 完成：试卷 0 生成 / 1 已存在；答案 0 生成 / 1 已存在；失败 0
+2026-11-30T08:34:02.295Z [RUN] node tools\shenlun-answers-mirror.mjs 
+2026-11-30T08:34:03.407Z [OUT] shenlun-answers-mirror: [shenlun-mirror] 源 JSON 1652，镜像 1652（硬链接 0 / 复制 1 / 已存在 1652）
+2026-11-30T08:34:03.407Z [OUT] shenlun-answers-mirror: [shenlun-mirror] 题目 5987，缺 solutions 0，缺参考答案 14
+2026-11-30T08:34:03.407Z [STEP] ===== 重建申论内容包 =====
+2026-11-30T08:34:03.408Z [RUN] node tools\shenlun-pdf-collect.mjs 
+2026-11-30T08:34:03.597Z [OUT] shenlun-pdf-collect: [shenlun-pdf-collect] 1652 份 PDF，硬链接 0 / 复制 0，共 208.6 MB
+2026-11-30T08:34:03.597Z [RUN] node tools\fenbi-shenlun-import.mjs --queue C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-163347\shenlun-queue.json
+2026-11-30T08:34:17.074Z [OUT] shenlun-import: [assets] 5000/5731
+2026-11-30T08:34:17.074Z [OUT] shenlun-import: [assets] 5100/5731
+2026-11-30T08:34:17.075Z [OUT] shenlun-import: [assets] 5200/5731
+2026-11-30T08:34:17.075Z [OUT] shenlun-import: [assets] 5300/5731
+2026-11-30T08:34:17.075Z [OUT] shenlun-import: [assets] 5400/5731
+2026-11-30T08:34:17.075Z [OUT] shenlun-import: [assets] 5500/5731
+2026-11-30T08:34:17.075Z [OUT] shenlun-import: [assets] 5600/5731
+2026-11-30T08:34:17.075Z [OUT] shenlun-import: [assets] 5700/5731
+2026-11-30T08:34:17.076Z [OUT] shenlun-import: [assets] 5731/5731
+2026-11-30T08:34:17.076Z [OUT] shenlun-import: [shenlun-import] 图片处理完成 { downloaded: 0, reused: 5731, failed: 0 }
+2026-11-30T08:34:17.076Z [OUT] shenlun-import: [shenlun-import] 完成：试卷 1652，题目 5968，无参考答案 23，图片 0 下载 / 5731 复用 / 0 失败
+2026-11-30T08:34:17.076Z [OUT] shenlun-import: [shenlun-import] 输出 C:\Users\lmh12\Desktop\公考小究\gongkao-app\题库\.build\shenlun-questions（40 片） / C:\Users\lmh12\Desktop\公考小究\gongkao-app\题库\.build\shenlun-papers.json
+2026-11-30T08:34:17.077Z [RUN] node gongkao-app\scripts\build-content-pack.mjs --source-dir 题库/.build/shenlun-questions --papers 题库/.build/shenlun-papers.json --pack-id fenbi-shenlun --name 粉笔申论题库（全部年份） --version 2026.11.30.163417 --out 题库/.build/发布包/fenbi-shenlun --shard-size 100 --pdf-dir 题库/.build/shenlun-pdf --min-pdf-bytes 10000
+2026-11-30T08:34:26.399Z [OUT] shenlun-pack-build:   shard-0053.json: 100 题 (18695.3 KB)
+2026-11-30T08:34:26.399Z [OUT] shenlun-pack-build:   shard-0054.json: 100 题 (21604.5 KB)
+2026-11-30T08:34:26.399Z [OUT] shenlun-pack-build:   shard-0055.json: 100 题 (23368.9 KB)
+2026-11-30T08:34:26.399Z [OUT] shenlun-pack-build:   shard-0056.json: 100 题 (17527.5 KB)
+2026-11-30T08:34:26.400Z [OUT] shenlun-pack-build:   shard-0057.json: 100 题 (23829.8 KB)
+2026-11-30T08:34:26.400Z [OUT] shenlun-pack-build:   shard-0058.json: 100 题 (9370.7 KB)
+2026-11-30T08:34:26.400Z [OUT] shenlun-pack-build:   shard-0059.json: 100 题 (6025.3 KB)
+2026-11-30T08:34:26.400Z [OUT] shenlun-pack-build:   shard-0060.json: 68 题 (2921.8 KB)
+2026-11-30T08:34:26.401Z [OUT] shenlun-pack-build: 内容包已生成：C:\Users\lmh12\Desktop\公考小究\gongkao-app\题库\.build\发布包\fenbi-shenlun
+2026-11-30T08:34:26.401Z [OUT] shenlun-pack-build:   packId=fenbi-shenlun version=2026.11.30.163417 共 5968 题，60 个分片
+2026-11-30T08:34:26.401Z [OUT] shenlun-pack-build:   下一步：内容包留在 题库/.build/发布包/（内置，打包时复制）或提交到 GitHub 私有仓库，
+2026-11-30T08:34:26.401Z [OUT] shenlun-pack-build:   然后运行 npm run verify:content 校验，或启动应用自动导入。
+2026-11-30T08:34:26.407Z [INFO] 申论内容包已更新：5968 题 / 1652 套 / 2026.11.30.163417
+2026-11-30T08:34:26.408Z [STEP] ===== 校验内容包 =====
+2026-11-30T08:34:26.408Z [RUN] node tools\verify-content-pack.mjs 
+2026-11-30T08:34:30.612Z [OUT] verify-content: PASS  [fenbi-shenlun] 分片 shard-0052.json — 100 题，sha256 匹配
+2026-11-30T08:34:30.612Z [OUT] verify-content: PASS  [fenbi-shenlun] 分片 shard-0053.json — 100 题，sha256 匹配
+2026-11-30T08:34:30.612Z [OUT] verify-content: PASS  [fenbi-shenlun] 分片 shard-0054.json — 100 题，sha256 匹配
+2026-11-30T08:34:30.613Z [OUT] verify-content: PASS  [fenbi-shenlun] 分片 shard-0055.json — 100 题，sha256 匹配
+2026-11-30T08:34:30.613Z [OUT] verify-content: PASS  [fenbi-shenlun] 分片 shard-0056.json — 100 题，sha256 匹配
+2026-11-30T08:34:30.613Z [OUT] verify-content: PASS  [fenbi-shenlun] 分片 shard-0057.json — 100 题，sha256 匹配
+2026-11-30T08:34:30.613Z [OUT] verify-content: PASS  [fenbi-shenlun] 分片 shard-0058.json — 100 题，sha256 匹配
+2026-11-30T08:34:30.613Z [OUT] verify-content: PASS  [fenbi-shenlun] 分片 shard-0059.json — 100 题，sha256 匹配
+2026-11-30T08:34:30.614Z [OUT] verify-content: PASS  [fenbi-shenlun] 分片 shard-0060.json — 68 题，sha256 匹配
+2026-11-30T08:34:30.614Z [OUT] verify-content: PASS  [fenbi-shenlun] 题干指纹唯一（避免 manifest 题量 > 实际入库量） — 5968 个唯一题干
+2026-11-30T08:34:30.614Z [OUT] verify-content: PASS  [fenbi-shenlun] 总题量与错误数 — total=5968/5968 errors=0
+2026-11-30T08:34:30.614Z [OUT] verify-content: [verify-content-pack] ALL PASS
+2026-11-30T08:34:30.615Z [INFO] 更新完成

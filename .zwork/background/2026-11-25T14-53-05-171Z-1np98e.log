@@ -1,0 +1,10 @@
+
+electron.exe : 
+所在位置 行:1 字符: 284
++ ... erify.db'); & .\node_modules\electron\dist\electron.exe . --remote-de ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+DevTools listening on ws://127.0.0.1:9333/devtools/browser/fd1d1dfa-3dd8-4f59-a323-05d85c364b6d
+[10248:1125/230257.756:ERROR:network_service_instance_impl.cc(613)] Network service crashed, restarting service.

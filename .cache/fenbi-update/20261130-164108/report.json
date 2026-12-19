@@ -1,0 +1,119 @@
+{
+ "runId": "20261130-164108",
+ "startedAt": "2026-11-30T08:41:08.594Z",
+ "finishedAt": "2026-11-30T08:41:14.812Z",
+ "args": {
+  "subject": "all",
+  "dryRun": false,
+  "force": false,
+  "noPdf": false,
+  "noPack": false,
+  "limit": 0
+ },
+ "steps": [
+  {
+   "name": "环境诊断",
+   "at": "2026-11-30T08:41:08.598Z"
+  }
+ ],
+ "pending": {
+  "xingce": 0,
+  "shenlun": 0
+ },
+ "crawl": {},
+ "postprocess": {},
+ "packs": {
+  "fenbi-real-papers": {
+   "version": "2026.11.30.162953",
+   "questions": 3491,
+   "papers": 39
+  },
+  "fenbi-shenlun": {
+   "version": "2026.11.30.163417",
+   "questions": 5968,
+   "papers": 1652
+  }
+ },
+ "errors": [],
+ "warnings": [],
+ "diagnose": {
+  "checks": [
+   {
+    "name": "Windows",
+    "ok": true,
+    "detail": "win32"
+   },
+   {
+    "name": "Node",
+    "ok": true,
+    "detail": "v24.21.0"
+   },
+   {
+    "name": "Edge 进程",
+    "ok": true,
+    "detail": "1 个窗口"
+   },
+   {
+    "name": "可复用标签页",
+    "ok": true,
+    "detail": "粉笔 1 / 空白 1"
+   },
+   {
+    "name": "PowerShell UIA 脚本",
+    "ok": true,
+    "detail": "OK"
+   },
+   {
+    "name": "端口 8788",
+    "ok": true,
+    "detail": "可用"
+   },
+   {
+    "name": "粉笔 xingce 列表接口",
+    "ok": true,
+    "detail": "38 个标签 / 164ms"
+   },
+   {
+    "name": "粉笔 shenlun 列表接口",
+    "ok": true,
+    "detail": "37 个标签 / 54ms"
+   },
+   {
+    "name": "本地差异 xingce",
+    "ok": true,
+    "detail": "目录 768 套 / 待下载 0 套"
+   },
+   {
+    "name": "本地差异 shenlun",
+    "ok": true,
+    "detail": "目录 1652 套 / 待下载 0 套"
+   },
+   {
+    "name": "内容包 fenbi-real-papers",
+    "ok": true,
+    "detail": "v2026.11.30.162953 / 3491 题"
+   },
+   {
+    "name": "内容包 fenbi-shenlun",
+    "ok": true,
+    "detail": "v2026.11.30.163417 / 5968 题"
+   }
+  ],
+  "packInfo": {
+   "fenbi-real-papers": {
+    "version": "2026.11.30.162953",
+    "questions": 3491,
+    "papers": 39
+   },
+   "fenbi-shenlun": {
+    "version": "2026.11.30.163417",
+    "questions": 5968,
+    "papers": 1652
+   }
+  },
+  "lastRun": {
+   "runDir": "C:\\Users\\lmh12\\Desktop\\公考小究\\.cache\\fenbi-update\\20261130-164108",
+   "runId": "20261130-164108"
+  }
+ }
+}

@@ -4,12 +4,12 @@
 
 技术栈：**Electron + React 18 + TypeScript（strict: true, noUncheckedIndexedAccess）+ Zustand + SQLite（better-sqlite3 + Drizzle ORM）+ TailwindCSS + Recharts + TipTap**。所有 IPC 均有类型契约并在主进程用 Zod 做运行时校验；渲染进程零 Node API。
 
-当前版本：**v0.7.2**。
+当前版本：**v0.7.3**。
 
-> GitHub Release：`https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.2`
-> 安装包资产：`gongkao-xiaojiu-0.7.2-x64-setup.exe`（590,757,062 字节，2026-12-05 16:38 按 v0.7.2 源码重建）
-> SHA-256：`e5c67b83e62bbd5afb32573abcbfca18df54d5d16f1a99284e7b3b33a8a70f7f`
-> 题库资产：`gongkao-xiaojiu-question-bank-v0.7.2.7z`（257,333,115 字节，SHA-256 `932f2232c388611ed2ddb7a76950d82cce4df42ec5f2b5ae4e1fd64da4de8209`）；仓库已公开，源码包不含题库，使用 `拉取题库.cmd` 拉取。
+> GitHub Release：`https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.3`
+> 安装包资产：`gongkao-xiaojiu-0.7.3-x64-setup.exe`（590,757,108 字节，2026-12-19 23:24 按 v0.7.3 源码重建）
+> SHA-256：`ac8df177622a98b7641034afc93186a2a878c0151d8297e679449e87c9f0d5e1`
+> 题库资产：`gongkao-xiaojiu-question-bank-v0.7.3.7z`（257,333,197 字节，SHA-256 `5f83d4ab4dba2ae6305848313e1f426adae8ccdb278fe90bb49e4812e0345ec7`）；源码包不含题库，使用 `拉取题库.cmd` 拉取。
 
 > **启动桌面应用**：双击根目录 **`启动公考小究.cmd`**（或 `gongkao-app\release\启动公考小究.cmd`）。
 > 也可直接双击 `release\win-unpacked\公考小究.exe`：应用会从 exe 所在目录逐级向上查找 `历年试卷/题库`，能读到全部 7,474 套行测源卷。
@@ -59,7 +59,7 @@ node ../tools/fetch-question-bank.mjs
 
 脚本会：
 
-1. 从公开 Release 下载 `gongkao-xiaojiu-question-bank-v0.7.2.7z`；
+1. 从 GitHub Release 下载 `gongkao-xiaojiu-question-bank-v0.7.3.7z`；
 2. 校验文件大小与 SHA-256（不匹配立即终止）；
 3. 解压到 `gongkao-app/历年试卷/题库`（行测 + 申论）；
 4. 自动建立 `历年试卷/题库答案及解析` 硬链接镜像；

@@ -1,6 +1,6 @@
 # PROGRESS — 公考小究开发进度
 
-> **📦 当前交付物**：`release/公考小究-0.7.2-x64-setup.exe`（563.4MB / 590,757,062 字节，2026-12-05 16:38 按 v0.7.2 源码重建）+ 完整 `release/win-unpacked`（免安装版）；`verify:package` 12/12、`verify:packaged-main` 21/21；`verify:live` 44/44、`verify:recovery` 11/11、`verify:all-buttons` 全页通过。
+> **📦 当前交付物**：`release/公考小究-0.7.3-x64-setup.exe`（590,757,108 字节，2026-12-19 23:24 按 v0.7.3 源码重建，SHA-256 `ac8df177622a98b7641034afc93186a2a878c0151d8297e679449e87c9f0d5e1`）+ 完整 `release/win-unpacked`（免安装版）；`verify:package` 12/12、`verify:packaged-main` 21/21；前次全量验证：`verify:live` 44/44、`verify:recovery` 11/11、`verify:all-buttons` 全页通过。
 > 打包输出目录已固定为 `release`，**不再新建 release-v2/v3/… 历史目录**；历史重复目录已清理，
 > 仅 `release/win-unpacked` 里残留一个被系统锁定的旧 asar（不影响安装包，重启后可删，见 `CLEANUP-RELEASES.md`）。
 > **安装包必须从纯英文父目录启动**（本机实测中文父目录会让 NSIS 直接 exit 2）：用 `release/install-from-ascii-path.cmd`。
@@ -12,6 +12,13 @@
 > **铁律：绝不关闭 / 重启 / 新开用户的 Edge，也不复制其浏览器配置；只能在用户已打开的同一个 Edge 窗口里用 UIA 操作。**
 > 锁协议：开始前在项目根创建 `.agent-lock`（内容=时间戳）；若已存在且 mtime < 15 分钟则本次跳过；结束时删除。
 
+
+## 2026-12-19 发布 v0.7.3（补齐未入库内容 + 重建安装包与题库资产 + 上传后仓库转私有）
+
+- **版本**：`package.json` / `package-lock.json` 升到 0.7.3；安装包 `release/公考小究-0.7.3-x64-setup.exe`（590,757,108 字节，2026-12-19 23:24，SHA-256 `ac8df177622a98b7641034afc93186a2a878c0151d8297e679449e87c9f0d5e1`）；`verify:package` 12/12、`verify:packaged-main` 21/21。
+- **补齐入库**：`.cache/`、`历年试卷/题库/申论/`、`历年试卷/题库答案及解析/申论/`、`.workbuddy/memory/2026-11-27~30.md`、`.zwork/` 用 `git add -f` 纳入 Git；应用代码未改动。
+- **题库资产**：重建 `gongkao-xiaojiu-question-bank-v0.7.3.7z`（257,333,197 字节，SHA-256 `5f83d4ab4dba2ae6305848313e1f426adae8ccdb278fe90bb49e4812e0345ec7`），`tools/question-bank-manifest.json` 同步更新。
+- **发布**：`main` + tag `v0.7.3` 推送；Release `https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.3`，上传安装包与题库资产后仓库按用户要求改回私有。
 
 ## 2026-12-05 发布 v0.7.2（数据清单 + 全量验证 + 重打包）
 

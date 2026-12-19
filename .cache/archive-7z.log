@@ -1,0 +1,16 @@
+
+7-Zip (a) 21.07 (x64) : Copyright (c) 1999-2021 Igor Pavlov : 2021-12-26
+
+Scanning the drive:
+1725 folders, 15851 files, 4167808506 bytes (3975 MiB)
+
+Creating archive: ../gongkao-src-v0.7.2.7z
+
+Add new data to archive: 1725 folders, 15851 files, 4167808506 bytes (3975 MiB)
+
+
+Files read from disk: 15851
+Archive size: 514171752 bytes (491 MiB)
+Everything is Ok
+EXIT=0
+-rw-r--r-- 1 lmh12 197609 514171752 Dec  5 18:37 ../gongkao-src-v0.7.2.7z

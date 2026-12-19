@@ -1,0 +1,32 @@
+
+> gongkao-xiaojiu@0.6.0 verify:ui
+> node ../tools/verify-behaviors.mjs
+
+PASS  A1 材料分屏与分隔条存在 — separator=1
+PASS  A2 拖拽分隔条改变材料宽度 — 50.9% → 65.6%
+PASS  A3 双击分隔条复位到 52% — 50.9%
+PASS  B1 材料高亮渲染为 <mark> — 2 处（材料区=true hash=#/essay/eq1 body="公考小究\n首页\n学习报告\nv0.2.0\n请根据材料，谈谈你对\"城市更新中的文化传承\"的理解，不超过 400 字。…\n字数：6\n给定材料\n\n老城区是一座城市的记忆载体。近年来，许多城市在推进更新的过程中，注重保护历史街区和传统建筑，让城市文脉得以延续。但也有地方过度商业化，使原有生活气息消失。\n\n选中材料文字即可高亮标注"）：["老城区是一座","忆载体。"]
+PASS  C1 我的 vs 目标 面板存在 — 
+PASS  C2 预测分趋势图存在 — 
+PASS  D1 知识点整理扫描出建议 — suggestionHeader=true badge=true
+PASS  F1 分析页 AI 诊断可生成报告 — report=true history=true copy=true
+PASS  F2 做题页 AI 错题讲解可用 — explain=true regenerate=true
+PASS  G1 顶栏应用图标已加载 — found=true loaded=true natural=512x512
+PASS  H1 顶栏导航按钮逐一可点且路由正确 — 2/2 全部通过
+PASS  I0 做题页已加载（诊断） — hash=#/practice/s9 len=453 options=["1200","1350","1500","1650"]
+PASS  I1 点击选项后自动判分并展开解析面板 — 正确答案=true 解析=true 笔记=false AI=true
+PASS  J1 交卷按钮弹出确认框且取消可关闭 — 确认弹窗=true 取消可关闭=true
+PASS  K1 专题页正常渲染（不崩、顶栏在） — header=2 错误页=false 标题=true
+PASS  L1 练习历史勾选出现批量操作条且可取消 — 批量条=true 取消清除=true
+PASS  M1 错题本排序方式齐全且可切换 — chips=4/4 切换高亮=true
+PASS  N1 题库标签筛选下拉载入标签字典 — options=4 [全部标签, custom · 高频考点, custom · 易错, source · 2024国考]
+PASS  P1 练习历史不再提供独立「背题」筛选（统一为做题） — 背题筛选按钮=0
+PASS  P2 错题本提供自定义开始/结束日期 — date inputs=2
+PASS  P3 题库行复选框与批量删除操作条 — 批量条=true 取消清除=true
+PASS  P4 设置页同时提供备份与恢复入口 — backup=1 restore=1
+PASS  P5 设置页不再提供内容包 / 仓库导入面板 — pack=false repo=false
+PASS  P6 申论弱项跳到首页申论页并锁定固定 5 题弹窗 — dialog=true tabSelected=true
+PASS  E1 全程无 pageerror — 干净
+
+[verify-behaviors] 25/25 passed
+[verify-behaviors] ALL PASS

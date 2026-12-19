@@ -1,0 +1,47 @@
+[1/36] 2026 国考 行政执法卷 (paperId=5823067)
+  [skip] info 已存在 (527 chars)
+  [skip] solutions 已存在 (163473 chars)
+  [skip] keypoints 已存在 (8146 chars)
+  [skip] PDF 已存在 (1649565 bytes)
+[2/36] 2026 国考 地市级 (paperId=5823068)
+  [skip] info 已存在 (375 chars)
+  [skip] solutions 已存在 (162130 chars)
+  [skip] keypoints 已存在 (8161 chars)
+  [skip] PDF 已存在 (1540846 bytes)
+[3/36] 2026 国考 副省级 (paperId=5823069)
+  [skip] info 已存在 (376 chars)
+  [skip] solutions 已存在 (171144 chars)
+  [skip] keypoints 已存在 (7645 chars)
+  [skip] PDF 已存在 (1508946 bytes)
+[4/36] 2025 国考 行政执法卷 (paperId=5525619)
+  [ok] info -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\5525619.info.json (377 chars)
+  [ok] solutions -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\5525619.solutions.json (152814 chars)
+  [ok] keypoints -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\5525619.keypoints.json (8894 chars)
+  [ok] PDF 2025-guokao-xingzhengzhifa.pdf (1613067 bytes) <- 2025年国家公务员录用考试《行测》题（行政执法卷网友回忆版）.pdf
+[5/36] 2025 国考 地市级 (paperId=5525621)
+  [ok] info -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\5525621.info.json (375 chars)
+  [ok] solutions -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\5525621.solutions.json (158008 chars)
+  [ok] keypoints -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\5525621.keypoints.json (8842 chars)
+  [ok] PDF 2025-guokao-dishiji.pdf (1563673 bytes) <- 2025年国家公务员录用考试《行测》题（地市级网友回忆版）.pdf
+[6/36] 2025 国考 副省级 (paperId=5525620)
+  [ok] info -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\5525620.info.json (376 chars)
+  [ok] solutions -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\5525620.solutions.json (168702 chars)
+  [ok] keypoints -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\5525620.keypoints.json (8137 chars)
+  [ok] PDF 2025-guokao-fushengji.pdf (1570276 bytes) <- 2025年国家公务员录用考试《行测》题（副省级网友回忆版）.pdf
+[7/36] 2024 国考 行政执法卷 (paperId=222386)
+  [ok] info -> C:\Users\lmh12\Desktop\公考小究\gongkao-app\content-sources\fenbi\papers\raw\222386.info.json (372 chars)
+接口拒绝访问：https://tiku.fenbi.com/api/xingce/universal/auth/solutions?type=7&id=222386&checkId=DGkS715v -> {"materia
+ls":[{"id":360773,"content":"<p>? ? ? ? 有甲、乙、丙、丁、戊、己6个城市，其中的两个城市在2021年结成一对友好城市，其余4个城市
+中的2个在2022年结成一对友好城市，剩余的2个城市在2023年也结成一对友好城市，已知：</p><p>（1）乙的结对城市不是丁</p><p>（
+2）甲的结对城市不是乙就是丙</p><p>（3）甲和乙均不是在202
+所在位置 C:\Users\lmh12\Desktop\公考小究\tools\fenbi-export-papers.ps1:158 字符: 5
++     throw "接口拒绝访问：$url -> $($json.Substring(0, [Math]::Min(200, $json ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (接口拒绝访问：https://...p>（3）甲和乙均不是在202:String) [], RuntimeE
+xception
+    + FullyQualifiedErrorId : 接口拒绝访问：https://tiku.fenbi.com/api/xingce/universal/auth/solutions?type=7&id=222386
+&check    Id=DGkS715v -> {"materials":[{"id":360773,"content":"<p>? ? ? ? 有甲、乙、丙、丁、戊、己6个城市，其中的两个城市在2
+021年结成一对友好城市，其余4个城市中的2个在    2022年结成一对友好城市，剩余的2个城市在2023年也结成一对友好城市，已知：<
+/p><p>（1）乙的结对城市不是丁</p><p>（2）甲的结对城市不是乙就是丙</p><p>（3）甲和乙均不是在202
+ 
+EXIT:1

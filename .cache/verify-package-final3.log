@@ -1,0 +1,21 @@
+
+> gongkao-xiaojiu@0.6.0 verify:package
+> node ../tools/verify-package.mjs release
+
+PASS  1. 安装包存在且版本号正确 — 实际: 公考小究-0.6.0-x64-setup.exe
+PASS  2. 安装包体积合理（50–1500MB，含行测+申论内容包） — 571.9MB
+PASS  3. 安装包内可解出主 exe — C:\Users\lmh12\Desktop\公考小究\gongkao-app\.cache\tmp\setup-unpack-OAPysm\app\公考小究.exe
+PASS  4. exe 可执行且为 Electron 运行时 — v20.18.3
+PASS  5. app.asar 存在
+PASS  6. asar 体积合理（>20MB 说明依赖已打进去） — 90.8MB
+PASS  7. 三件套齐全（main / preload / renderer）
+PASS  8. 近几轮修复全部进包 — 19 项全部命中
+PASS  9. 打包的 renderer 与已验证构建一致 — index-D23tQxx7.js
+PASS  10. better-sqlite3 已 asarUnpack（否则启动即崩） — C:\Users\lmh12\Desktop\公考小究\gongkao-app\.cache\tmp\setup-unpack-OAPysm\app\resources\app.asar.unpacked\node_modules\better-sqlite3
+PASS  11. 内置题库内容包已随安装包分发 — 2 个内容包
+PASS  12. Electron 运行时齐全（含 ffmpeg.dll / locales） — 8 个文件 + locales 全部存在
+
+[verify-package] 12/12 passed
+[verify-package] ALL PASS
+(node:11380) [DEP0190] DeprecationWarning: Passing args to a child process with shell option true can lead to security vulnerabilities, as the arguments are not escaped, only concatenated.
+(Use `node --trace-deprecation ...` to show where the warning was created)

@@ -1,0 +1,344 @@
+[
+ {
+  "label": {
+   "id": null,
+   "name": "推荐",
+   "declaredCount": 236
+  },
+  "total": 236,
+  "fetched": 236
+ },
+ {
+  "label": {
+   "id": 3379,
+   "name": "小模考",
+   "declaredCount": 730
+  },
+  "total": 730,
+  "fetched": 730
+ },
+ {
+  "label": {
+   "id": 101,
+   "name": "国考",
+   "declaredCount": 41
+  },
+  "total": 41,
+  "fetched": 41
+ },
+ {
+  "label": {
+   "id": 102,
+   "name": "安徽",
+   "declaredCount": 42
+  },
+  "total": 42,
+  "fetched": 42
+ },
+ {
+  "label": {
+   "id": 103,
+   "name": "北京",
+   "declaredCount": 22
+  },
+  "total": 22,
+  "fetched": 22
+ },
+ {
+  "label": {
+   "id": 104,
+   "name": "福建",
+   "declaredCount": 25
+  },
+  "total": 25,
+  "fetched": 25
+ },
+ {
+  "label": {
+   "id": 105,
+   "name": "甘肃",
+   "declaredCount": 15
+  },
+  "total": 15,
+  "fetched": 15
+ },
+ {
+  "label": {
+   "id": 106,
+   "name": "广东",
+   "declaredCount": 36
+  },
+  "total": 36,
+  "fetched": 36
+ },
+ {
+  "label": {
+   "id": 107,
+   "name": "广西",
+   "declaredCount": 22
+  },
+  "total": 22,
+  "fetched": 22
+ },
+ {
+  "label": {
+   "id": 108,
+   "name": "贵州",
+   "declaredCount": 21
+  },
+  "total": 21,
+  "fetched": 21
+ },
+ {
+  "label": {
+   "id": 109,
+   "name": "海南",
+   "declaredCount": 19
+  },
+  "total": 19,
+  "fetched": 19
+ },
+ {
+  "label": {
+   "id": 110,
+   "name": "河北",
+   "declaredCount": 30
+  },
+  "total": 30,
+  "fetched": 30
+ },
+ {
+  "label": {
+   "id": 111,
+   "name": "河南",
+   "declaredCount": 22
+  },
+  "total": 22,
+  "fetched": 22
+ },
+ {
+  "label": {
+   "id": 112,
+   "name": "黑龙江",
+   "declaredCount": 29
+  },
+  "total": 29,
+  "fetched": 29
+ },
+ {
+  "label": {
+   "id": 113,
+   "name": "湖北",
+   "declaredCount": 19
+  },
+  "total": 19,
+  "fetched": 19
+ },
+ {
+  "label": {
+   "id": 114,
+   "name": "湖南",
+   "declaredCount": 27
+  },
+  "total": 27,
+  "fetched": 27
+ },
+ {
+  "label": {
+   "id": 115,
+   "name": "吉林",
+   "declaredCount": 27
+  },
+  "total": 27,
+  "fetched": 27
+ },
+ {
+  "label": {
+   "id": 116,
+   "name": "江苏",
+   "declaredCount": 36
+  },
+  "total": 36,
+  "fetched": 36
+ },
+ {
+  "label": {
+   "id": 117,
+   "name": "江西",
+   "declaredCount": 28
+  },
+  "total": 28,
+  "fetched": 28
+ },
+ {
+  "label": {
+   "id": 118,
+   "name": "辽宁",
+   "declaredCount": 19
+  },
+  "total": 19,
+  "fetched": 19
+ },
+ {
+  "label": {
+   "id": 119,
+   "name": "内蒙古",
+   "declaredCount": 17
+  },
+  "total": 17,
+  "fetched": 17
+ },
+ {
+  "label": {
+   "id": 120,
+   "name": "宁夏",
+   "declaredCount": 22
+  },
+  "total": 22,
+  "fetched": 22
+ },
+ {
+  "label": {
+   "id": 121,
+   "name": "青海",
+   "declaredCount": 14
+  },
+  "total": 14,
+  "fetched": 14
+ },
+ {
+  "label": {
+   "id": 122,
+   "name": "山东",
+   "declaredCount": 36
+  },
+  "total": 36,
+  "fetched": 36
+ },
+ {
+  "label": {
+   "id": 123,
+   "name": "山西",
+   "declaredCount": 22
+  },
+  "total": 22,
+  "fetched": 22
+ },
+ {
+  "label": {
+   "id": 124,
+   "name": "陕西",
+   "declaredCount": 22
+  },
+  "total": 22,
+  "fetched": 22
+ },
+ {
+  "label": {
+   "id": 125,
+   "name": "上海",
+   "declaredCount": 36
+  },
+  "total": 36,
+  "fetched": 36
+ },
+ {
+  "label": {
+   "id": 126,
+   "name": "四川",
+   "declaredCount": 37
+  },
+  "total": 37,
+  "fetched": 37
+ },
+ {
+  "label": {
+   "id": 127,
+   "name": "天津",
+   "declaredCount": 24
+  },
+  "total": 24,
+  "fetched": 24
+ },
+ {
+  "label": {
+   "id": 129,
+   "name": "新疆",
+   "declaredCount": 13
+  },
+  "total": 13,
+  "fetched": 13
+ },
+ {
+  "label": {
+   "id": 5244,
+   "name": "新疆兵团",
+   "declaredCount": 9
+  },
+  "total": 9,
+  "fetched": 9
+ },
+ {
+  "label": {
+   "id": 130,
+   "name": "云南",
+   "declaredCount": 18
+  },
+  "total": 18,
+  "fetched": 18
+ },
+ {
+  "label": {
+   "id": 131,
+   "name": "浙江",
+   "declaredCount": 36
+  },
+  "total": 36,
+  "fetched": 36
+ },
+ {
+  "label": {
+   "id": 132,
+   "name": "重庆",
+   "declaredCount": 30
+  },
+  "total": 30,
+  "fetched": 30
+ },
+ {
+  "label": {
+   "id": 133,
+   "name": "广州",
+   "declaredCount": 8
+  },
+  "total": 8,
+  "fetched": 8
+ },
+ {
+  "label": {
+   "id": 134,
+   "name": "深圳",
+   "declaredCount": 21
+  },
+  "total": 21,
+  "fetched": 21
+ },
+ {
+  "label": {
+   "id": 3591,
+   "name": "选调生",
+   "declaredCount": 63
+  },
+  "total": 63,
+  "fetched": 63
+ },
+ {
+  "label": {
+   "id": 2894,
+   "name": "公安招警和公检法",
+   "declaredCount": 17
+  },
+  "total": 17,
+  "fetched": 17
+ }
+]

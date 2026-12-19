@@ -1,0 +1,41 @@
+2026-11-30T08:40:35.056Z [INFO] 运行目录：C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-164035
+2026-11-30T08:40:35.057Z [INFO] 参数：subject=shenlun dryRun=false force=true noPdf=true limit=1
+2026-11-30T08:40:35.058Z [STEP] ===== 预检 =====
+2026-11-30T08:40:35.071Z [RUN] powershell tools\uia-tabs-json.ps1 -Out C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-164035\edge-tabs.json
+2026-11-30T08:40:35.731Z [OUT] edge-tabs: {"ok":true,"edgeRunning":true,"windows":[{"tabs":[{"selected":false,"name":"�½���ǩҳ - ˯�� - �ڴ�ʹ���� - 106 MB"},{"selected":false,"name":"Issues �� Ebony-Vinyl/dsh-our-free-model - ˯�� - �ڴ�ʹ���� - 242 MB"},{"selected":true,"name":"FENBI_CRAWL_DONE shenlun 1/1 ok 1 fail 0 - �ڴ�ʹ���� - 68.8 MB"},{"selected":false,"name":"�������� (�b-�b)�ĥ� �ɱ�~-bilibili - ˯�� - �ڴ�ʹ���� - 221 MB"},{"selected":false,"name":"ǳӰ��-��������_bilibili - ˯�� - �ڴ�ʹ���� - 121 MB"},{"selected":false,"name":"���ҨJ�ΨKMa������汾��ֱ�Ѵ��ҪSi����_��������_bilibili - ��Ƶ���ڲ��� - �ڴ�ʹ���� - 512 MB"},{"selected":false,"name":"TeleAgent �ǳ����������� - ˯�� - �ڴ�ʹ���� - 145 MB"},{"selected":false,"name":"����-�뵽������ - �ڴ�ʹ���� - 239 MB"},{"selected":false,"name":"Meoo CLI ʹ��ָ�� - Meoo - ˯�� - �ڴ�ʹ���� - 161 MB"},{"selected":false,"name":"��ȡ������Ϣ - DeepSeek - ˯�� - �ڴ�ʹ���� - 145 MB"},{"selected":false,"name":"��Ԫ�ɶ� AI API Platform - �ڴ�ʹ���� - 112 MB"}],"name":"FENBI_CRAWL_DONE shenlun 1/1 ok 1 fail 0 ������ 10 ��ҳ�� - ���� - Microsoft? Edge"}]}
+2026-11-30T08:40:35.733Z [INFO] Edge 可复用标签页 11 个中匹配 2 个
+2026-11-30T08:40:35.733Z [STEP] ===== 枚举粉笔公开目录 =====
+2026-11-30T08:40:35.733Z [RUN] node tools\fenbi-enumerate.mjs --subject shenlun --out-dir C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-164035
+2026-11-30T08:40:38.719Z [OUT] enumerate: [enumerate] 申论 四川 37 套，累计 1416
+2026-11-30T08:40:38.719Z [OUT] enumerate: [enumerate] 申论 天津 24 套，累计 1440
+2026-11-30T08:40:38.719Z [OUT] enumerate: [enumerate] 申论 新疆 13 套，累计 1453
+2026-11-30T08:40:38.720Z [OUT] enumerate: [enumerate] 申论 新疆兵团 9 套，累计 1462
+2026-11-30T08:40:38.720Z [OUT] enumerate: [enumerate] 申论 云南 18 套，累计 1480
+2026-11-30T08:40:38.720Z [OUT] enumerate: [enumerate] 申论 浙江 36 套，累计 1516
+2026-11-30T08:40:38.720Z [OUT] enumerate: [enumerate] 申论 重庆 30 套，累计 1546
+2026-11-30T08:40:38.720Z [OUT] enumerate: [enumerate] 申论 广州 8 套，累计 1554
+2026-11-30T08:40:38.720Z [OUT] enumerate: [enumerate] 申论 深圳 21 套，累计 1575
+2026-11-30T08:40:38.721Z [OUT] enumerate: [enumerate] 申论 选调生 63 套，累计 1638
+2026-11-30T08:40:38.721Z [OUT] enumerate: [enumerate] 申论 公安招警和公检法 17 套，累计 1655
+2026-11-30T08:40:38.721Z [OUT] enumerate: [enumerate] shenlun 共 1652 套 -> C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-164035\enumerated-shenlun.json
+2026-11-30T08:40:38.808Z [INFO] shenlun：目录 1652 套，本地缺失/待更新 1 套
+2026-11-30T08:40:38.810Z [STEP] ===== 抓取 shenlun（1 套） =====
+2026-11-30T08:40:38.900Z [SERVER] 2026-11-30T08:40:38.902Z [shenlun-capture] listening on 127.0.0.1:8788, 1 papers, root=C:\Users\lmh12\Desktop\公考小究\gongkao-app\题库\申论
+2026-11-30T08:40:39.161Z [INFO] 本地回传服务已启动：http://127.0.0.1:8788
+2026-11-30T08:40:39.162Z [RUN] powershell tools\uia-fenbi-inject.ps1 -Port 8788 -Out C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-164035\inject-shenlun.json
+2026-11-30T08:40:44.611Z [OUT] inject: {"message":"crawler injected","title":"FENBI_CRAWL_DONE shenlun 1/1 ok 1 fail 0 ������ 10 ��ҳ�� - ���� - Microsoft? Edge","navigated":false,"committed":true,"tab":"FENBI_CRAWL_DONE shenlun 1/1 ok 1 fail 0 - �ڴ�ʹ���� - 68.8 MB","error":null,"port":8788,"ok":true,"window":"FENBI_CRAWL_DONE shenlun 1/1 ok 1 fail 0 ������ 10 ��ҳ�� - ���� - Microsoft? Edge"}
+2026-11-30T08:40:44.612Z [INFO] 已注入抓取脚本：tab=FENBI_CRAWL_DONE shenlun 1/1 ok 1 fail 0 - 内存使用率 - 68.8 MB navigated=false
+2026-11-30T08:40:44.613Z [SERVER] 2026-11-30T08:40:42.202Z page [shenlun] start pending=1
+2026-11-30T08:40:44.613Z [SERVER] 2026-11-30T08:40:42.344Z paper 2009 国考 副省级 申论 11 (39730 bytes, 5 questions)
+2026-11-30T08:40:44.614Z [SERVER] 2026-11-30T08:40:42.353Z summary {"subject":"shenlun","done":1,"ok":1,"failed":[]}
+2026-11-30T08:40:46.626Z [PROGRESS] shenlun JSON 1/1（PDF 1）
+2026-11-30T08:40:46.627Z [INFO] shenlun 抓取完成：成功 1/1，失败 0
+2026-11-30T08:40:47.037Z [STEP] ===== 整理申论 1 套（目录 / 答案 / PDF） =====
+2026-11-30T08:40:47.042Z [RUN] node tools\fenbi-shenlun-catalog.mjs --queue C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-164035\shenlun-queue.json
+2026-11-30T08:40:47.813Z [OUT] shenlun-catalog: [shenlun-catalog] 试卷 1652/1652，题目 5987，图片 5749，缺失 0
+2026-11-30T08:40:47.813Z [OUT] shenlun-catalog: [shenlun-catalog] groups {"小模考":{"papers":730,"questions":2433},"国考":{"papers":41,"questions":212},"省考":{"papers":772,"questions":3039},"市考":{"papers":29,"questions":75},"选调":{"papers":63,"questions":162},"公安招警":{"papers":17,"questions":66}}
+2026-11-30T08:40:47.813Z [RUN] node tools\shenlun-answers-mirror.mjs 
+2026-11-30T08:40:48.929Z [OUT] shenlun-answers-mirror: [shenlun-mirror] 源 JSON 1652，镜像 1652（硬链接 0 / 复制 1 / 已存在 1652）
+2026-11-30T08:40:48.929Z [OUT] shenlun-answers-mirror: [shenlun-mirror] 题目 5987，缺 solutions 0，缺参考答案 14
+2026-11-30T08:40:48.929Z [WARN] 有新申论卷，但指定了 --no-pack/--no-pdf，未重建 fenbi-shenlun 内容包
+2026-11-30T08:40:48.930Z [INFO] 更新完成

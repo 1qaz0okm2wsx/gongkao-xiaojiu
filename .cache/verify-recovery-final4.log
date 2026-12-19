@@ -1,0 +1,48 @@
+
+> gongkao-xiaojiu@0.6.0 verify:recovery
+> node ../tools/verify-recovery.mjs
+
+PASS  1. 应用启动并进入恢复页 — file:///C:/Users/lmh12/Desktop/%E5%85%AC%E8%80%83%E5%B0%8F%E7%A9%B6/gongkao-app/out/renderer/index.html
+PASS  2. 恢复页说明完整（隔离旧库 / 只恢复题库） — 含隔离说明
+WARN 截图失败 C:\Users\lmh12\Desktop\公考小究\tools\shots\live\recovery-01-page.png：page.screenshot: Timeout 5000ms exceeded.
+Call log:
+[2m  - taking page screenshot[22m
+[2m  - waiting for fonts to load...[22m
+[2m  - fonts loaded[22m
+
+PASS  3. 恢复过程显示进度 — 已捕获进度界面
+PASS  4. 恢复完成并给出明确提示 — 题库恢复完成。
+
+注意：内容包只包含题目；若本次是从损坏数据库重建，用户作答记录、笔记与学习目标未恢复。
+PASS  5. 恢复后题库数量与内容包一致 — total=60000/60000
+WARN 截图失败 C:\Users\lmh12\Desktop\公考小究\tools\shots\live\recovery-03-restored.png：page.screenshot: Timeout 5000ms exceeded.
+Call log:
+[2m  - taking page screenshot[22m
+[2m  - waiting for fonts to load...[22m
+[2m  - fonts loaded[22m
+
+PASS  6. 旧数据库只改名隔离、未删除 — corrupt.db.corrupt-1796290424386
+PASS  7. 全程无 pageerror — 干净
+PASS  8. 导入过程中取消真实生效 — 取消时已显示导入进度
+WARN 截图失败 C:\Users\lmh12\Desktop\公考小究\tools\shots\live\recovery-04-cancelled.png：page.screenshot: Timeout 5000ms exceeded.
+Call log:
+[2m  - taking page screenshot[22m
+[2m  - waiting for fonts to load...[22m
+[2m  - fonts loaded[22m
+
+PASS  9. 取消后不出现“恢复完成”提示 — 无弹窗
+PASS  10. 取消后旧数据库隔离文件仍保留 — 隔离文件 1 → 2
+PASS  11. 取消后重新检测可继续自动补齐题库 — total=60000/60000
+APP LOG (cancel scenario) [db] 迁移 v4：新增 question_latest_outcome 物化表并从 answer_records 回填
+[db] 迁移 v6：新增 papers/paper_questions 与题目图片属性（has_images/image_count）
+[db] 迁移 v7：新增源题库索引/回源修复日志，回填题目地区
+[db] 迁移 v8：新增每题全局收藏/存疑状态表并兼容回填历史标记
+[db] 迁移 v9：题目笔记按题目去重：保留最新一条并加唯一索引
+[db] 迁移 v10：真题卷延期判分：回填 graded_at 并按已判分口径重建物化表
+[db] 迁移 v11：练习会话最近活动时间：恢复未完成会话时排除离线墙钟时间
+[db] 迁移 v13：错题本逐题保留/移出覆盖表
+[db] 迁移 v14：移除背题模式：历史 study_mode 场次统一转为普通做题
+
+
+[verify-recovery] 11/11 passed
+[verify-recovery] ALL PASS

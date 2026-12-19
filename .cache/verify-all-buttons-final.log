@@ -1,0 +1,4 @@
+
+> gongkao-xiaojiu@0.6.0 verify:all-buttons
+> node ../tools/verify-all-buttons.mjs
+

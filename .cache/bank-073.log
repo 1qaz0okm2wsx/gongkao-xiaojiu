@@ -1,0 +1,16 @@
+
+7-Zip (a) 21.07 (x64) : Copyright (c) 1999-2021 Igor Pavlov : 2021-12-26
+
+Scanning the drive:
+1404 folders, 9590 files, 2219294055 bytes (2117 MiB)
+
+Creating archive: ../../gongkao-app/.cache/bank-upload/question-bank-v0.7.3.7z
+
+Add new data to archive: 1404 folders, 9590 files, 2219294055 bytes (2117 MiB)
+
+
+Files read from disk: 9590
+Archive size: 257333197 bytes (246 MiB)
+Everything is Ok
+EXIT=0
+-rw-r--r-- 1 lmh12 197609 257333197 Dec 19 23:35 ../../gongkao-app/.cache/bank-upload/question-bank-v0.7.3.7z

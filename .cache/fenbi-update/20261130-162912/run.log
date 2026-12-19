@@ -1,0 +1,49 @@
+2026-11-30T08:29:12.858Z [INFO] 运行目录：C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-162912
+2026-11-30T08:29:12.859Z [INFO] 参数：subject=xingce dryRun=false force=true noPdf=true limit=1
+2026-11-30T08:29:12.860Z [STEP] ===== 预检 =====
+2026-11-30T08:29:12.874Z [RUN] powershell tools\uia-tabs-json.ps1 -Out C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-162912\edge-tabs.json
+2026-11-30T08:29:13.506Z [OUT] edge-tabs: {"ok":true,"edgeRunning":true,"windows":[{"tabs":[{"selected":false,"name":"�½���ǩҳ - ˯�� - �ڴ�ʹ���� - 106 MB"},{"selected":false,"name":"Issues �� Ebony-Vinyl/dsh-our-free-model - ˯�� - �ڴ�ʹ���� - 242 MB"},{"selected":true,"name":"FENBI_CRAWL_DONE shenlun 1/1 ok 1 fail 0 - �ڴ�ʹ���� - 64.8 MB"},{"selected":false,"name":"�������� (�b-�b)�ĥ� �ɱ�~-bilibili - ˯�� - �ڴ�ʹ���� - 221 MB"},{"selected":false,"name":"ǳӰ��-��������_bilibili - ˯�� - �ڴ�ʹ���� - 121 MB"},{"selected":false,"name":"���ҨJ�ΨKMa������汾��ֱ�Ѵ��ҪSi����_��������_bilibili - ��Ƶ���ڲ��� - �ڴ�ʹ���� - 669 MB"},{"selected":false,"name":"TeleAgent �ǳ����������� - ˯�� - �ڴ�ʹ���� - 145 MB"},{"selected":false,"name":"����-�뵽������ - �ڴ�ʹ���� - 239 MB"},{"selected":false,"name":"Meoo CLI ʹ��ָ�� - Meoo - ˯�� - �ڴ�ʹ���� - 161 MB"},{"selected":false,"name":"��ȡ������Ϣ - DeepSeek - ˯�� - �ڴ�ʹ���� - 145 MB"},{"selected":false,"name":"��Ԫ�ɶ� AI API Platform - �ڴ�ʹ���� - 112 MB"}],"name":"FENBI_CRAWL_DONE shenlun 1/1 ok 1 fail 0 ������ 10 ��ҳ�� - ���� - Microsoft? Edge"}]}
+2026-11-30T08:29:13.507Z [INFO] Edge 可复用标签页 11 个中匹配 2 个
+2026-11-30T08:29:13.507Z [STEP] ===== 枚举粉笔公开目录 =====
+2026-11-30T08:29:13.508Z [RUN] node tools\fenbi-enumerate.mjs --subject xingce --out-dir C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-162912
+2026-11-30T08:29:15.811Z [OUT] enumerate: [enumerate] 行测 四川 32 套，累计 580
+2026-11-30T08:29:15.811Z [OUT] enumerate: [enumerate] 行测 天津 23 套，累计 600
+2026-11-30T08:29:15.812Z [OUT] enumerate: [enumerate] 行测 西藏 5 套，累计 601
+2026-11-30T08:29:15.812Z [OUT] enumerate: [enumerate] 行测 新疆 25 套，累计 623
+2026-11-30T08:29:15.812Z [OUT] enumerate: [enumerate] 行测 云南 19 套，累计 638
+2026-11-30T08:29:15.812Z [OUT] enumerate: [enumerate] 行测 浙江 42 套，累计 680
+2026-11-30T08:29:15.812Z [OUT] enumerate: [enumerate] 行测 重庆 39 套，累计 711
+2026-11-30T08:29:15.812Z [OUT] enumerate: [enumerate] 行测 深圳市考 18 套，累计 729
+2026-11-30T08:29:15.813Z [OUT] enumerate: [enumerate] 行测 广州市考 8 套，累计 737
+2026-11-30T08:29:15.813Z [OUT] enumerate: [enumerate] 行测 政法干警 13 套，累计 742
+2026-11-30T08:29:15.813Z [OUT] enumerate: [enumerate] 行测 选调 77 套，累计 768
+2026-11-30T08:29:15.813Z [OUT] enumerate: [enumerate] xingce 共 768 套 -> C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-162912\enumerated-xingce.json
+2026-11-30T08:29:15.857Z [INFO] xingce：目录 768 套，本地缺失/待更新 1 套
+2026-11-30T08:29:15.859Z [STEP] ===== 抓取 xingce（1 套） =====
+2026-11-30T08:29:15.950Z [SERVER] 2026-11-30T08:29:15.949Z [shenlun-capture] listening on 127.0.0.1:8788, 1 papers, root=C:\Users\lmh12\Desktop\公考小究\gongkao-app\题库
+2026-11-30T08:29:16.226Z [INFO] 本地回传服务已启动：http://127.0.0.1:8788
+2026-11-30T08:29:16.226Z [RUN] powershell tools\uia-fenbi-inject.ps1 -Port 8788 -Out C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-162912\inject-xingce.json
+2026-11-30T08:29:21.635Z [OUT] inject: {"message":"crawler injected","title":"FENBI_CRAWL_DONE xingce 1/1 ok 1 fail 0 ������ 10 ��ҳ�� - ���� - Microsoft? Edge","navigated":false,"committed":true,"tab":"FENBI_CRAWL_DONE xingce 1/1 ok 1 fail 0 - �ڴ�ʹ���� - 64.8 MB","error":null,"port":8788,"ok":true,"window":"FENBI_CRAWL_DONE xingce 1/1 ok 1 fail 0 ������ 10 ��ҳ�� - ���� - Microsoft? Edge"}
+2026-11-30T08:29:21.635Z [INFO] 已注入抓取脚本：tab=FENBI_CRAWL_DONE xingce 1/1 ok 1 fail 0 - 内存使用率 - 64.8 MB navigated=false
+2026-11-30T08:29:21.637Z [SERVER] 2026-11-30T08:29:19.187Z page [xingce] start pending=1
+2026-11-30T08:29:21.637Z [SERVER] 2026-11-30T08:29:19.660Z paper 2012 国考 行测 43 (227705 bytes, 135 questions)
+2026-11-30T08:29:21.637Z [SERVER] 2026-11-30T08:29:19.668Z summary {"subject":"xingce","done":1,"ok":1,"failed":[]}
+2026-11-30T08:29:23.645Z [PROGRESS] xingce JSON 1/1（PDF 1）
+2026-11-30T08:29:23.646Z [INFO] xingce 抓取完成：成功 1/1，失败 0
+2026-11-30T08:29:24.064Z [STEP] ===== 整理行测 1 套（目录 / 答案 / PDF） =====
+2026-11-30T08:29:24.065Z [RUN] node tools\fenbi-catalog-add.mjs --queue C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-162912\pending-xingce.json
+2026-11-30T08:29:24.129Z [OUT] xingce-catalog-add: [catalog-add] 已存在 43，跳过
+2026-11-30T08:29:24.129Z [OUT] xingce-catalog-add: [catalog-add] 新增 0 套，题库共 768 套 / 89313 题位
+2026-11-30T08:29:24.130Z [RUN] node tools\fenbi-answers-mirror.mjs 
+2026-11-30T08:29:26.142Z [OUT] xingce-answers-mirror: {
+2026-11-30T08:29:26.142Z [OUT] xingce-answers-mirror:   "libraryJson": 2558,
+2026-11-30T08:29:26.142Z [OUT] xingce-answers-mirror:   "mirroredJson": 2558,
+2026-11-30T08:29:26.142Z [OUT] xingce-answers-mirror:   "linked": 0,
+2026-11-30T08:29:26.143Z [OUT] xingce-answers-mirror:   "copied": 1,
+2026-11-30T08:29:26.143Z [OUT] xingce-answers-mirror:   "checkedQuestions": 89313,
+2026-11-30T08:29:26.143Z [OUT] xingce-answers-mirror:   "missingAnswers": 0,
+2026-11-30T08:29:26.143Z [OUT] xingce-answers-mirror:   "missingSolutions": 0,
+2026-11-30T08:29:26.143Z [OUT] xingce-answers-mirror:   "target": "C:\\Users\\lmh12\\Desktop\\公考小究\\gongkao-app\\题库答案及解析"
+2026-11-30T08:29:26.144Z [OUT] xingce-answers-mirror: }
+2026-11-30T08:29:26.144Z [WARN] 有新国考行测卷，但指定了 --no-pack/--no-pdf，未重建 fenbi-real-papers 内容包
+2026-11-30T08:29:26.144Z [INFO] 更新完成

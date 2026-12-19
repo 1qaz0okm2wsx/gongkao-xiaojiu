@@ -1,0 +1,3 @@
+{"combineKey":"6_1_5hmir","id":5823067,"name":"2026年国家公务员录用考试《行测》题（行政执法卷网友回忆版）","date":"2025-11-30","status":1,"createdTime":1764483059544,"type":1,"newPaper":false,"topic":null,"lockStatus":0,"paperMeta":{"id":5823067,"exerciseCount":801917,"averageScore":62.17230710908982,"difficulty":4.4692,"highestScore":100.0},"exercise":{"key":"1_1_41v4h66","id":4361176262,"userId":159135285,"createdTime":0,"updatedTime":0,"status":0,"quizId":0,"client":null,"features":{},"finishCount":1},"hasVideo":1,"encodeCheckInfo":"C2MS71ZvtQ"}
+优质打印
+优质打印

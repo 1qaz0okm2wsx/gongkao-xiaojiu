@@ -1,0 +1,282 @@
+{
+ "subject": "xingce",
+ "generatedAt": "2026-12-01T14:00:12.004Z",
+ "expectedUnique": 7474,
+ "downloadedUnique": 7474,
+ "categories": [
+  {
+   "category": "推荐",
+   "apiPapers": 39,
+   "downloadedPapers": 39,
+   "questionCount": 5185,
+   "missing": []
+  },
+  {
+   "category": "国考",
+   "apiPapers": 39,
+   "downloadedPapers": 39,
+   "questionCount": 5185,
+   "missing": []
+  },
+  {
+   "category": "国考模拟题",
+   "apiPapers": 501,
+   "downloadedPapers": 501,
+   "questionCount": 65965,
+   "missing": []
+  },
+  {
+   "category": "省考模拟题",
+   "apiPapers": 6205,
+   "downloadedPapers": 6205,
+   "questionCount": 732260,
+   "missing": []
+  },
+  {
+   "category": "安徽",
+   "apiPapers": 21,
+   "downloadedPapers": 21,
+   "questionCount": 2364,
+   "missing": []
+  },
+  {
+   "category": "北京",
+   "apiPapers": 18,
+   "downloadedPapers": 18,
+   "questionCount": 2420,
+   "missing": []
+  },
+  {
+   "category": "福建",
+   "apiPapers": 26,
+   "downloadedPapers": 26,
+   "questionCount": 3144,
+   "missing": []
+  },
+  {
+   "category": "甘肃",
+   "apiPapers": 15,
+   "downloadedPapers": 15,
+   "questionCount": 1780,
+   "missing": []
+  },
+  {
+   "category": "广东",
+   "apiPapers": 34,
+   "downloadedPapers": 34,
+   "questionCount": 3314,
+   "missing": []
+  },
+  {
+   "category": "广西",
+   "apiPapers": 21,
+   "downloadedPapers": 21,
+   "questionCount": 2404,
+   "missing": []
+  },
+  {
+   "category": "贵州",
+   "apiPapers": 18,
+   "downloadedPapers": 18,
+   "questionCount": 2122,
+   "missing": []
+  },
+  {
+   "category": "海南",
+   "apiPapers": 19,
+   "downloadedPapers": 19,
+   "questionCount": 2204,
+   "missing": []
+  },
+  {
+   "category": "河北",
+   "apiPapers": 19,
+   "downloadedPapers": 19,
+   "questionCount": 2378,
+   "missing": []
+  },
+  {
+   "category": "河南",
+   "apiPapers": 24,
+   "downloadedPapers": 24,
+   "questionCount": 2920,
+   "missing": []
+  },
+  {
+   "category": "黑龙江",
+   "apiPapers": 31,
+   "downloadedPapers": 31,
+   "questionCount": 3874,
+   "missing": []
+  },
+  {
+   "category": "湖北",
+   "apiPapers": 28,
+   "downloadedPapers": 28,
+   "questionCount": 3420,
+   "missing": []
+  },
+  {
+   "category": "湖南",
+   "apiPapers": 19,
+   "downloadedPapers": 19,
+   "questionCount": 2359,
+   "missing": []
+  },
+  {
+   "category": "吉林",
+   "apiPapers": 29,
+   "downloadedPapers": 29,
+   "questionCount": 2873,
+   "missing": []
+  },
+  {
+   "category": "江苏",
+   "apiPapers": 53,
+   "downloadedPapers": 53,
+   "questionCount": 6610,
+   "missing": []
+  },
+  {
+   "category": "江西",
+   "apiPapers": 27,
+   "downloadedPapers": 27,
+   "questionCount": 3504,
+   "missing": []
+  },
+  {
+   "category": "辽宁",
+   "apiPapers": 21,
+   "downloadedPapers": 21,
+   "questionCount": 2536,
+   "missing": []
+  },
+  {
+   "category": "内蒙古",
+   "apiPapers": 18,
+   "downloadedPapers": 18,
+   "questionCount": 2219,
+   "missing": []
+  },
+  {
+   "category": "宁夏",
+   "apiPapers": 16,
+   "downloadedPapers": 16,
+   "questionCount": 1964,
+   "missing": []
+  },
+  {
+   "category": "青海",
+   "apiPapers": 18,
+   "downloadedPapers": 18,
+   "questionCount": 2130,
+   "missing": []
+  },
+  {
+   "category": "山东",
+   "apiPapers": 18,
+   "downloadedPapers": 18,
+   "questionCount": 2080,
+   "missing": []
+  },
+  {
+   "category": "山西",
+   "apiPapers": 21,
+   "downloadedPapers": 21,
+   "questionCount": 2614,
+   "missing": []
+  },
+  {
+   "category": "陕西",
+   "apiPapers": 20,
+   "downloadedPapers": 20,
+   "questionCount": 2475,
+   "missing": []
+  },
+  {
+   "category": "上海",
+   "apiPapers": 32,
+   "downloadedPapers": 32,
+   "questionCount": 4070,
+   "missing": []
+  },
+  {
+   "category": "四川",
+   "apiPapers": 32,
+   "downloadedPapers": 32,
+   "questionCount": 3299,
+   "missing": []
+  },
+  {
+   "category": "天津",
+   "apiPapers": 23,
+   "downloadedPapers": 23,
+   "questionCount": 2741,
+   "missing": []
+  },
+  {
+   "category": "西藏",
+   "apiPapers": 5,
+   "downloadedPapers": 5,
+   "questionCount": 614,
+   "missing": []
+  },
+  {
+   "category": "新疆",
+   "apiPapers": 25,
+   "downloadedPapers": 25,
+   "questionCount": 2720,
+   "missing": []
+  },
+  {
+   "category": "云南",
+   "apiPapers": 19,
+   "downloadedPapers": 19,
+   "questionCount": 2234,
+   "missing": []
+  },
+  {
+   "category": "浙江",
+   "apiPapers": 42,
+   "downloadedPapers": 42,
+   "questionCount": 4880,
+   "missing": []
+  },
+  {
+   "category": "重庆",
+   "apiPapers": 39,
+   "downloadedPapers": 39,
+   "questionCount": 4474,
+   "missing": []
+  },
+  {
+   "category": "深圳市考",
+   "apiPapers": 18,
+   "downloadedPapers": 18,
+   "questionCount": 1750,
+   "missing": []
+  },
+  {
+   "category": "广州市考",
+   "apiPapers": 8,
+   "downloadedPapers": 8,
+   "questionCount": 800,
+   "missing": []
+  },
+  {
+   "category": "政法干警",
+   "apiPapers": 13,
+   "downloadedPapers": 13,
+   "questionCount": 1584,
+   "missing": []
+  },
+  {
+   "category": "选调",
+   "apiPapers": 77,
+   "downloadedPapers": 77,
+   "questionCount": 7218,
+   "missing": []
+  }
+ ],
+ "missingTotal": 0
+}

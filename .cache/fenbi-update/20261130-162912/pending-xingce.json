@@ -1,0 +1,25 @@
+[
+ {
+  "paperId": 43,
+  "subject": "xingce",
+  "rawName": "2012年国家公务员录用考试《行测》题",
+  "combineKey": "6_1_1b",
+  "year": 2012,
+  "group": "国考",
+  "region": "国考",
+  "folderRegion": "国考",
+  "folder": "国考/未分卷/2012",
+  "source": "2012 国考 行测",
+  "variant": "",
+  "difficulty": 4.9,
+  "questionCount": 135,
+  "labelId": 1,
+  "labelName": "国考",
+  "labelIds": [
+   1
+  ],
+  "inCatalog": true,
+  "localFile": "C:\\Users\\lmh12\\Desktop\\公考小究\\gongkao-app\\题库\\国考\\未分卷\\2012\\2012 国考 行测-43.json",
+  "reason": "force"
+ }
+]

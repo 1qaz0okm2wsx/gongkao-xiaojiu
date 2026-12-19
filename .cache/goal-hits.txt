@@ -1,0 +1,750 @@
+===== line 24395 len 1541 =====
+请按照下面的要求 将所有虚假的数据替换为真实数据并且完善项目 的是数据库运行逻辑和前端后端的完整性 : 
+
+<pasted_content id="984f">
+【最终效果 1：题库与试卷在数据层分开，且都是文字内容】
+- 数据库中同时存在两个清晰对象：单题对象和整套试卷对象。单题对象保存题干、选项、标准答案、解析、材料、模块、知识点、题型、年份、难度、来源；整套试卷对象保存卷名、年份、地区、卷别、难度、章节结构、卷内题量和原卷 PDF 入口。
+- 题目与试卷是多对多关系：同一道题可属于多套试卷，每套卷都保留自己的卷面题号和章节顺序；删除或合并题目不能让任何一套卷缺题或题量失真。
+- 标准答案和解析归属于题目本身，不按试卷重复保存；选择题答案为字母选项，判断/填空/主观题为文字，申论用户草稿与用户作答另存，不与标准答案混淆。
+- 图片不作为独立题型或独立题库：它只是题干、选项、材料、解析中的内嵌内容；系统按「单题 / 套卷」组织，不按「图片 / 文字」拆分存储。
+
+【最终效果 2：专题练习像粉笔一样按模块随机出题】
+- 专题页呈现粉笔式两级目录：模块 → 知识点。每个模块和知识点显示真实题量与已做题量，并可一键进入练习。
+- 选择模块或知识点后，系统在所选范围内随机抽题，不按固定顺序取前 N 题；同一批题可通过固定随机种子复现。
+- 练习前可设置：做题/背题模式、每组题量、年份范围、难度范围、地区、是否只看图片题、是否避开近期做过的题、是否只练未做题/错题。
+- 一次可跨多个模块出题：按模块分配题量后在模块内随机抽取；结果保存为可继续的专题练习记录。
+- 练习结束展示本组题数、正确率、用时、错题清单，并可从错题直接回到对应题目查看解析。
+
+【最终效果 3：套题练习像粉笔一样按整套卷做】
+- 试卷页按地区、年份、卷别列出真题卷，每卷显示难度、题量、图片题数和完成次数；可查看该卷章节结构、卷内有序题目清单、每题答案与解析、原卷 PDF。
+- 点击一套卷即按原卷题号顺序开始整卷练习；支持做题/背题、计时、中途退出后继续、交卷后整卷成绩与逐题解析。
+- 跨卷复用题在每一套相关试卷中都会按该卷题号出现，不会因为全局去重而在某套卷缺失。
+- 历史练习中「试卷」和「专题练习」是两类独立记录，可分别回看和继续。
+
+【最终效果 4：数据库优先，JSON 作为可靠兜底，两者结合】
+- 专题组卷、套卷练习、题库列表、题目详情默认全部从数据库读取，响应快，不依赖源 JSON。
+- 当数据库里某题缺失、题干/答案/解析为空或明显错误，或导入过程报错时，系统自动按题目唯一 ID 从项目内源 JSON 取回同源题干、答案、解析，与库内记录比对后修复或标记；源 JSON 也没有时明确报错，不猜测、不补造。
+- 任何自动修复都留下可追溯记录：哪道题、哪个字段、来自哪个源文件、修复前后内容差异、修复时间；用户可在界面看到「来自源数据校验/修复」的提示。
+- 导入失败不再静默吞掉：失败题目会被回源校验并重试，仍失败才汇总成可读的中文错误清单，且不影响其他题目入库。
+- 题干、答案、解析必须一一对应，不串题；答案选项必须在合法范围内；解析不得为空却伪装成已解析。
+- 所有题量、题位数、去重题数、正确率、完成次数都来自真实数据统计，不预估、不编造。
+
+【最终效果 5：数据范围真实可见】
+- 当前数据库已入库的是国考 36 套；其余 729 套及答案解析是项目内源 JSON/PDF，属于可选地区包，导入后才可练习，界面不得把它们显示为「已在题库」。
+- 用户能清楚区分「已入库可直接练」和「源数据已具备但未导入」。
+</pasted_content id="984f">
+
+
+===== line 26562 len 1488 =====
+/goal请按照下面的要求 将所有虚假的数据替换为真实数据并且完善项目 的是数据库运行逻辑和前端后端的完整性 : 【最终效果 1：题库与试卷在数据层分开，且都是文字内容】
+- 数据库中同时存在两个清晰对象：单题对象和整套试卷对象。单题对象保存题干、选项、标准答案、解析、材料、模块、知识点、题型、年份、难度、来源；整套试卷对象保存卷名、年份、地区、卷别、难度、章节结构、卷内题量和原卷 PDF 入口。
+- 题目与试卷是多对多关系：同一道题可属于多套试卷，每套卷都保留自己的卷面题号和章节顺序；删除或合并题目不能让任何一套卷缺题或题量失真。
+- 标准答案和解析归属于题目本身，不按试卷重复保存；选择题答案为字母选项，判断/填空/主观题为文字，申论用户草稿与用户作答另存，不与标准答案混淆。
+- 图片不作为独立题型或独立题库：它只是题干、选项、材料、解析中的内嵌内容；系统按「单题 / 套卷」组织，不按「图片 / 文字」拆分存储。
+
+【最终效果 2：专题练习像粉笔一样按模块随机出题】
+- 专题页呈现粉笔式两级目录：模块 → 知识点。每个模块和知识点显示真实题量与已做题量，并可一键进入练习。
+- 选择模块或知识点后，系统在所选范围内随机抽题，不按固定顺序取前 N 题；同一批题可通过固定随机种子复现。
+- 练习前可设置：做题/背题模式、每组题量、年份范围、难度范围、地区、是否只看图片题、是否避开近期做过的题、是否只练未做题/错题。
+- 一次可跨多个模块出题：按模块分配题量后在模块内随机抽取；结果保存为可继续的专题练习记录。
+- 练习结束展示本组题数、正确率、用时、错题清单，并可从错题直接回到对应题目查看解析。
+
+【最终效果 3：套题练习像粉笔一样按整套卷做】
+- 试卷页按地区、年份、卷别列出真题卷，每卷显示难度、题量、图片题数和完成次数；可查看该卷章节结构、卷内有序题目清单、每题答案与解析、原卷 PDF。
+- 点击一套卷即按原卷题号顺序开始整卷练习；支持做题/背题、计时、中途退出后继续、交卷后整卷成绩与逐题解析。
+- 跨卷复用题在每一套相关试卷中都会按该卷题号出现，不会因为全局去重而在某套卷缺失。
+- 历史练习中「试卷」和「专题练习」是两类独立记录，可分别回看和继续。
+
+【最终效果 4：数据库优先，JSON 作为可靠兜底，两者结合】
+- 专题组卷、套卷练习、题库列表、题目详情默认全部从数据库读取，响应快，不依赖源 JSON。
+- 当数据库里某题缺失、题干/答案/解析为空或明显错误，或导入过程报错时，系统自动按题目唯一 ID 从项目内源 JSON 取回同源题干、答案、解析，与库内记录比对后修复或标记；源 JSON 也没有时明确报错，不猜测、不补造。
+- 任何自动修复都留下可追溯记录：哪道题、哪个字段、来自哪个源文件、修复前后内容差异、修复时间；用户可在界面看到「来自源数据校验/修复」的提示。
+- 导入失败不再静默吞掉：失败题目会被回源校验并重试，仍失败才汇总成可读的中文错误清单，且不影响其他题目入库。
+- 题干、答案、解析必须一一对应，不串题；答案选项必须在合法范围内；解析不得为空却伪装成已解析。
+- 所有题量、题位数、去重题数、正确率、完成次数都来自真实数据统计，不预估、不编造。
+
+【最终效果 5：数据范围真实可见】
+- 当前数据库已入库的是国考 36 套；其余 729 套及答案解析是项目内源 JSON/PDF，属于可选地区包，导入后才可练习，界面不得把它们显示为「已在题库」。
+- 用户能清楚区分「已入库可直接练」和「源数据已具备但未导入」。
+
+===== line 29379 len 22502 =====
+This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.
+
+<system-reminder>
+<tools-used-before-summary>Agent, Bash, Edit, Glob, Grep, ListAgents, Monitor, Read, SendMessage, StructuredOutput, ToolSearch, Workflow, Write</tools-used-before-summary>
+</system-reminder>
+Summary:
+1. Primary Request and Intent
+
+The project is the Chinese civil-service exam Electron app **公考小究** at `C:\Users\lmh12\Desktop\公考小究`, app root `gongkao-app`. Standing constraints from earlier turns remain binding:
+
+- **「项目运行和渲染、进程都不需要沙箱，就是个人使用的应用不需要沙箱」**
+- **「直接用已经打开的直接用我打开的不要自己单独打开一个浏览器」**
+- **「绝不能关闭 / 重启 / 新开用户的 Edge，也不能复制其浏览器配置」**
+- **「数据题目要真实，不要自己乱猜，或者你直接下载」**
+- **「有图片的都要添加进去放进数据库里面去……资料分析、判断推理等等，你这样不加图片不是题目就不完整吗」**
+- **「新需求是你将之前的全部做完后才做新需求」**
+- **「所有有的都放进题库，也只有题库才有粉笔的题目」**
+- Answers/explanations must be **source file format (JSON)**, not Markdown; **「不要停、中断，直到全部转化」**.
+- Upload all project files/questions to GitHub (private repo), version first 0.3.0 full, then changed to **0.4.0 测试版**.
+- Up to 3 parallel agents allowed (standing instruction).
+- One release folder only (`release`), not multiple versioned output folders.
+- GitHub token must never be printed; repo is private; API calls need `curl --ssl-no-revoke`.
+
+New requests in this phase:
+1. Check whether GitHub contains all question papers, without changing code.
+2. Confirm local and GitHub contents are byte-identical.
+3. Find and report fake test files/data.
+4. Implement the five "最终效果":
+   - Separate question and paper objects in DB; many-to-many with per-paper question numbers/chapters; answers/explanations belong to questions; images embedded, not a separate image bank.
+   - Topic practice: Fenbi-style module → knowledge point tree, real counts/done counts, random selection with reproducible seed, filters (mode, group size, year range, difficulty, region, image-only, avoid recent, only undone/wrong), cross-module allocation, resumable saved sessions, result summary and wrong-question list with jump to explanation.
+   - Paper practice: list by region/year/variant, difficulty/count/image count/attempts, chapters/ordered question list/answers/explanations/PDF, start in paper order, study/timed/resume/submit, cross-paper reuse preserved, paper and topic practice separate history records.
+   - DB-first with source JSON fallback: automatic repair by unique question ID when missing/empty/invalid; traceable repair logs; UI hint; import failures not silent; retry/clear Chinese errors; answer/option integrity; all statistics real.
+   - Data scope visibility: DB currently has 36 国考 papers; remaining 729 + answers are optional project source JSON/PDF; UI must distinguish imported vs available-not-imported.
+5. **「地区试卷应该包含在历年试卷里面」**
+6. **「每一次测试的题目数量不对 每个模块儿测试的题目应该是15道 现在这个5道题太少了」**
+7. **「导入题库的数量 加载速度都要据实写实时显示」**
+
+2. Key Technical Concepts
+
+- Electron 33 + React 18 + TypeScript strict + Zustand + SQLite/better-sqlite3 12.11.1 + Drizzle + Tailwind + Recharts + TipTap.
+- Content packs with manifest + SHA-256 shards; `extraResources` only ships `fenbi-real-papers` (3,280 questions, 36 国考 papers) as `resources/content-packs`.
+- Source library root is `gongkao-app/题库` (765 unique papers / 903 placements / 88,918 question slots); `catalog.json` + per-paper `{paperId, info, solutions, keypoints}` JSON and PDFs.
+- Many-to-many `paper_questions(paper_id, question_id, section_index, question_number)`.
+- v7 DB migration: `questions.external_id`, `questions.region`, `source_question_index`, `question_repair_logs`.
+- Source import converts HTML to Markdown, downloads remote images into `题库/.build/assets`, stores data URIs; maps Fenbi types 1→single, 2/3→multiple, 5/12→true_false; type 5 choice 0→true/1→false; type 12 answer HTML text.
+- Seeded random compose (`mulberry32`, `seededShuffle`); topic mode targets with per-target counts.
+- IPC contract + Zod validation + preload whitelist; event channels `import:progress`, `content:progress`, `source:progress`.
+- Real-time source import progress with processed/total/imported/skipped/speed/elapsed; content progress speed.
+- Verification layers: 255 Vitest tests, real Electron live CDP tests, packaged main stub tests, recovery tests, package integrity.
+
+3. Files and Code Sections
+
+**Lifecycle / core backend**
+
+- `gongkao-app/src/main/db/schema.ts`
+  - Added `externalId` and `region` to `questions`; indexes `questions_external_id_uq`, `questions_region_idx`.
+  - Added tables `sourceQuestionIndex` and `questionRepairLogs`; exported row types.
+- `gongkao-app/src/main/db/client.ts`
+  - BOOTSTRAP DDL adds `external_id`, `region` to new DBs and new source/repair tables.
+  - Removed `questions_external_id_uq`/`questions_region_idx` from BOOTSTRAP (old DB would fail before column migration).
+  - `SCHEMA_VERSION = 7`; v7 migration creates columns/indexes/tables and backfills `region` from papers.
+  - Column migrations add `external_id` and `region`.
+- `gongkao-app/shared/types.ts`
+  - `QuestionImportDto.externalId/region`.
+  - `Question.externalId?/region?`.
+  - New source types: `SourceLibraryPaper`, `SourceLibraryOverview`, `SourceImportFailure`, `SourceImportResult`, `SourceImportProgress`, `QuestionRepairInfo`, `SourceAuditResult`, `PaperDetailQuestion`, `PaperDetail`.
+  - `ContentProgress` gained `questionsPerSecond?`, `elapsedMs?`.
+  - `COMPOSE_MODES`/labels add `topic`; `QuestionFilterConfig`, `TopicTarget`, `TopicDrillConfig`; `SubModuleDrillConfig` extends filter config.
+- `gongkao-app/src/main/services/importer.ts`
+  - `toRowValues` writes `externalId`/`region`; fixed optional check to `typeof dto.externalId === 'string' && dto.externalId.trim() !== ''` (avoiding literal `"undefined"` unique-key collisions).
+  - Skip path backfills missing `external_id`/`region` without overwriting.
+  - Keep path sets `externalId: null`.
+- `gongkao-app/src/main/services/contentPackService.ts`
+  - `backfillProvenance` maps pack DTO fingerprints → external IDs and updates region from paper links.
+  - `ensureProvenanceBackfill` one-time startup backfill using `source.provenance.v1`.
+  - `validatePackDto`, per-DTO validation, one retry of failed rows, `failures: string[]` in result, real import speed in progress events.
+- `gongkao-app/src/main/services/sourceLibraryService.ts` (new, largest new file)
+  - Root resolution (env, app_kv setting, app path, cwd), catalog reading, overview with 765 papers/imported/optional/unique counts.
+  - `setSourceRoot`, `getSourceLibraryOverview`.
+  - `AssetStore` cache at `题库/.build/assets`, downloads images, data URI conversion.
+  - `buildPaperDtos` / `buildSingleDto`: real source content, chapter/module mapping, judgment types, material/group, explanation, image count.
+  - `importSourcePapers(ctx, paperIds, onProgress?)`: builds and validates whole paper before import, then `executeImport` + `upsertPaper` + `indexSinglePaper`; returns failures; emits real-time `SourceImportProgress`.
+  - Source index (`refreshSourceIndex`, `ensureSourceIndex` gated by `source.index.complete`, `indexSinglePaper`).
+  - `auditQuestions`, `repairQuestionIfNeeded`, repair logs; `ensurePaperIntegrity`, `resolvePaperPdf`, `latestRepairLogs`.
+  - Important progress emit formula:
+```ts
+const emit = (stage, paperIndex, paperSource, message) => {
+  const elapsedMs = Math.max(0, Date.now() - startedAt);
+  onProgress?.({
+    stage, paperIndex, paperTotal: paperIds.length, paperSource,
+    questionsProcessed: processedQuestions, questionsTotal,
+    questionsImported: importedQuestions, questionsSkipped: skippedQuestions,
+    ...(elapsedMs >= 200 && processedQuestions > 0
+      ? { questionsPerSecond: Math.round((processedQuestions / (elapsedMs / 1000)) * 10) / 10 }
+      : {}),
+    elapsedMs, message
+  });
+};
+```
+- `gongkao-app/src/main/services/questionService.ts`
+  - `rowToQuestion` exposes externalId/region.
+  - `deleteQuestions` blocks deleting questions still linked to any paper, with Chinese error naming papers.
+  - `mergeDuplicates` blocks merging two questions in the same paper; otherwise transfers `paper_questions` positions to the kept question.
+- `gongkao-app/src/main/services/paperComposer.ts`
+  - `ComposerQuestion` adds `hasImages`, `region`.
+  - `composeTopic` allocates per-target counts, seeded shuffle, warnings for shortages.
+  - switch handles `topic`.
+- `gongkao-app/src/main/services/sessionService.ts`
+  - `toComposerQuestions` includes `hasImages`, `region`.
+  - session list kinds add `drill` (`mode='special_drill'`); `practice` excludes paper and drill.
+- `gongkao-app/src/main/ipc/handlers/sessionHandlers.ts`
+  - `buildComposeInput` filters scope, yearTo, difficulty min/max, regions, imageOnly; existing yearFrom/avoid-recent.
+  - `paper:startSource` calls `ensurePaperIntegrity` and throws if still missing.
+  - topic title and `special_drill` session mode for topic/sub_module.
+- `gongkao-app/src/main/ipc/handlers/paperHandlers.ts` (new)
+  - `paper:detail`: calls `ensurePaperIntegrity`, returns paper summary + ordered question rows + integrity.
+  - `paper:openPdf`: uses `resolvePaperPdf` and `shell.openPath`.
+- `gongkao-app/src/main/ipc/handlers/sourceHandlers.ts` (new)
+  - `source:library`, `source:setRoot`, `source:pickRoot`, `source:refreshIndex`, `source:importPapers` (sends `source:progress`), `source:audit`.
+- `gongkao-app/src/main/ipc/contract.ts`
+  - New channels `paper:detail`, `paper:openPdf`, `source:*`.
+  - `QuestionDetailRes.repair: SourceAuditResult | null`.
+  - Event channel `source:progress`; type `SourceImportProgress`.
+- `gongkao-app/src/main/ipc/schemas.ts`
+  - Topic config schema, extended sub_module filters, new source/paper request schemas.
+- `gongkao-app/src/preload/index.ts`
+  - New invoke channels and `source:progress` event whitelist.
+
+**Renderer**
+
+- `src/renderer/src/App.tsx`
+  - New nav/route `/source-library` ("地区题库").
+  - Boot import failures now throw a readable error if `content:ensureBundled` returns `failures`.
+- `src/renderer/src/routes/SourceLibraryPage.tsx` (new)
+  - Shows 765 source papers, imported/optional counts, groups/regions; root picker; index rebuild; audit; import selected/single; real-time progress card with processed/total/imported/skipped/speed/elapsed.
+- `src/renderer/src/routes/PapersPage.tsx`
+  - Loads `paper:listSources` + `source:library`; merges source-only papers into the 历年试卷 list.
+  - Source-only rows labeled 「未导入·源数据可用」/「源文件缺失」; clicking row imports then starts paper.
+  - Region/year/variant filters; detail modal with chapters, question numbers, per-question view, PDF button; source-only PDF/answer details after import.
+  - Shows import progress from `useSourceProgress`.
+- `src/renderer/src/routes/DrillsPage.tsx` (rewritten)
+  - Two-level module → knowledge tree; real total/answered/accuracy; multi-select; filters; seed; study mode; recent drill sessions (`kind:'drill'`).
+  - `DEFAULT_MODULE_QUESTIONS = 15`; `rebalanceModule` distributes 15 across selected knowledge points per module; single knowledge point defaults 15; "全选本模块（15 题）".
+- `src/renderer/src/routes/PracticePage.tsx`
+  - Result page wrong-question list; clicking "查看解析" switches to read-only review and jumps to question; "查看成绩" returns.
+- `src/renderer/src/routes/QuestionBankPage.tsx`
+  - Shows "来自源数据校验/修复" badge/message from `question:detail.repair`.
+- `src/renderer/src/routes/CatalogPage.tsx`
+  - Default drill count changed 10→15; removed stale `samples/示例题库.json` empty-state text.
+- `src/renderer/src/routes/ComposePage.tsx`
+  - Default module count 10→15.
+- `src/renderer/src/routes/HistoryPage.tsx`
+  - Added "专题练习" filter (`drill`).
+- `src/renderer/src/components/content/ContentProgressBar.tsx`
+  - Displays measured `questionsPerSecond` and elapsed seconds.
+- `src/renderer/src/lib/useSourceProgress.ts` (new)
+  - Subscribes to `source:progress`.
+- `src/renderer/src/components/content/ContentPackPanel.tsx`
+  - Displays import failures in result text.
+
+**Tests/tools/data cleanup**
+
+- `tests/sourceLibrary.test.ts` (new, 6 tests): overview; real fixture import; delete guard; repair log; paper integrity; real 2023 山东选调 50-question import; judgment types 5/12 mapping.
+- `tests/topicCompose.test.ts` (new, 3 tests): per-target counts, seed reproducibility, shortage warning.
+- `tests/contentPack.test.ts`, `contentRepo.test.ts`: paths changed to `tests/fixtures/starter`; fingerprint helper uses `computeDtoFingerprint`; tamper replace uses `"stem"`.
+- `tests/migration.test.ts`, `dbRestore.test.ts`: version 6→7.
+- `tests/fixtures/starter/{manifest.json,shard-0001.json}` + `starter-source.json`: 18 real 2026 国考 questions, `seedOnly:true`.
+- Removed fake data:
+  - `gongkao-app/题库/.build/发布包/starter` and `starter-source` deleted.
+  - `gongkao-app/samples/示例题库.json` was already deleted historically.
+  - `.cache/dev` DBs with 18 fake questions deleted.
+  - Root `HomePage.tsx`, `NotesPage.tsx` duplicates deleted.
+  - `tools/scripts/import-sample.js`, `packaged-import.js` deleted.
+  - Docs updated (`README`, `题库/README.md`, `内容包说明.md`, `PROGRESS`, `PITFALLS`, `CLEANUP-RELEASES`, `release/安装说明.txt`).
+- `tools/verify-live-app.mjs`:
+  - Removed samples hard assertion; uses `tests/fixtures/starter/shard-0001.json` for import wizard.
+  - Added nav for 地区题库.
+  - Added checks: 765/36 scope, paper detail, regional rows marked not imported, one-click regional import + start, source progress event count/final count, topic start.
+  - 39/39 passing on dev and packaged.
+- `tools/preview-ui.mjs`: mock updated to real pack metadata and `source:library`; CRLF issue fixed in `verify-behaviors` regex.
+- `tools/verify-behaviors.mjs`: nav count 11; source mock; K1 aside fixed by changing DrillsPage aside to section.
+- `gongkao-app/PITFALLS.md`: new section nine with v7 migration/index pitfall, source image download before write, PapersPage merge, 15-per-module default, delete/merge paper protection, source index complete flag, migration version assertions.
+
+4. Errors and Fixes
+
+- **`externalId` became literal `"undefined"`**: optional chaining condition `dto.externalId?.trim() !== ''` was true for undefined; fixed with `typeof ... === 'string'`.
+- **v7 BOOTSTRAP index failure on old DB**: `CREATE UNIQUE INDEX ... external_id` ran before column migration → `no such column`; moved new indexes into v7 migration, updated schema version assertions 6→7.
+- **Test fingerprint mismatch**: contentPack test inserted user question with `computeFingerprint(stem)` while pack DTOs had `fingerprintKey`; changed to `computeDtoFingerprint`.
+- **ContentRepo tamper test phrase absent** in real fixture; changed replacement to `"stem"`.
+- **Source image import test looked at stem only**; image was in explanation/options; query all fields; image import verified.
+- **Packaging failed with `app.asar` locked**: PITFALL E5; packaged to `.cache/package-out` via `-c.directories.output=.cache/package-out`; copied setup into `release`.
+- **`verify-live` `SAMPLE_JSON is not defined`** after removing samples: added `IMPORT_JSON` pointing at real fixture; later source-library fallback.
+- **`verify-live` regional check failed** because previous test left category `国考`; reset to `推荐`; after one-click import it left practice page and broke subsequent checks; navigate back to `#/home`.
+- **`aside` count K1 failure**: DrillsPage settings `<aside>` made 2 asides; changed to `<section>`.
+- **BOM regex lint errors**: literal U+FEFF in regex; byte-replaced with `\uFEFF`.
+- **`useRoot` lint hook rule**: renamed to `applyRoot`.
+- **`papers` merge type errors / busyKey before declaration / unused imports**: fixed.
+- **`sourceOverview` unused state**: removed.
+- **Migration test expected 6**: updated to 7.
+- **`verify:ui` mock is intermittently flaky** (B1/C1/C2/M1/F1/F2/P1/P3/P4/P5 vary), while real live 39/39 and packaged live 39/39 pass. Not fully stabilized; the mock uses `preview-ui.mjs` MOCK and static server.
+
+5. Problem Solving
+
+Completed:
+- v7 DB provenance model and source index/repair logs.
+- Real source import from `题库` with images, real types, chapter order, paper PDF.
+- DB repair/fallback by external ID, traceable UI hints, import failure lists.
+- Topic practice two-level UI, 15-per-module default, filters/seed/multi-target.
+- Paper page now includes regional source-only papers and clearly labels imported vs not imported.
+- Paper detail/PDF and wrong-question result list.
+- Separate paper/topic history filter.
+- Real-time source import progress and content import speed.
+- Fake sample/starter removed from production scan path and app; tests now use real 18-question fixture.
+- Release installer rebuilt as `release/公考小究-0.4.0-test.1-x64-setup.exe` (181MB); packaged main verified.
+
+Verification results:
+- `npm run typecheck` pass.
+- `npm test`: 36 files / **255 tests passed**.
+- `npm run lint` pass.
+- `npm run build` pass.
+- `npm run verify:content` ALL PASS (3,280/3,280).
+- `npm run verify:images` ALL PASS (3,280 questions / 4,987 images).
+- `npm run verify:live` dev **39/39 passed**.
+- Packaged live `.cache/package-out/win-unpacked/公考小究.exe` **39/39 passed**, including "收到 7 条实时进度".
+- `verify:package` on cache and release **11/11 passed**.
+- `verify:packaged-main` **20/20 passed** (93 IPC handlers).
+- `verify:recovery` **11/11 passed**.
+- `verify:ui` mock 21–25/26, intermittent; E1 pageerror clean.
+
+6. All User Messages
+
+- `/goal`（历史）: continue development, real tests/real SQLite, project-local deps, run packaged app, record pitfalls, up to 3 parallel agents, one release folder.
+- 「项目运行和渲染、进程都不需要沙箱，就是个人使用的应用不需要沙箱」
+- 「直接用已经打开的直接用我打开的不要自己单独打开一个浏览器」
+- 「绝不能关闭 / 重启 / 新开用户的 Edge，也不能复制其浏览器配置」
+- 「数据题目要真实，不要自己乱猜，或者你直接下载」
+- 「有图片的都要添加进去放进数据库里面去……资料分析、判断推理等等，你这样不加图片不是题目就不完整吗」
+- 「新需求是你将之前的全部做完后才做新需求」
+- 「所有有的都放进题库，也只有题库才有粉笔的题目」
+- 「答案和解析放在 ... 题库答案及解析 ... 要源文件格式的」
+- 「不要停、中断，直到全部转化」
+- 「将项目所有文件都上传到github上去，包括题目相关的的以及题目」
+- 「版本为0.3.0完整版」
+- 「为什么github上还是显示0.3.0测试版为最新版本？」
+- 「算了上传的就改为0.4.0测试版本吧」
+- 「查看github上是否有全部题目试卷告诉我，先不用改任何代码」
+- 「也就是说两个的内容是完全相同的 是不是」
+- 「查看项目之前是不是有很多虚假的测试文件 找出来查看 告诉我」
+- `/goal` with the five 「最终效果」 sections (question/paper separation; topic practice; paper practice; DB-first + JSON fallback; data scope visibility).
+- 「地区试卷应该包含在历年试卷里面」
+- 「每一次测试的题目数量不对 每个模块儿测试的题目应该是15道 现在这个5道题太少了」
+- 「导入题库的数量 加载速度都要据实写实时显示」
+- Earlier: 「加快速度」.
+
+7. Pending Tasks
+
+- Provide the user a final completion report with what changed and verification evidence.
+- Optional/possibly pending from earlier: 0.4.0 test version was never pushed to GitHub in this phase. Local commit `41d385b` exists at version 0.4.0-test.1; remote `main` was `dcd4781` (v0.3.0) as of the audit. No commit/push was performed in this implementation pass.
+- Optional cleanup: old `release/公考小究-0.3.0-test.1-x64-setup.exe` remains alongside 0.4.0; `release/win-unpacked` is locked/stale while the new setup was copied from `.cache/package-out`. If user wants only one latest installer or a refreshed `win-unpacked`, handle then.
+- `verify:ui` mock flakiness is not fully fixed; real-app verification is the authoritative evidence.
+- Maybe update docs counts (255 tests) already mostly done; check final `README`/`PROGRESS` consistency.
+- Maybe add tests for merge guard/real image import; real image import was manually validated but temporary test removed.
+
+8. Current Work
+
+Immediately before this summary, I was finishing verification of the final packaged build. The last commands were:
+
+- Rebuilt using project temp:
+```bash
+TEMP="$PWD/.cache/tmp" TMP="$PWD/.cache/tmp" ELECTRON_BUILDER_CACHE="$PWD/.cache/electron-builder" ELECTRON_CACHE="$PWD/.cache/electron-cache" npm run package
+```
+This failed because `release/win-unpacked/resources/app.asar` was locked (`ERR_ELECTRON_BUILDER_CANNOT_EXECUTE`), so I packaged to a temp output:
+```bash
+npx electron-builder --win --config electron-builder.yml '-c.directories.output=.cache/package-out'
+```
+Then:
+- `node ../tools/verify-live-app.mjs --exe=".cache/package-out/win-unpacked/公考小究.exe"` → **39/39 passed**, including regional import with **7 real-time progress events**.
+- `node ../tools/verify-packaged-main.mjs .cache/package-out` → **20/20 passed**.
+- Copied final setup and blockmap into `release/`:
+```bash
+cp '.cache/package-out/公考小究-0.4.0-test.1-x64-setup.exe' 'release/公考小究-0.4.0-test.1-x64-setup.exe'
+cp '.cache/package-out/公考小究-0.4.0-test.1-x64-setup.exe.blockmap' 'release/...blockmap'
+```
+- `npm run verify:package` on `release` → **11/11 passed**.
+
+The latest user request, 「导入题库的数量 加载速度都要据实写实时显示」, was implemented via `SourceImportProgress`/`source:progress`, a `useSourceProgress` renderer hook, progress cards on SourceLibraryPage and PapersPage, and content import speed in `ContentProgressBar`. The live verification confirmed 7 event updates and final processed count equal to total.
+
+9. Optional Next Step
+
+The implementation and verification requested by the user are complete; the direct next step is to report completion in text, including:
+- Regional papers merged into 历年试卷 (`PapersPage`), with source-only rows marked 「未导入·源数据可用」 and one-click import/start.
+- Per-module topic practice defaults to **15** questions (`DrillsPage` `DEFAULT_MODULE_QUESTIONS = 15`, `rebalanceModule`), plus CatalogPage/ComposePage defaults changed to 15.
+- Real-time import counts and measured speed (`source:progress`, `ContentProgressBar`), verified by 7 live progress events.
+- Verification results: 255 tests, lint/typecheck, dev live 39/39, packaged live 39/39, package 11/11, packaged-main 20/20, recovery 11/11; note `verify:ui` mock flakiness separately.
+- The final installer is `release/公考小究-0.4.0-test.1-x64-setup.exe` (181MB); GitHub was not pushed in this pass.
+
+Do not commit or push unless the user explicitly asks, since the user has not requested git operations in this phase.
+
+If you need specific details from before compaction (like exact code snippets, error messages, or content you generated), read the full transcript at: C:\Users\lmh12\.claude\projects\C--Users-lmh12-Desktop-----\67c24734-624b-429b-823f-fb2a89edc2ad.jsonl
+Continue the conversation from where it left off without asking the user any further questions. Resume directly — do not acknowledge the summary, do not recap what was happening, do not preface with "I'll continue" or similar. Pick up the last task as if the break never happened.
+
+The messages after this summary are the most recent messages from before compaction, kept verbatim. The summary was written without seeing them, so something it says has not happened yet may already have happened in them.
+
+===== line 29395 len 25360 =====
+<system-reminder>
+As you answer the user's questions, you can use the following context:
+# gitStatus
+This is the git status at the start of the conversation. Note that this status is a snapshot in time, and will not update during the conversation.
+
+Current branch: main
+
+Main branch (you will usually use this for PRs): main
+
+Git user: 1qaz0okm2wsx
+
+Status:
+ D HomePage.tsx
+ D NotesPage.tsx
+ M PROGRESS.md
+ M README.md
+ M gongkao-app/CLEANUP-RELEASES.md
+ M gongkao-app/PITFALLS.md
+ M gongkao-app/PROGRESS.md
+ M gongkao-app/README.md
+ M gongkao-app/scripts/build-content-pack.mjs
+ M gongkao-app/shared/types.ts
+ M gongkao-app/src/main/db/client.ts
+ M gongkao-app/src/main/db/schema.ts
+ M gongkao-app/src/main/ipc/contract.ts
+ M gongkao-app/src/main/ipc/handlers/contentHandlers.ts
+ M gongkao-app/src/main/ipc/handlers/questionHandlers.ts
+ M gongkao-app/src/main/ipc/handlers/sessionHandlers.ts
+ M gongkao-app/src/main/ipc/register.ts
+ M gongkao-app/src/main/ipc/schemas.ts
+ M gongkao-app/src/main/services/contentPackService.ts
+ M gongkao-app/src/main/services/importer.ts
+ M gongkao-app/src/main/services/paperComposer.ts
+ M gongkao-app/src/main/services/questionService.ts
+ M gongkao-app/src/main/services/sessionService.ts
+ M gongkao-app/src/preload/index.ts
+ M gongkao-app/src/renderer/src/App.tsx
+ M gongkao-app/src/renderer/src/components/content/ContentPackPanel.tsx
+ M gongkao-app/src/renderer/src/components/content/ContentProgressBar.tsx
+ M gongkao-app/src/renderer/src/routes/CatalogPage.tsx
+ M gongkao-app/src/renderer/src/routes/ComposePage.tsx
+ M gongkao-app/src/renderer/src/routes/DrillsPage.tsx
+ M gongkao-app/src/renderer/src/routes/HistoryPage.tsx
+ M gongkao-app/src/renderer/src/routes/PapersPage.tsx
+ M gongkao-app/src/renderer/src/routes/PracticePage.tsx
+ M gongkao-app/src/renderer/src/routes/QuestionBankPage.tsx
+ M gongkao-app/tests/contentPack.test.ts
+ M gongkao-app/tests/contentRepo.test.ts
+ M gongkao-app/tests/dbRestore.test.ts
+ M gongkao-app/tests/migration.test.ts
+ M gongkao-app/题库/README.md
+ M gongkao-app/题库/内容包说明.md
+ M tools/preview-ui.mjs
+ D tools/scripts/import-sample.js
+ D tools/scripts/packaged-import.js
+ M tools/shots/live/01-home.png
+ M tools/shots/live/02-question-bank.png
+ M tools/shots/live/03-question-detail.png
+ M tools/shots/live/04-compose.png
+ M tools/shots/live/05-practice.png
+ M tools/shots/live/06-res
+... (truncated because it exceeds 2k characters. If you need more information, run "git status" using Bash)
+
+Recent commits:
+41d385b chore(release): v0.4.0-test.1 测试版
+dcd4781 release: v0.3.0 完整版（题库 765 套 + 答案与解析）
+d4a9a96 docs: 补充题目与试卷结构方案
+8a9806e chore: 忽略 Vitest 缓存目录
+a963985 feat: 发布 v0.3.0-test.1 测试版
+
+Claude Code attached this context automatically; it isn't part of the user's message. It describes the user's own account and workspace, so they don't need it reported back.
+</system-reminder>
+
+This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.
+
+<system-reminder>
+<tools-used-before-summary>Agent, Bash, Edit, Glob, Grep, ListAgents, Monitor, Read, SendMessage, StructuredOutput, ToolSearch, Workflow, Write</tools-used-before-summary>
+</system-reminder>
+Summary:
+1. Primary Request and Intent
+
+The project is the Chinese civil-service exam Electron app **公考小究** at `C:\Users\lmh12\Desktop\公考小究`, app root `gongkao-app`. Standing constraints from earlier turns remain binding:
+
+- **「项目运行和渲染、进程都不需要沙箱，就是个人使用的应用不需要沙箱」**
+- **「直接用已经打开的直接用我打开的不要自己单独打开一个浏览器」**
+- **「绝不能关闭 / 重启 / 新开用户的 Edge，也不能复制其浏览器配置」**
+- **「数据题目要真实，不要自己乱猜，或者你直接下载」**
+- **「有图片的都要添加进去放进数据库里面去……资料分析、判断推理等等，你这样不加图片不是题目就不完整吗」**
+- **「新需求是你将之前的全部做完后才做新需求」**
+- **「所有有的都放进题库，也只有题库才有粉笔的题目」**
+- Answers/explanations must be **source file format (JSON)**, not Markdown; **「不要停、中断，直到全部转化」**.
+- Upload all project files/questions to GitHub (private repo), version first 0.3.0 full, then changed to **0.4.0 测试版**.
+- Up to 3 parallel agents allowed (standing instruction).
+- One release folder only (`release`), not multiple versioned output folders.
+- GitHub token must never be printed; repo is private; API calls need `curl --ssl-no-revoke`.
+
+New requests in this phase:
+1. Check whether GitHub contains all question papers, without changing code.
+2. Confirm local and GitHub contents are byte-identical.
+3. Find and report fake test files/data.
+4. Implement the five "最终效果":
+   - Separate question and paper objects in DB; many-to-many with per-paper question numbers/chapters; answers/explanations belong to questions; images embedded, not a separate image bank.
+   - Topic practice: Fenbi-style module → knowledge point tree, real counts/done counts, random selection with reproducible seed, filters (mode, group size, year range, difficulty, region, image-only, avoid recent, only undone/wrong), cross-module allocation, resumable saved sessions, result summary and wrong-question list with jump to explanation.
+   - Paper practice: list by region/year/variant, difficulty/count/image count/attempts, chapters/ordered question list/answers/explanations/PDF, start in paper order, study/timed/resume/submit, cross-paper reuse preserved, paper and topic practice separate history records.
+   - DB-first with source JSON fallback: automatic repair by unique question ID when missing/empty/invalid; traceable repair logs; UI hint; import failures not silent; retry/clear Chinese errors; answer/option integrity; all statistics real.
+   - Data scope visibility: DB currently has 36 国考 papers; remaining 729 + answers are optional project source JSON/PDF; UI must distinguish imported vs available-not-imported.
+5. **「地区试卷应该包含在历年试卷里面」**
+6. **「每一次测试的题目数量不对 每个模块儿测试的题目应该是15道 现在这个5道题太少了」**
+7. **「导入题库的数量 加载速度都要据实写实时显示」**
+
+2. Key Technical Concepts
+
+- Electron 33 + React 18 + TypeScript strict + Zustand + SQLite/better-sqlite3 12.11.1 + Drizzle + Tailwind + Recharts + TipTap.
+- Content packs with manifest + SHA-256 shards; `extraResources` only ships `fenbi-real-papers` (3,280 questions, 36 国考 papers) as `resources/content-packs`.
+- Source library root is `gongkao-app/题库` (765 unique papers / 903 placements / 88,918 question slots); `catalog.json` + per-paper `{paperId, info, solutions, keypoints}` JSON and PDFs.
+- Many-to-many `paper_questions(paper_id, question_id, section_index, question_number)`.
+- v7 DB migration: `questions.external_id`, `questions.region`, `source_question_index`, `question_repair_logs`.
+- Source import converts HTML to Markdown, downloads remote images into `题库/.build/assets`, stores data URIs; maps Fenbi types 1→single, 2/3→multiple, 5/12→true_false; type 5 choice 0→true/1→false; type 12 answer HTML text.
+- Seeded random compose (`mulberry32`, `seededShuffle`); topic mode targets with per-target counts.
+- IPC contract + Zod validation + preload whitelist; event channels `import:progress`, `content:progress`, `source:progress`.
+- Real-time source import progress with processed/total/imported/skipped/speed/elapsed; content progress speed.
+- Verification layers: 255 Vitest tests, real Electron live CDP tests, packaged main stub tests, recovery tests, package integrity.
+
+3. Files and Code Sections
+
+**Lifecycle / core backend**
+
+- `gongkao-app/src/main/db/schema.ts`
+  - Added `externalId` and `region` to `questions`; indexes `questions_external_id_uq`, `questions_region_idx`.
+  - Added tables `sourceQuestionIndex` and `questionRepairLogs`; exported row types.
+- `gongkao-app/src/main/db/client.ts`
+  - BOOTSTRAP DDL adds `external_id`, `region` to new DBs and new source/repair tables.
+  - Removed `questions_external_id_uq`/`questions_region_idx` from BOOTSTRAP (old DB would fail before column migration).
+  - `SCHEMA_VERSION = 7`; v7 migration creates columns/indexes/tables and backfills `region` from papers.
+  - Column migrations add `external_id` and `region`.
+- `gongkao-app/shared/types.ts`
+  - `QuestionImportDto.externalId/region`.
+  - `Question.externalId?/region?`.
+  - New source types: `SourceLibraryPaper`, `SourceLibraryOverview`, `SourceImportFailure`, `SourceImportResult`, `SourceImportProgress`, `QuestionRepairInfo`, `SourceAuditResult`, `PaperDetailQuestion`, `PaperDetail`.
+  - `ContentProgress` gained `questionsPerSecond?`, `elapsedMs?`.
+  - `COMPOSE_MODES`/labels add `topic`; `QuestionFilterConfig`, `TopicTarget`, `TopicDrillConfig`; `SubModuleDrillConfig` extends filter config.
+- `gongkao-app/src/main/services/importer.ts`
+  - `toRowValues` writes `externalId`/`region`; fixed optional check to `typeof dto.externalId === 'string' && dto.externalId.trim() !== ''` (avoiding literal `"undefined"` unique-key collisions).
+  - Skip path backfills missing `external_id`/`region` without overwriting.
+  - Keep path sets `externalId: null`.
+- `gongkao-app/src/main/services/contentPackService.ts`
+  - `backfillProvenance` maps pack DTO fingerprints → external IDs and updates region from paper links.
+  - `ensureProvenanceBackfill` one-time startup backfill using `source.provenance.v1`.
+  - `validatePackDto`, per-DTO validation, one retry of failed rows, `failures: string[]` in result, real import speed in progress events.
+- `gongkao-app/src/main/services/sourceLibraryService.ts` (new, largest new file)
+  - Root resolution (env, app_kv setting, app path, cwd), catalog reading, overview with 765 papers/imported/optional/unique counts.
+  - `setSourceRoot`, `getSourceLibraryOverview`.
+  - `AssetStore` cache at `题库/.build/assets`, downloads images, data URI conversion.
+  - `buildPaperDtos` / `buildSingleDto`: real source content, chapter/module mapping, judgment types, material/group, explanation, image count.
+  - `importSourcePapers(ctx, paperIds, onProgress?)`: builds and validates whole paper before import, then `executeImport` + `upsertPaper` + `indexSinglePaper`; returns failures; emits real-time `SourceImportProgress`.
+  - Source index (`refreshSourceIndex`, `ensureSourceIndex` gated by `source.index.complete`, `indexSinglePaper`).
+  - `auditQuestions`, `repairQuestionIfNeeded`, repair logs; `ensurePaperIntegrity`, `resolvePaperPdf`, `latestRepairLogs`.
+  - Important progress emit formula:
+```ts
+const emit = (stage, paperIndex, paperSource, message) => {
+  const elapsedMs = Math.max(0, Date.now() - startedAt);
+  onProgress?.({
+    stage, paperIndex, paperTotal: paperIds.length, paperSource,
+    questionsProcessed: processedQuestions, questionsTotal,
+    questionsImported: importedQuestions, questionsSkipped: skippedQuestions,
+    ...(elapsedMs >= 200 && processedQuestions > 0
+      ? { questionsPerSecond: Math.round((processedQuestions / (elapsedMs / 1000)) * 10) / 10 }
+      : {}),
+    elapsedMs, message
+  });
+};
+```
+- `gongkao-app/src/main/services/questionService.ts`
+  - `rowToQuestion` exposes externalId/region.
+  - `deleteQuestions` blocks deleting questions still linked to any paper, with Chinese error naming papers.
+  - `mergeDuplicates` blocks merging two questions in the same paper; otherwise transfers `paper_questions` positions to the kept question.
+- `gongkao-app/src/main/services/paperComposer.ts`
+  - `ComposerQuestion` adds `hasImages`, `region`.
+  - `composeTopic` allocates per-target counts, seeded shuffle, warnings for shortages.
+  - switch handles `topic`.
+- `gongkao-app/src/main/services/sessionService.ts`
+  - `toComposerQuestions` includes `hasImages`, `region`.
+  - session list kinds add `drill` (`mode='special_drill'`); `practice` excludes paper and drill.
+- `gongkao-app/src/main/ipc/handlers/sessionHandlers.ts`
+  - `buildComposeInput` filters scope, yearTo, difficulty min/max, regions, imageOnly; existing yearFrom/avoid-recent.
+  - `paper:startSource` calls `ensurePaperIntegrity` and throws if still missing.
+  - topic title and `special_drill` session mode for topic/sub_module.
+- `gongkao-app/src/main/ipc/handlers/paperHandlers.ts` (new)
+  - `paper:detail`: calls `ensurePaperIntegrity`, returns paper summary + ordered question rows + integrity.
+  - `paper:openPdf`: uses `resolvePaperPdf` and `shell.openPath`.
+- `gongkao-app/src/main/ipc/handlers/sourceHandlers.ts` (new)
+  - `source:library`, `source:setRoot`, `source:pickRoot`, `source:refreshIndex`, `source:importPapers` (sends `source:progress`), `source:audit`.
+- `gongkao-app/src/main/ipc/contract.ts`
+  - New channels `paper:detail`, `paper:openPdf`, `source:*`.
+  - `QuestionDetailRes.repair: SourceAuditResult | null`.
+  - Event channel `source:progress`; type `SourceImportProgress`.
+- `gongkao-app/src/main/ipc/schemas.ts`
+  - Topic config schema, extended sub_module filters, new source/paper request schemas.
+- `gongkao-app/src/preload/index.ts`
+  - New invoke channels and `source:progress` event whitelist.
+
+**Renderer**
+
+- `src/renderer/src/App.tsx`
+  - New nav/route `/source-library` ("地区题库").
+  - Boot import failures now throw a readable error if `content:ensureBundled` returns `failures`.
+- `src/renderer/src/routes/SourceLibraryPage.tsx` (new)
+  - Shows 765 source papers, imported/optional counts, groups/regions; root picker; index rebuild; audit; import selected/single; real-time progress card with processed/total/imported/skipped/speed/elapsed.
+- `src/renderer/src/routes/PapersPage.tsx`
+  - Loads `paper:listSources` + `source:library`; merges source-only papers into the 历年试卷 list.
+  - Source-only rows labeled 「未导入·源数据可用」/「源文件缺失」; clicking row imports then starts paper.
+  - Region/year/variant filters; detail modal with chapters, question numbers, per-question view, PDF button; source-only PDF/answer details after import.
+  - Shows import progress from `useSourceProgress`.
+- `src/renderer/src/routes/DrillsPage.tsx` (rewritten)
+  - Two-level module → knowledge tree; real total/answered/accuracy; multi-select; filters; seed; study mode; recent drill sessions (`kind:'drill'`).
+  - `DEFAULT_MODULE_QUESTIONS = 15`; `rebalanceModule` distributes 15 across selected knowledge points per module; single knowledge point defaults 15; "全选本模块（15 题）".
+- `src/renderer/src/routes/PracticePage.tsx`
+  - Result page wrong-question list; clicking "查看解析" switches to read-only review and jumps to question; "查看成绩" returns.
+- `src/renderer/src/routes/QuestionBankPage.tsx`
+  - Shows "来自源数据校验/修复" badge/message from `question:detail.repair`.
+- `src/renderer/src/routes/CatalogPage.tsx`
+  - Default drill count changed 10→15; removed stale `samples/示例题库.json` empty-state text.
+- `src/renderer/src/routes/ComposePage.tsx`
+  - Default module count 10→15.
+- `src/renderer/src/routes/HistoryPage.tsx`
+  - Added "专题练习" filter (`drill`).
+- `src/renderer/src/components/content/ContentProgressBar.tsx`
+  - Displays measured `questionsPerSecond` and elapsed seconds.
+- `src/renderer/src/lib/useSourceProgress.ts` (new)
+  - Subscribes to `source:progress`.
+- `src/renderer/src/components/content/ContentPackPanel.tsx`
+  - Displays import failures in result text.
+
+**Tests/tools/data cleanup**
+
+- `tests/sourceLibrary.test.ts` (new, 6 tests): overview; real fixture import; delete guard; repair log; paper integrity; real 2023 山东选调 50-question import; judgment types 5/12 mapping.
+- `tests/topicCompose.test.ts` (new, 3 tests): per-target counts, seed reproducibility, shortage warning.
+- `tests/contentPack.test.ts`, `contentRepo.test.ts`: paths changed to `tests/fixtures/starter`; fingerprint helper uses `computeDtoFingerprint`; tamper replace uses `"stem"`.
+- `tests/migration.test.ts`, `dbRestore.test.ts`: version 6→7.
+- `tests/fixtures/starter/{manifest.json,shard-0001.json}` + `starter-source.json`: 18 real 2026 国考 questions, `seedOnly:true`.
+- Removed fake data:
+  - `gongkao-app/题库/.build/发布包/starter` and `starter-source` deleted.
+  - `gongkao-app/samples/示例题库.json` was already deleted historically.
+  - `.cache/dev` DBs with 18 fake questions deleted.
+  - Root `HomePage.tsx`, `NotesPage.tsx` duplicates deleted.
+  - `tools/scripts/import-sample.js`, `packaged-import.js` deleted.
+  - Docs updated (`README`, `题库/README.md`, `内容包说明.md`, `PROGRESS`, `PITFALLS`, `CLEANUP-RELEASES`, `release/安装说明.txt`).
+- `tools/verify-live-app.mjs`:
+  - Removed samples hard assertion; uses `tests/fixtures/starter/shard-0001.json` for import wizard.
+  - Added nav for 地区题库.
+  - Added checks: 765/36 scope, paper detail, regional rows marked not imported, one-click regional import + start, source progress event count/final count, topic start.
+  - 39/39 passing on dev and packaged.
+- `tools/preview-ui.mjs`: mock updated to real pack metadata and `source:library`; CRLF issue fixed in `verify-behaviors` regex.
+- `tools/verify-behaviors.mjs`: nav count 11; source mock; K1 aside fixed by changing DrillsPage aside to section.
+- `gongkao-app/PITFALLS.md`: new section nine with v7 migration/index pitfall, source image download before write, PapersPage merge, 15-per-module default, delete/merge paper protection, source index complete flag, migration version assertions.
+
+4. Errors and Fixes
+
+- **`externalId` became literal `"undefined"`**: optional chaining condition `dto.externalId?.trim() !== ''` was true for undefined; fixed with `typeof ... === 'string'`.
+- **v7 BOOTSTRAP index failure on old DB**: `CREATE UNIQUE INDEX ... external_id` ran before column migration → `no such column`; moved new indexes into v7 migration, updated schema version assertions 6→7.
+- **Test fingerprint mismatch**: contentPack test inserted user question with `computeFingerprint(stem)` while pack DTOs had `fingerprintKey`; changed to `computeDtoFingerprint`.
+- **ContentRepo tamper test phrase absent** in real fixture; changed replacement to `"stem"`.
+- **Source image import test looked at stem only**; image was in explanation/options; query all fields; image import verified.
+- **Packaging failed with `app.asar` locked**: PITFALL E5; packaged to `.cache/package-out` via `-c.directories.output=.cache/package-out`; copied setup into `release`.
+- **`verify-live` `SAMPLE_JSON is not defined`** after removing samples: added `IMPORT_JSON` pointing at real fixture; later source-library fallback.
+- **`verify-live` regional check failed** because previous test left category `国考`; reset to `推荐`; after one-click import it left practice page and broke subsequent checks; navigate back to `#/home`.
+- **`aside` count K1 failure**: DrillsPage settings `<aside>` made 2 asides; changed to `<section>`.
+- **BOM regex lint errors**: literal U+FEFF in regex; byte-replaced with `\uFEFF`.
+- **`useRoot` lint hook rule**: renamed to `applyRoot`.
+- **`papers` merge type errors / busyKey before declaration / unused imports**: fixed.
+- **`sourceOverview` unused state**: removed.
+- **Migration test expected 6**: updated to 7.
+- **`verify:ui` mock is intermittently flaky** (B1/C1/C2/M1/F1/F2/P1/P3/P4/P5 vary), while real live 39/39 and packaged live 39/39 pass. Not fully stabilized; the mock uses `preview-ui.mjs` MOCK and static server.
+
+5. Problem Solving
+
+Completed:
+- v7 DB provenance model and source index/repair logs.
+- Real source import from `题库` with images, real types, chapter order, paper PDF.
+- DB repair/fallback by external ID, traceable UI hints, import failure lists.
+- Topic practice two-level UI, 15-per-module default, filters/seed/multi-target.
+- Paper page now includes regional source-only papers and clearly labels imported vs not imported.
+- Paper detail/PDF and wrong-question result list.
+- Separate paper/topic history filter.
+- Real-time source import progress and content import speed.
+- Fake sample/starter removed from production scan path and app; tests now use real 18-question fixture.
+- Release installer rebuilt as `release/公考小究-0.4.0-test.1-x64-setup.exe` (181MB); packaged main verified.
+
+Verification results:
+- `npm run typecheck` pass.
+- `npm test`: 36 files / **255 tests passed**.
+- `npm run lint` pass.
+- `npm run build` pass.
+- `npm run verify:content` ALL PASS (3,280/3,280).
+- `npm run verify:images` ALL PASS (3,280 questions / 4,987 images).
+- `npm run verify:live` dev **39/39 passed**.
+- Packaged live `.cache/package-out/win-unpacked/公考小究.exe` **39/39 passed**, including "收到 7 条实时进度".
+- `verify:package` on cache and release **11/11 passed**.
+- `verify:packaged-main` **20/20 passed** (93 IPC handlers).
+- `verify:recovery` **11/11 passed**.
+- `verify:ui` mock 21–25/26, intermittent; E1 pageerror clean.
+
+6. All User Messages
+
+- `/goal`（历史）: continue development, real tests/real SQLite, project-local deps, run packaged app, record pitfalls, up to 3 parallel agents, one release folder.
+- 「项目运行和渲染、进程都不需要沙箱，就是个人使用的应用不需要沙箱」
+- 「直接用已经打开的直接用我打开的不要自己单独打开一个浏览器」
+- 「绝不能关闭 / 重启 / 新开用户的 Edge，也不能复制其浏览器配置」
+- 「数据题目要真实，不要自己乱猜，或者你直接下载」
+- 「有图片的都要添加进去放进数据库里面去……资料分析、判断推理等等，你这样不加图片不是题目就不完整吗」
+- 「新需求是你将之前的全部做完后才做新需求」
+- 「所有有的都放进题库，也只有题库才有粉笔的题目」
+- 「答案和解析放在 ... 题库答案及解析 ... 要源文件格式的」
+- 「不要停、中断，直到全部转化」
+- 「将项目所有文件都上传到github上去，包括题目相关的的以及题目」
+- 「版本为0.3.0完整版」
+- 「为什么github上还是显示0.3.0测试版为最新版本？」
+- 「算了上传的就改为0.4.0测试版本吧」
+- 「查看github上是否有全部题目试卷告诉我，先不用改任何代码」
+- 「也就是说两个的内容是完全相同的 是不是」
+- 「查看项目之前是不是有很多虚假的测试文件 找出来查看 告诉我」
+- `/goal` with the five 「最终效果」 sections (question/paper separation; topic practice; paper practice; DB-first + JSON fallback; data scope visibility).
+- 「地区试卷应该包含在历年试卷里面」
+- 「每一次测试的题目数量不对 每个模块儿测试的题目应该是15道 现在这个5道题太少了」
+- 「导入题库的数量 加载速度都要据实写实时显示」
+- Earlier: 「加快速度」.
+
+7. Pending Tasks
+
+- Provide the user a final completion report with what changed and verification evidence.
+- Optional/possibly pending from earlier: 0.4.0 test version was never pushed to GitHub in this phase. Local commit `41d385b` exists at version 0.4.0-test.1; remote `main` was `dcd4781` (v0.3.0) as of the audit. No commit/push was performed in this implementation pass.
+- Optional cleanup: old `release/公考小究-0.3.0-test.1-x64-setup.exe` remains alongside 0.4.0; `release/win-unpacked` is locked/stale while the new setup was copied from `.cache/package-out`. If user wants only one latest installer or a refreshed `win-unpacked`, handle then.
+- `verify:ui` mock flakiness is not fully fixed; real-app verification is the authoritative evidence.
+- Maybe update docs counts (255 tests) already mostly done; check final `README`/`PROGRESS` consistency.
+- Maybe add tests for merge guard/real image import; real image import was manually validated but temporary test removed.
+
+8. Current Work
+
+Immediately before this summary, I was finishing verification of the final packaged build. The last commands were:
+
+- Rebuilt using project temp:
+```bash
+TEMP="$PWD/.cache/tmp" TMP="$PWD/.cache/tmp" ELECTRON_BUILDER_CACHE="$PWD/.cache/electron-builder" ELECTRON_CACHE="$PWD/.cache/electron-cache" npm run package
+```
+This failed because `release/win-unpacked/resources/app.asar` was locked (`ERR_ELECTRON_BUILDER_CANNOT_EXECUTE`), so I packaged to a temp output:
+```bash
+npx electron-builder --win --config electron-builder.yml '-c.directories.output=.cache/package-out'
+```
+Then:
+- `node ../tools/verify-live-app.mjs --exe=".cache/package-out/win-unpacked/公考小究.exe"` → **39/39 passed**, including regional import with **7 real-time progress events**.
+- `node ../tools/verify-packaged-main.mjs .cache/package-out` → **20/20 passed**.
+- Copied final setup and blockmap into `release/`:
+```bash
+cp '.cache/package-out/公考小究-0.4.0-test.1-x64-setup.exe' 'release/公考小究-0.4.0-test.1-x64-setup.exe'
+cp '.cache/package-out/公考小究-0.4.0-test.1-x64-setup.exe.blockmap' 'release/...blockmap'
+```
+- `npm run verify:package` on `release` → **11/11 passed**.
+
+The latest user request, 「导入题库的数量 加载速度都要据实写实时显示」, was implemented via `SourceImportProgress`/`source:progress`, a `useSourceProgress` renderer hook, progress cards on SourceLibraryPage and PapersPage, and content import speed in `ContentProgressBar`. The live verification confirmed 7 event updates and final processed count equal to total.
+
+9. Optional Next Step
+
+The implementation and verification requested by the user are complete; the direct next step is to report completion in text, including:
+- Regional papers merged into 历年试卷 (`PapersPage`), with source-only rows marked 「未导入·源数据可用」 and one-click import/start.
+- Per-module topic practice defaults to **15** questions (`DrillsPage` `DEFAULT_MODULE_QUESTIONS = 15`, `rebalanceModule`), plus CatalogPage/ComposePage defaults changed to 15.
+- Real-time import counts and measured speed (`source:progress`, `ContentProgressBar`), verified by 7 live progress events.
+- Verification results: 255 tests, lint/typecheck, dev live 39/39, packaged live 39/39, package 11/11, packaged-main 20/20, recovery 11/11; note `verify:ui` mock flakiness separately.
+- The final installer is `release/公考小究-0.4.0-test.1-x64-setup.exe` (181MB); GitHub was not pushed in this pass.
+
+Do not commit or push unless the user explicitly asks, since the user has not requested git operations in this phase.
+
+If you need specific details from before compaction (like exact code snippets, error messages, or content you generated), read the full transcript at: C:\Users\lmh12\.claude\projects\C--Users-lmh12-Desktop-----\67c24734-624b-429b-823f-fb2a89edc2ad.jsonl
+Continue the conversation from where it left off without asking the user any further questions. Resume directly — do not acknowledge the summary, do not recap what was happening, do not preface with "I'll continue" or similar. Pick up the last task as if the break never happened.
+
+The messages after this summary are the most recent messages from before compaction, kept verbatim. The summary was written without seeing them, so something it says has not happened yet may already have happened in them.
+

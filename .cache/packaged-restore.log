@@ -1,0 +1,21 @@
+{
+  "imported": 0,
+  "skipped": 9459,
+  "total": 9459,
+  "results": [
+    {
+      "id": "fenbi-real-papers",
+      "imported": 0,
+      "skipped": 3491,
+      "total": 3491,
+      "fail": 0
+    },
+    {
+      "id": "fenbi-shenlun",
+      "imported": 0,
+      "skipped": 5968,
+      "total": 5968,
+      "fail": 0
+    }
+  ]
+}

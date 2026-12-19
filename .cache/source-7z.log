@@ -1,0 +1,16 @@
+
+7-Zip (a) 21.07 (x64) : Copyright (c) 1999-2021 Igor Pavlov : 2021-12-26
+
+Scanning the drive:
+56 folders, 551 files, 43460690 bytes (42 MiB)
+
+Creating archive: ../source-v0.7.2.7z
+
+Add new data to archive: 56 folders, 551 files, 43460690 bytes (42 MiB)
+
+
+Files read from disk: 551
+Archive size: 32340566 bytes (31 MiB)
+Everything is Ok
+EXIT=0
+-rw-r--r-- 1 lmh12 197609 32340566 Dec  5 19:13 ../source-v0.7.2.7z

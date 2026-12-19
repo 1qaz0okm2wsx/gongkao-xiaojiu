@@ -1,6 +1,6 @@
 # PROGRESS — 公考小究开发进度
 
-> **📦 当前交付物**：v0.7.2 Windows 安装包 `gongkao-app/release/公考小究-0.7.2-x64-setup.exe`（563.4MB / 590,757,062 字节，2026-12-05 16:38 按 v0.7.2 源码重建，`verify:package` 12/12、`verify:packaged-main` 21/21、`verify:live` 44/44、`verify:recovery` 11/11、`verify:all-buttons` 全页通过）。
+> **📦 当前交付物**：v0.7.3 Windows 安装包 `gongkao-app/release/公考小究-0.7.3-x64-setup.exe`（590,757,108 字节，2026-12-19 23:24 按 v0.7.3 源码重建，SHA-256 `ac8df177622a98b7641034afc93186a2a878c0151d8297e679449e87c9f0d5e1`；`verify:package` 12/12、`verify:packaged-main` 21/21；前次全量验证：`verify:live` 44/44、`verify:recovery` 11/11、`verify:all-buttons` 全页通过）。
 > **启动方式**：双击项目根目录 `启动公考小究.cmd`，或安装上述 setup。若 `release/win-unpacked` 缺少 `ffmpeg.dll`，说明它是打包中断留下的半成品，启动器会明确提示，请改用安装包。
 > 打包输出目录已固定为 `release`，**不再新建 release-v2/v3/… 历史目录**；历史重复目录已清理。
 > **安装包必须从纯英文父目录启动**（本机实测中文父目录会让 NSIS 直接 exit 2）：用 `release/install-from-ascii-path.cmd`。
@@ -12,6 +12,14 @@
 > **铁律：绝不关闭 / 重启 / 新开用户的 Edge，也不复制其浏览器配置；只能在用户已打开的同一个 Edge 窗口里用 UIA 操作。**
 > 锁协议：开始前在项目根创建 `.agent-lock`（内容=时间戳）；若已存在且 mtime < 15 分钟则本次跳过；结束时删除。
 
+
+## 2026-12-19 发布 v0.7.3（补齐未入库内容 + 重建安装包与题库资产 + 上传后仓库转私有）
+
+- **版本**：`gongkao-app/package.json` / `package-lock.json` 升到 0.7.3；安装包 `gongkao-app/release/公考小究-0.7.3-x64-setup.exe`（590,757,108 字节，2026-12-19 23:24，SHA-256 `ac8df177622a98b7641034afc93186a2a878c0151d8297e679449e87c9f0d5e1`）；`verify:package` 12/12、`verify:packaged-main` 21/21。
+- **补齐入库**：此前被 `.gitignore` 忽略的 `.cache/`、`gongkao-app/历年试卷/题库/申论/`（1,933 文件）、`gongkao-app/历年试卷/题库答案及解析/申论/`（1,932 文件）、`.workbuddy/memory/2026-11-27~30.md`（3 文件）、`.zwork/`（12 文件）用 `git add -f` 纳入 Git；应用代码未改动（仅版本号与文档）。
+- **题库资产**：按 v0.7.3 源码重建 `gongkao-xiaojiu-question-bank-v0.7.3.7z`（257,333,197 字节，SHA-256 `5f83d4ab4dba2ae6305848313e1f426adae8ccdb278fe90bb49e4812e0345ec7`；9,590 文件 / 行测 + 申论 + 题库说明文档），`tools/question-bank-manifest.json` 同步更新。
+- **发布**：`main` + tag `v0.7.3` 推送；Release `https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.3`，资产 `gongkao-xiaojiu-0.7.3-x64-setup.exe` 与 `gongkao-xiaojiu-question-bank-v0.7.3.7z`。
+- **仓库可见性**：上传期间保持公开以完成拉取资产分发，上传成功后按用户要求把仓库改为私有；私有时 `tools/fetch-question-bank.mjs` 需 `GITHUB_TOKEN`。
 
 ## 2026-12-05 发布 v0.7.2（数据清单 + 全量验证 + 重打包）
 

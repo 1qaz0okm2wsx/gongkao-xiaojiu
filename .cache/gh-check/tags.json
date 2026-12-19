@@ -1,0 +1,42 @@
+[
+  {
+    "name": "v0.3.0",
+    "zipball_url": "https://api.github.com/repos/1qaz0okm2wsx/gongkao-xiaojiu/zipball/refs/tags/v0.3.0",
+    "tarball_url": "https://api.github.com/repos/1qaz0okm2wsx/gongkao-xiaojiu/tarball/refs/tags/v0.3.0",
+    "commit": {
+      "sha": "dcd4781b46d0a1500aae8ec6609bb42cea69193a",
+      "url": "https://api.github.com/repos/1qaz0okm2wsx/gongkao-xiaojiu/commits/dcd4781b46d0a1500aae8ec6609bb42cea69193a"
+    },
+    "node_id": "REF_kwDOV9FWQ7ByZWZzL3RhZ3MvdjAuMy4w"
+  },
+  {
+    "name": "v0.3.0-test.1",
+    "zipball_url": "https://api.github.com/repos/1qaz0okm2wsx/gongkao-xiaojiu/zipball/refs/tags/v0.3.0-test.1",
+    "tarball_url": "https://api.github.com/repos/1qaz0okm2wsx/gongkao-xiaojiu/tarball/refs/tags/v0.3.0-test.1",
+    "commit": {
+      "sha": "d4a9a961c476265707f27664aa98758c59d7593e",
+      "url": "https://api.github.com/repos/1qaz0okm2wsx/gongkao-xiaojiu/commits/d4a9a961c476265707f27664aa98758c59d7593e"
+    },
+    "node_id": "REF_kwDOV9FWQ7dyZWZzL3RhZ3MvdjAuMy4wLXRlc3QuMQ"
+  },
+  {
+    "name": "v0.2.0",
+    "zipball_url": "https://api.github.com/repos/1qaz0okm2wsx/gongkao-xiaojiu/zipball/refs/tags/v0.2.0",
+    "tarball_url": "https://api.github.com/repos/1qaz0okm2wsx/gongkao-xiaojiu/tarball/refs/tags/v0.2.0",
+    "commit": {
+      "sha": "99b43c7e03e885704367206dcabecbfa62e5ac5f",
+      "url": "https://api.github.com/repos/1qaz0okm2wsx/gongkao-xiaojiu/commits/99b43c7e03e885704367206dcabecbfa62e5ac5f"
+    },
+    "node_id": "REF_kwDOV9FWQ7ByZWZzL3RhZ3MvdjAuMi4w"
+  },
+  {
+    "name": "v0.1.0",
+    "zipball_url": "https://api.github.com/repos/1qaz0okm2wsx/gongkao-xiaojiu/zipball/refs/tags/v0.1.0",
+    "tarball_url": "https://api.github.com/repos/1qaz0okm2wsx/gongkao-xiaojiu/tarball/refs/tags/v0.1.0",
+    "commit": {
+      "sha": "ae067a8b4a4a2bb284cbb706be1cff2312aa6d8a",
+      "url": "https://api.github.com/repos/1qaz0okm2wsx/gongkao-xiaojiu/commits/ae067a8b4a4a2bb284cbb706be1cff2312aa6d8a"
+    },
+    "node_id": "REF_kwDOV9FWQ7ByZWZzL3RhZ3MvdjAuMS4w"
+  }
+]

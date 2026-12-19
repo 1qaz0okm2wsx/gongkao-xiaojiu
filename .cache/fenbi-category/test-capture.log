@@ -1,0 +1,5 @@
+2026-12-01T13:44:07.329Z [shenlun-capture] listening on 127.0.0.1:8788, 2 papers, root=C:\Users\lmh12\Desktop\公考小究\gongkao-app\历年试卷\题库
+2026-12-01T13:44:14.837Z page [xingce] start pending=2
+2026-12-01T13:44:15.067Z paper 2026下半年省考第三十七季行测模考大赛（通用卷） 8039585 (293258 bytes, 130 questions)
+2026-12-01T13:44:15.076Z paper 2027年国考终极行测模考大赛（地市级） 8069500 (311181 bytes, 130 questions)
+2026-12-01T13:44:15.085Z summary {"subject":"xingce","done":2,"ok":2,"failed":[]}

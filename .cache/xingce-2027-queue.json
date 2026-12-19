@@ -1,0 +1,41 @@
+[
+ {
+  "paperId": 5519754,
+  "rawName": "2027年国家公务员录用考试《行测》题（副省级网友回忆版）",
+  "year": 2027,
+  "group": "国考",
+  "region": "国考",
+  "variant": "副省级",
+  "source": "2027 国考 副省级",
+  "folder": "国考/副省级/2027",
+  "labelId": 101,
+  "labelName": "国考",
+  "difficulty": 4.34
+ },
+ {
+  "paperId": 5519753,
+  "rawName": "2027年国家公务员录用考试《行测》题（地市级网友回忆版）",
+  "year": 2027,
+  "group": "国考",
+  "region": "国考",
+  "variant": "地市级",
+  "source": "2027 国考 地市级",
+  "folder": "国考/地市级/2027",
+  "labelId": 101,
+  "labelName": "国考",
+  "difficulty": 4.32
+ },
+ {
+  "paperId": 5519752,
+  "rawName": "2027年国家公务员录用考试《行测》题（行政执法卷网友回忆版）",
+  "year": 2027,
+  "group": "国考",
+  "region": "国考",
+  "variant": "行政执法卷",
+  "source": "2027 国考 行政执法",
+  "folder": "国考/行政执法/2027",
+  "labelId": 101,
+  "labelName": "国考",
+  "difficulty": 4.34
+ }
+]
