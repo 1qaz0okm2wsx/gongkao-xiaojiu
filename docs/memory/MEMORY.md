@@ -12,7 +12,7 @@
 - GitHub 仓库：`https://github.com/1qaz0okm2wsx/gongkao-xiaojiu`，默认分支 `main`，当前版本 **v0.7.4**（2026-12-31 发布提交，tag `v0.7.4`）。
   - 2026-12-19 按要求转为 **private**；**2026-12-30 由本次会话改回 public**。
   - Release `v0.7.3`（2026-12-19）资产：`gongkao-xiaojiu-0.7.3-x64-setup.exe`（563.4 MB，安装包）与 `gongkao-xiaojiu-question-bank-v0.7.3.7z`（245.4 MB，题库包）。
-  - Release `v0.7.4`（2026-12-31）资产：`gongkao-xiaojiu-0.7.4-x64-setup.exe`（590,920,664 字节，SHA-256 `5558c8a5…a5772dcd`）与 `gongkao-xiaojiu-question-bank-v0.7.4.7z`（257,333,197 字节，SHA-256 `5f83d4ab…e0345ec7`）；`docs/memory/` 60 文件 + `.workbuddy/memory/` 5 文件 + `CLAUDE.md` 全部随 main 上传。
+  - Release `v0.7.4`（2026-12-31）资产：`gongkao-xiaojiu-0.7.4-x64-setup.exe`（590,920,664 字节，SHA-256 `5558c8a5…a5772dcd`）与 `gongkao-xiaojiu-question-bank-v0.7.4.7z`（257,333,197 字节，SHA-256 `5f83d4ab…e0345ec7`）；`docs/memory/` 60 文件 + `.workbuddy/memory/` 5 文件 + `CLAUDE.md` 全部随 main 上传。上传后 API 核对通过：发布提交 `1a7f9b49`（tag `v0.7.4`），远端 tree 8,399 文件与本地 0 差异，Release id `505390895`，安装包资产 id `978191902`、题库资产 id `978210342`（均 `uploaded`，GitHub digest 与本地 SHA-256 一致）。
   - 版本时间线：v0.3.0-test.1（11-27）→ v0.4.0（11-29）→ v0.6.0（12-01）→ v0.7.0（12-03）→ v0.7.1（12-03）→ v0.7.2（12-05）→ v0.7.3（12-19）→ v0.7.4（12-31）。
 
 ## 2. 用户硬规则（跨会话反复强调）
