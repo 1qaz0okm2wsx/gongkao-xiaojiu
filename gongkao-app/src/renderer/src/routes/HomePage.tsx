@@ -334,13 +334,15 @@ export function HomePage(): JSX.Element {
         section={section}
         initial={customSettings}
         onClose={() => setCustomOpen(false)}
-        onSave={(next) => {
-          setCustomSettings(next);
-          setCustomOpen(false);
-          void invoke('settings:set', {
+        onSave={async (next) => {
+          // F19-20：先等主进程确认真写入 app_kv，成功后才更新内存态并关闭弹窗；
+          // 失败时抛给弹窗显示原因（此前 catch 吞错 → 界面假装已保存，重启后静默回退）。
+          await invoke('settings:set', {
             key: KV_KEY_CUSTOM_PRACTICE,
             value: JSON.stringify(next)
-          }).catch(() => undefined);
+          });
+          setCustomSettings(next);
+          setCustomOpen(false);
         }}
       />
 

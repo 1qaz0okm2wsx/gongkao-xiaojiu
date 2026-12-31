@@ -8,6 +8,7 @@ const STAGE_LABELS: Readonly<Record<ContentProgress['stage'], string>> = {
   verify: '校验内容包',
   download: '下载内容包',
   import: '导入题库',
+  cancelled: '已取消',
   done: '完成',
   error: '失败'
 };
@@ -35,7 +36,10 @@ export function ContentProgressBar({
             （{progress.current}/{progress.total}）
           </span>
         )}
-        {onCancel !== undefined && !failed && progress.stage !== 'done' && (
+        {onCancel !== undefined &&
+          !failed &&
+          progress.stage !== 'done' &&
+          progress.stage !== 'cancelled' && (
           <button
             type="button"
             className="btn-ghost ml-auto px-2 py-0.5 text-xs"

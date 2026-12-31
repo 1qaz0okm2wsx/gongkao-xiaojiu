@@ -10,6 +10,7 @@ import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import { invoke } from '@renderer/lib/ipc';
 import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
+import { useFocusTrap } from '@renderer/lib/focusTrap';
 import { confirmDialog } from '@renderer/components/common/confirm';
 import { ReportTabs } from '@renderer/components/report/ReportTabs';
 import type { AnswerRecordView, PracticeSessionSummary, Question } from '@shared/types';
@@ -69,7 +70,8 @@ function deleteConfirmMessage(count: number): string {
   const scope = count === 1 ? '该场次' : '这些场次';
   return (
     `确定删除选中的 ${count} 场练习吗？\n\n` +
-    `删除后${scope}的作答记录会一并删除，错题本/正确率会按剩余记录重新计算，且不可恢复。`
+    `删除后${scope}的作答记录会一并删除，错题本/正确率会按剩余记录重新计算，且不可恢复。\n\n` +
+    '注意：已生成的预测分趋势快照记录的是各次交卷当时的累计值，删除更早的场次不会回溯减少更晚快照里的累计答题数。'
   );
 }
 
@@ -91,6 +93,8 @@ export function HistoryPage(): JSX.Element {
   const headerCheckboxRef = useRef<HTMLInputElement>(null);
   const [detail, setDetail] = useState<HistoryDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const detailDialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(detail !== null, detailDialogRef);
 
   const openDetail = async (sessionId: string): Promise<void> => {
     setDetailLoading(true);
@@ -430,6 +434,10 @@ export function HistoryPage(): JSX.Element {
           onClick={() => setDetail(null)}
         >
           <div
+            ref={detailDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="本场做了哪些题"
             className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white shadow-xl dark:bg-slate-800"
             onClick={(e) => e.stopPropagation()}
           >

@@ -4,15 +4,20 @@
  * AI 增强模式：LLM 从候选题池中选择，失败时自动回退规则模式。
  */
 import { randomUUID } from 'node:crypto';
-import { inArray } from 'drizzle-orm';
-import { DRILL_MAX_QUESTIONS, DRILL_MIN_QUESTIONS } from '@shared/constants';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import {
+  DRILL_AI_CANDIDATE_LIMIT,
+  DRILL_MAX_QUESTIONS,
+  DRILL_MIN_QUESTIONS
+} from '@shared/constants';
 import type { ExamModule, SpecialDrill } from '@shared/types';
 import type { DbContext } from '@main/db/client';
-import { questions, paperQuestions, specialDrills } from '@main/db/schema';
+import { questions, specialDrills } from '@main/db/schema';
 import { ATTEMPTED_SQL, queryAll } from '@main/db/sql';
-import { moduleSummary, weaknessInputs } from './analytics';
+import { subModuleHeatmap } from './analytics';
 import { optimizeDrillSelection } from './aiService';
-import { rowToQuestion } from './questionService';
+
+type QuestionRow = typeof questions.$inferSelect;
 
 export interface GenerateDrillInput {
   targetModule: ExamModule;
@@ -23,52 +28,58 @@ export interface GenerateDrillInput {
   answerScope?: 'all' | 'undone' | 'wrong' | undefined;
 }
 
-/** 规则模式：薄弱知识点（正确率低）优先，不足时按题库顺序补充；约束未满足时返回 warnings */
-export function generateDrill(
-  ctx: DbContext,
-  input: GenerateDrillInput,
-  options: { persist?: boolean } = {}
-): { drill: SpecialDrill; warnings: string[] } {
-  const count = Math.min(Math.max(input.count, DRILL_MIN_QUESTIONS), DRILL_MAX_QUESTIONS);
+function clampDrillCount(count: number): number {
+  return Math.min(Math.max(count, DRILL_MIN_QUESTIONS), DRILL_MAX_QUESTIONS);
+}
 
+/**
+ * 构建规则候选池（按薄弱优先排序，不裁剪到题量）：
+ * - 规则模式：切片前 count 题；
+ * - AI 模式（F-6）：取前 DRILL_AI_CANDIDATE_LIMIT 题作为 LLM 候选池，而非规则已选出的 10–20 题，
+ *   否则 AI 只能删减/重排规则结果、看不到被规则淘汰的候选。
+ */
+function buildDrillCandidates(
+  ctx: DbContext,
+  input: GenerateDrillInput
+): { scored: Array<{ row: QuestionRow; priority: number }>; warnings: string[] } {
+  const warnings: string[] = [];
   // 候选池：目标模块的「专题题」——排除任何属于历年试卷的题目。
   // 历年试卷题目只能从「历年试卷」按卷练习，不能混入专题练习。
-  const paperQuestionIds = new Set(
-    ctx.orm
-      .select({ id: paperQuestions.questionId })
-      .from(paperQuestions)
-      .all()
-      .map((row) => row.id)
-  );
-  const fullPool = ctx.orm
-    .select()
-    .from(questions)
-    .all()
-    .filter((q) => q.module === input.targetModule && !paperQuestionIds.has(q.id));
+  // P2-33：排除/出题范围过滤全部下推到 SQL（旧实现先把整张 questions / paper_questions /
+  // question_latest_outcome 读进内存再用 JS 过滤）。
+  const conditions = [
+    eq(questions.module, input.targetModule),
+    sql`NOT EXISTS (SELECT 1 FROM paper_questions pq WHERE pq.question_id = ${questions.id})`
+  ];
+  const scope = input.answerScope;
+  const scoped =
+    scope === 'undone'
+      ? sql`NOT EXISTS (SELECT 1 FROM question_latest_outcome o WHERE o.question_id = ${questions.id})`
+      : scope === 'wrong'
+        ? sql`EXISTS (SELECT 1 FROM question_latest_outcome o WHERE o.question_id = ${questions.id} AND o.is_correct = 0)`
+        : null;
+  let pool: QuestionRow[] =
+    scoped === null
+      ? ctx.orm
+          .select()
+          .from(questions)
+          .where(and(...conditions))
+          .all()
+      : ctx.orm
+          .select()
+          .from(questions)
+          .where(and(...conditions, scoped))
+          .all();
 
-  // 出题范围过滤（粉笔自定义刷题面板的"仅未做/仅错题"）：
-  // 口径 = 有实际作答记录才算"做过"——仅浏览未作答的记录不计；最近一次作答错误即错题。
-  // 走 question_latest_outcome 物化表（已按 ATTEMPTED_SQL 口径预筛，且带索引）。
-  const warnings: string[] = [];
-  let pool = fullPool;
-  if (input.answerScope === 'undone' || input.answerScope === 'wrong') {
-    const rows = queryAll<{ question_id: string; is_correct: number | null }>(
-      ctx.raw,
-      'SELECT question_id, is_correct FROM question_latest_outcome'
+  if ((scope === 'undone' || scope === 'wrong') && pool.length === 0) {
+    pool = ctx.orm
+      .select()
+      .from(questions)
+      .where(and(...conditions))
+      .all();
+    warnings.push(
+      scope === 'undone' ? '没有未做过的题，已回退全部题池' : '没有做错的题，已回退全部题池'
     );
-    const lastByQ = new Map<string, number | null>();
-    for (const r of rows) lastByQ.set(r.question_id, r.is_correct);
-    pool = fullPool.filter((q) => {
-      const last = lastByQ.get(q.id);
-      if (input.answerScope === 'undone') return last === undefined;
-      return last === 0;
-    });
-    if (pool.length === 0) {
-      pool = fullPool;
-      warnings.push(
-        input.answerScope === 'undone' ? '没有未做过的题，已回退全部题池' : '没有做错的题，已回退全部题池'
-      );
-    }
   }
 
   // 知识点正确率（来自 answer_records 聚合）
@@ -91,14 +102,29 @@ export function generateDrill(
       row: q,
       priority: computePriority(q.subModule, heat, targetSubs)
     }))
-    .sort((a, b) => a.priority - b.priority || b.row.difficulty - a.row.difficulty);
+    .sort(
+      // P2-35：主键是薄弱优先级（computePriority 越小越薄弱优先）；难度降序仅作同优先级内的
+      // 次级排序（同薄弱度先出难题），不是「按难度降序排序」。
+      (a, b) => a.priority - b.priority || b.row.difficulty - a.row.difficulty
+    );
+  return { scored, warnings };
+}
 
+function buildRuleDrill(
+  input: GenerateDrillInput,
+  count: number,
+  scored: ReadonlyArray<{ row: QuestionRow; priority: number }>,
+  baseWarnings: string[]
+): { drill: SpecialDrill; warnings: string[] } {
+  const warnings = [...baseWarnings];
   const selected = scored.slice(0, Math.min(count, scored.length)).map((s) => s.row.id);
+  const pool = scored.map((s) => s.row);
 
   // 约束未满足时的透明提示（不静默给少题）
   if (scored.length < count) {
     warnings.push(`模块题库仅有 ${scored.length} 题（目标 ${count} 题）`);
   }
+  const targetSubs = new Set(input.subModules ?? []);
   if (targetSubs.size > 0) {
     const hit = pool.filter((q) => targetSubs.has(q.subModule)).length;
     if (hit === 0) {
@@ -118,7 +144,6 @@ export function generateDrill(
     status: 'pending',
     createdAt: Date.now()
   };
-  if (options.persist !== false) insertDrill(ctx, drill);
   return { drill, warnings };
 }
 
@@ -152,29 +177,48 @@ function insertDrill(ctx: DbContext, drill: SpecialDrill): void {
     .run();
 }
 
-/** AI 增强模式：规则候选 -> LLM 重选 -> 失败回退规则结果 */
+/** 规则模式：薄弱知识点（正确率低）优先，不足时按题库顺序补充；约束未满足时返回 warnings */
+export function generateDrill(
+  ctx: DbContext,
+  input: GenerateDrillInput,
+  options: { persist?: boolean } = {}
+): { drill: SpecialDrill; warnings: string[] } {
+  const count = clampDrillCount(input.count);
+  const { scored, warnings } = buildDrillCandidates(ctx, input);
+  const built = buildRuleDrill(input, count, scored, warnings);
+  if (options.persist !== false) insertDrill(ctx, built.drill);
+  return built;
+}
+
+/** AI 增强模式：扩大候选池 -> LLM 重选 -> 失败回退规则结果 */
 export async function generateDrillWithAi(ctx: DbContext, input: GenerateDrillInput): Promise<{ drill: SpecialDrill; warnings: string[]; degraded: boolean; message: string | null }> {
-  const { drill: ruleDrill, warnings } = generateDrill(ctx, input, { persist: false });
-  const pool = ctx.orm
-    .select()
-    .from(questions)
-    .where(inArray(questions.id, ruleDrill.questionIds.length > 0 ? ruleDrill.questionIds : ['']))
-    .all();
-  if (pool.length === 0) {
+  const count = clampDrillCount(input.count);
+  const { scored, warnings: candidateWarnings } = buildDrillCandidates(ctx, input);
+  const { drill: ruleDrill, warnings } = buildRuleDrill(input, count, scored, candidateWarnings);
+  // F-6：AI 候选池 = 按薄弱优先排序的前 DRILL_AI_CANDIDATE_LIMIT 题（而不是规则已选出的 10–20 题），
+  // 这样被规则淘汰的题（例如规则按题量截断在后面的题）也在 AI 视野内。
+  const aiCandidates = scored.slice(0, DRILL_AI_CANDIDATE_LIMIT).map((s) => s.row);
+  if (aiCandidates.length === 0) {
     insertDrill(ctx, ruleDrill);
     return { drill: ruleDrill, warnings, degraded: true, message: '候选题池为空' };
   }
 
-  const summaries = moduleSummary(ctx, undefined);
-  const weakSubs = weaknessInputs(summaries)
-    .filter((w) => w.module === input.targetModule)
-    .map((w) => w.module);
+  // F-6：薄弱知识点必须来自真实的 subModule 统计（旧实现用 weaknessInputs 的模块名，如 “verbal”
+  // 被当作「薄弱知识点」写进 prompt，AI 拿不到真实知识点）。
+  const heatmap = subModuleHeatmap(ctx, undefined);
+  const heatRow = heatmap.find((row) => row.module === input.targetModule);
+  const weakFromHeat = (heatRow?.cells ?? [])
+    .filter((cell) => cell.answered > 0)
+    .sort((a, b) => a.accuracy - b.accuracy || b.answered - a.answered)
+    .slice(0, 5)
+    .map((cell) => cell.subModule);
+  const weakSubs = [...new Set([...(input.subModules ?? []), ...weakFromHeat])];
 
   const result = await optimizeDrillSelection(
     ctx,
     input.targetModule,
     weakSubs,
-    pool.map((q) => ({
+    aiCandidates.map((q) => ({
       id: q.id,
       subModule: q.subModule,
       difficulty: q.difficulty,
@@ -256,9 +300,4 @@ export function updateDrillStatus(ctx: DbContext, id: string, status: SpecialDri
 
 export function deleteDrill(ctx: DbContext, id: string): void {
   ctx.orm.delete(specialDrills).where(inArray(specialDrills.id, [id])).run();
-}
-
-/** 题目完整对象供练习会话使用 */
-export function loadQuestionsByIds(ctx: DbContext, ids: readonly string[]) {
-  return ctx.orm.select().from(questions).where(inArray(questions.id, [...ids])).all().map((r) => rowToQuestion(r));
 }

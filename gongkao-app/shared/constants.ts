@@ -34,10 +34,25 @@ export const WEAK_MIN_SAMPLE = 5;
 /** 专题练习默认题量区间 */
 export const DRILL_MIN_QUESTIONS = 10;
 export const DRILL_MAX_QUESTIONS = 20;
+/** F-6：AI 优化选题时传给 LLM 的候选池上限（规则候选按薄弱优先排序，取前 N 题；避免 prompt 过长） */
+export const DRILL_AI_CANDIDATE_LIMIT = 200;
 
 /** AI 请求默认超时（毫秒）与重试上限（提示词 7：超时 30s，重试上限 1 次） */
 export const AI_TIMEOUT_MS = 30_000;
 export const AI_MAX_RETRIES = 1;
+/** F-17：单次生成的最大输出 token 数（此前请求体没有 max_tokens，成本无上界） */
+export const AI_MAX_OUTPUT_TOKENS = 2048;
+/** F-18：可重试错误的退避基数与上限（第 N 次重试等待 base * 2^N，封顶） */
+export const AI_RETRY_BASE_DELAY_MS = 400;
+export const AI_RETRY_MAX_DELAY_MS = 4000;
+/** F-17：成功响应内容寻址缓存（同 provider+origin+model+完整 prompt 命中不重复计费） */
+export const AI_CACHE_TTL_MS = 10 * 60_000;
+export const AI_CACHE_MAX_ENTRIES = 50;
+
+/** F19-3：每道申论题保留的历史草稿版本上限（超出自动删最旧；避免 2 秒自动保存把库无限撑大） */
+export const ESSAY_DRAFT_VERSION_LIMIT = 50;
+/** F19-3：listDraftMetas 单次返回上限（防御历史脏数据超多版本） */
+export const ESSAY_DRAFT_LIST_LIMIT = 200;
 
 /** 各 AI 服务商默认 Base URL */
 export const AI_DEFAULT_BASE_URLS: Record<string, string> = {
@@ -48,12 +63,14 @@ export const AI_DEFAULT_BASE_URLS: Record<string, string> = {
 
 /** app_kv 中 appearance 设置的键 */
 export const KV_KEY_APPEARANCE = 'appearance';
-/** 启动时是否自动导入内置内容包（'1' = 开启；缺省关闭）。关闭后仍可在设置页手动导入。 */
-export const KV_KEY_AUTO_IMPORT_BUNDLED = 'ui.autoImportBundled';
 /** 做题页题目下方是否显示「做题思路 / 笔记」折叠面板（'0' = 关闭；缺省开启）。 */
 export const KV_KEY_SHOW_QUESTION_NOTES = 'ui.showQuestionNotes';
 /** 专项练习「自定义做题设置」（题量 / 年份 / 难度 / 做题模式） */
 export const KV_KEY_CUSTOM_PRACTICE = 'ui.customPractice';
+/** 做题页键盘快捷键配置（JSON；缺省见 renderer/lib/shortcuts.ts DEFAULT_SHORTCUT_CONFIG） */
+export const KV_KEY_PRACTICE_SHORTCUTS = 'ui.practiceShortcuts';
+/** 界面语言（'zh-CN' | 'en-US'；缺省 zh-CN） */
+export const KV_KEY_LOCALE = 'ui.locale';
 /** app_kv 中 AI 配置的键 */
 export const KV_KEY_AI_CONFIG = 'ai.config';
 export const KV_KEY_AI_KEY_ENC = 'ai.apiKey.enc';

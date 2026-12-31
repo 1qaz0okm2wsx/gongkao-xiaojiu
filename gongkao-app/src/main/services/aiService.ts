@@ -9,10 +9,16 @@
  * - LLM 响应解析全部走类型守卫，禁止 JSON.parse 后直接当 any 用。
  */
 import { createHash, randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import { eq } from 'drizzle-orm';
 import {
+  AI_CACHE_MAX_ENTRIES,
+  AI_CACHE_TTL_MS,
   AI_DEFAULT_BASE_URLS,
+  AI_MAX_OUTPUT_TOKENS,
   AI_MAX_RETRIES,
+  AI_RETRY_BASE_DELAY_MS,
+  AI_RETRY_MAX_DELAY_MS,
   AI_TIMEOUT_MS,
   KV_KEY_AI_CONFIG,
   KV_KEY_AI_KEY_ENC,
@@ -193,6 +199,8 @@ export function saveAiConfig(ctx: DbContext, input: SaveAiConfigReq): void {
       target: appKv.key
     })
     .run();
+  // F-17：模型/端点变化后，旧的响应缓存（key 含 model+origin，虽不会误命中）与在途结果不再适用，直接清空
+  responseCache.clear();
 }
 
 function encryptApiKey(plain: string): string {
@@ -237,30 +245,64 @@ function getElectron(): typeof import('electron') {
 /* ============================== LLM 调用 ============================== */
 
 export class AiUnavailableError extends Error {
-  constructor(message: string) {
+  /** HTTP 状态码（非 HTTP 错误为 undefined） */
+  readonly status: number | undefined;
+  /** F-18：是否值得重试（4xx 除 408/425/429 外不可重试；用户取消/解析失败不重试） */
+  readonly retryable: boolean;
+  /** 服务端 Retry-After 头（秒） */
+  readonly retryAfterSeconds: number | null;
+
+  constructor(
+    message: string,
+    options: {
+      status?: number | undefined;
+      retryable?: boolean | undefined;
+      retryAfterSeconds?: number | null | undefined;
+    } = {}
+  ) {
     super(message);
     this.name = 'AiUnavailableError';
+    this.status = options.status;
+    this.retryable = options.retryable ?? true;
+    this.retryAfterSeconds = options.retryAfterSeconds ?? null;
   }
 }
 
-/** 只有本机/局域网地址允许走非 HTTPS；公网 AI 端点必须 HTTPS。 */
-function isLocalServiceHost(host: string): boolean {
-  const value = host.toLowerCase();
-  return (
-    value === 'localhost' ||
-    value === '::1' ||
-    value === '[::1]' ||
-    value === '0.0.0.0' ||
-    value.endsWith('.local') ||
-    value.startsWith('127.') ||
-    value.startsWith('10.') ||
-    value.startsWith('192.168.') ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(value) ||
-    value.startsWith('169.254.') ||
-    value.startsWith('fc') ||
-    value.startsWith('fd') ||
-    value.startsWith('fe80:')
-  );
+/** F-18：纯函数 —— 哪些 HTTP 状态值得重试（408 超时 / 425 太早 / 429 限流 / 5xx） */
+export function isRetryableAiStatus(status: number): boolean {
+  return status === 408 || status === 425 || status === 429 || (status >= 500 && status <= 599);
+}
+
+/** F-18：纯函数 —— 第 attempt 次重试前的等待毫秒数（指数退避；优先尊重 Retry-After，封顶 5s） */
+export function aiRetryDelayMs(attempt: number, retryAfterSeconds: number | null): number {
+  if (retryAfterSeconds !== null && Number.isFinite(retryAfterSeconds) && retryAfterSeconds >= 0) {
+    return Math.min(retryAfterSeconds * 1000, 5000);
+  }
+  const exp = AI_RETRY_BASE_DELAY_MS * Math.pow(2, Math.max(0, attempt));
+  return Math.min(exp, AI_RETRY_MAX_DELAY_MS);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
+}
+
+/**
+ * 只有本机回环地址允许走明文 HTTP；公网 / 局域网 / 链路本地（169.254.*）端点一律要求 HTTPS。
+ * S-1：旧实现用主机名前缀匹配（startsWith('10.') / startsWith('127.') / endsWith('.local') …），
+ * `http://10.evil.com/`、`http://127.0.0.1.evil.com/` 这类公网域名能直接绕过，API Key 明文外发。
+ * 现在只接受「isIP 确认是字面量 IP 且属于回环」或精确的 localhost，不对主机名做任何前缀匹配。
+ */
+export function isLocalServiceHost(host: string): boolean {
+  let value = host.trim().toLowerCase();
+  if (value.startsWith('[') && value.endsWith(']')) value = value.slice(1, -1);
+  if (value === 'localhost') return true;
+  const version = isIP(value);
+  if (version === 4) return value.startsWith('127.'); // 整个 127.0.0.0/8 都是回环地址
+  if (version === 6) return value === '::1';
+  return false;
 }
 
 function assertAllowedAiBaseUrl(config: AiConfigStore): void {
@@ -273,7 +315,7 @@ function assertAllowedAiBaseUrl(config: AiConfigStore): void {
   if (url.protocol === 'https:') return;
   if (url.protocol === 'http:' && isLocalServiceHost(url.hostname)) return;
   throw new AiUnavailableError(
-    '非 HTTPS 的 AI 地址只允许本机 / 局域网服务；公网端点请使用 https://'
+    '非 HTTPS 的 AI 地址只允许本机回环地址（localhost / 127.0.0.1 / ::1）；公网或局域网端点请使用 https://'
   );
 }
 
@@ -295,6 +337,28 @@ function requireConfig(ctx: DbContext): { config: AiConfigStore; apiKey: string 
 /** OpenAI 兼容响应的最小类型守卫 */
 interface ChatCompletionLike {
   choices?: unknown;
+  usage?: unknown;
+}
+
+/** F-17：token 用量（服务端未返回或字段非法时为 null，不猜数） */
+export interface AiUsage {
+  promptTokens: number | null;
+  completionTokens: number | null;
+  totalTokens: number | null;
+}
+
+function extractUsage(data: unknown): AiUsage | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const usage = (data as ChatCompletionLike).usage;
+  if (typeof usage !== 'object' || usage === null) return null;
+  const raw = usage as Record<string, unknown>;
+  const pick = (key: string): number | null =>
+    typeof raw[key] === 'number' && Number.isFinite(raw[key]) ? (raw[key] as number) : null;
+  const promptTokens = pick('prompt_tokens');
+  const completionTokens = pick('completion_tokens');
+  const totalTokens = pick('total_tokens');
+  if (promptTokens === null && completionTokens === null && totalTokens === null) return null;
+  return { promptTokens, completionTokens, totalTokens };
 }
 
 function extractContent(data: unknown): string | null {
@@ -314,14 +378,36 @@ interface ChatMessage {
   content: string;
 }
 
+/** F-17：当前在途请求的 AbortController（ai:cancel 用户主动取消用；超时与用户取消区分开） */
+const activeControllers = new Set<AbortController>();
+
+/** F-17：用户取消所有在途 AI 请求；返回取消的请求数 */
+export function cancelActiveAiRequests(): number {
+  let cancelled = 0;
+  for (const controller of activeControllers) {
+    if (!controller.signal.aborted) {
+      controller.abort('user-cancel');
+      cancelled += 1;
+    }
+  }
+  return cancelled;
+}
+
+function parseRetryAfter(value: string | null): number | null {
+  if (value === null) return null;
+  const seconds = Number(value.trim());
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+}
+
 async function callOnce(
   config: AiConfigStore,
   apiKey: string | null,
   messages: readonly ChatMessage[],
   timeoutMs: number
-): Promise<string> {
+): Promise<{ content: string; usage: AiUsage | null }> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  activeControllers.add(controller);
+  const timer = setTimeout(() => controller.abort('timeout'), timeoutMs);
   try {
     const base = config.baseUrl.replace(/\/+$/, '');
     const response = await fetch(`${base}/chat/completions`, {
@@ -334,21 +420,33 @@ async function callOnce(
         model: config.model,
         messages,
         temperature: 0.3,
-        stream: false
+        stream: false,
+        // F-17：限制单次输出长度，避免失控长回答带来无上界费用
+        max_tokens: AI_MAX_OUTPUT_TOKENS
       }),
       signal: controller.signal
     });
     if (!response.ok) {
+      const status = response.status;
       // 不把 baseUrl 透传到渲染层（内部拓扑不应暴露给前端）
-      throw new AiUnavailableError(`AI 接口返回 ${response.status}，请检查服务地址与模型配置`);
+      throw new AiUnavailableError(`AI 接口返回 ${status}，请检查服务地址与模型配置`, {
+        status,
+        retryable: isRetryableAiStatus(status),
+        retryAfterSeconds: parseRetryAfter(response.headers.get('retry-after'))
+      });
     }
     const data: unknown = await response.json();
     const content = extractContent(data);
     if (content === null) {
-      throw new AiUnavailableError('AI 返回格式无法解析（缺少 choices[0].message.content）');
+      throw new AiUnavailableError('AI 返回格式无法解析（缺少 choices[0].message.content）', {
+        retryable: false
+      });
     }
-    return content;
+    return { content, usage: extractUsage(data) };
   } catch (error) {
+    if (controller.signal.aborted && controller.signal.reason === 'user-cancel') {
+      throw new AiUnavailableError('已取消 AI 请求', { retryable: false });
+    }
     // 超时中止的原始 AbortError 文案（"This operation was aborted"）对用户不可读，转译
     if (error instanceof Error && (error.name === 'AbortError' || /abort/i.test(error.message))) {
       throw new AiUnavailableError(`AI 请求超时（${Math.round(timeoutMs / 1000)} 秒）。若使用本地 Ollama，可在设置中更换更小的模型或稍后重试`);
@@ -356,11 +454,18 @@ async function callOnce(
     throw error;
   } finally {
     clearTimeout(timer);
+    activeControllers.delete(controller);
   }
 }
 
-/** 调用 LLM：超时 + 重试 1 次；全部失败抛 AiUnavailableError */
-async function callLlmRaw(ctx: DbContext, messages: readonly ChatMessage[]): Promise<{ content: string; model: string }> {
+interface LlmRawResult {
+  content: string;
+  model: string;
+  usage: AiUsage | null;
+}
+
+/** 调用 LLM：超时 + 可重试错误指数退避重试 1 次；全部失败抛 AiUnavailableError */
+async function callLlmRaw(ctx: DbContext, messages: readonly ChatMessage[]): Promise<LlmRawResult> {
   const { config, apiKey } = requireConfig(ctx);
   // 全局并发闸门：不同输入也不能无限并发（远程 API 计费 / 本地 Ollama 显存）。
   const release = await acquireLlmSlot();
@@ -368,11 +473,18 @@ async function callLlmRaw(ctx: DbContext, messages: readonly ChatMessage[]): Pro
     let lastError: unknown = null;
     for (let attempt = 0; attempt <= AI_MAX_RETRIES; attempt += 1) {
       try {
-        const content = await callOnce(config, apiKey, messages, AI_TIMEOUT_MS);
-        return { content, model: config.model };
+        const result = await callOnce(config, apiKey, messages, AI_TIMEOUT_MS);
+        return { content: result.content, model: config.model, usage: result.usage };
       } catch (error) {
         lastError = error;
-        if (error instanceof AiUnavailableError && error.message.includes('401')) break; // 鉴权失败重试无意义
+        // F-18：只重试可重试错误（408/425/429/5xx、超时、网络错误）；400/401/403/404/解析失败/取消直接失败。
+        const retryable = error instanceof AiUnavailableError ? error.retryable : true;
+        if (!retryable || attempt >= AI_MAX_RETRIES) break;
+        const delay = aiRetryDelayMs(
+          attempt,
+          error instanceof AiUnavailableError ? error.retryAfterSeconds : null
+        );
+        await sleep(delay);
       }
     }
     if (lastError instanceof AiUnavailableError) throw lastError;
@@ -428,7 +540,7 @@ function acquireLlmSlot(): Promise<() => void> {
  * 策略：相同输入指纹的请求在 30 秒内复用同一 Promise（in-flight 去重），
  * 即并发的 N 次相同调用只会产生 1 次真实 LLM 请求；不同输入串行排队（每指纹独立）。
  */
-const inflight = new Map<string, Promise<{ content: string; model: string }>>();
+const inflight = new Map<string, Promise<LlmRawResult>>();
 // 一次请求可能 30s 超时 + 重试 1 次；兜底 TTL 必须覆盖最坏耗时，
 // 否则长请求期间缓存先被清掉，并发点击会重复调用并重复计费。
 const INFLIGHT_TTL_MS = AI_TIMEOUT_MS * (AI_MAX_RETRIES + 1) + 60_000;
@@ -446,18 +558,60 @@ function messagesFingerprint(messages: readonly ChatMessage[]): string {
   return hash.digest('hex');
 }
 
+/** F-17：完整请求身份（provider + baseUrl origin + model + 完整 messages），in-flight 与响应缓存共用。
+ *  旧 in-flight 指纹不含 model / 端点：换模型后同 prompt 的进行中请求会被错误复用。 */
+function llmRequestKey(config: AiConfigStore, messages: readonly ChatMessage[]): string {
+  const origin = aiKeyTarget(config.provider, config.baseUrl) ?? config.baseUrl;
+  return createHash('sha256')
+    .update(`${config.provider}|${origin}|${config.model}|`)
+    .update(messagesFingerprint(messages))
+    .digest('hex');
+}
+
+/** F-17：成功响应的内容寻址缓存（TTL + 条数上限；只缓存成功结果；配置变更时清空） */
+interface CachedLlmResponse {
+  content: string;
+  model: string;
+  usage: AiUsage | null;
+  at: number;
+}
+const responseCache = new Map<string, CachedLlmResponse>();
+
+/** 清空 AI 响应缓存（测试 / 配置变更时用） */
+export function clearAiResponseCache(): void {
+  responseCache.clear();
+}
+
 export interface LlmCallResult {
   content: string;
   model: string;
-  /** true = 复用了进行中的相同请求，真实 LLM 只调用了一次（历史不应重复落行） */
+  /** F-17：服务端返回的 token 用量（未返回为 null，不猜数） */
+  usage: AiUsage | null;
+  /** true = 复用了进行中的相同请求或命中了响应缓存（历史不应重复落行） */
   reused: boolean;
+  /** true = 命中 F-17 响应缓存（没有真实发起 LLM 请求，不重复计费） */
+  cached?: boolean | undefined;
 }
 
 export async function callLlm(
   ctx: DbContext,
   messages: readonly ChatMessage[]
 ): Promise<LlmCallResult> {
-  const key = messagesFingerprint(messages);
+  const { config } = requireConfig(ctx);
+  const key = llmRequestKey(config, messages);
+  const cached = responseCache.get(key);
+  if (cached !== undefined) {
+    if (Date.now() - cached.at <= AI_CACHE_TTL_MS) {
+      return {
+        content: cached.content,
+        model: cached.model,
+        usage: cached.usage,
+        reused: true,
+        cached: true
+      };
+    }
+    responseCache.delete(key);
+  }
   const existing = inflight.get(key);
   if (existing !== undefined) {
     const result = await existing;
@@ -478,7 +632,17 @@ export async function callLlm(
   // 兜底 TTL：覆盖最坏「超时 + 重试」耗时；Promise settle 后立即取消计时器。
   timer.unref?.();
   const result = await promise;
-  return { ...result, reused: false };
+  if (responseCache.size >= AI_CACHE_MAX_ENTRIES) {
+    const oldest = responseCache.keys().next().value;
+    if (oldest !== undefined) responseCache.delete(oldest);
+  }
+  responseCache.set(key, {
+    content: result.content,
+    model: result.model,
+    usage: result.usage,
+    at: Date.now()
+  });
+  return { ...result, reused: false, cached: false };
 }
 
 async function callLlmAndRecord(
@@ -489,6 +653,7 @@ async function callLlmAndRecord(
 ): Promise<{ content: string; model: string }> {
   const result = await callLlm(ctx, messages);
   // 并发相同请求只写一条历史：否则一次连点会在「AI 分析历史」里产生 N 条一模一样的记录。
+  // 命中响应缓存（reused=true）同样不再重复落行。
   if (!result.reused) {
     ctx.orm
       .insert(aiAnalyses)

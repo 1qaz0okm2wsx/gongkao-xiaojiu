@@ -95,6 +95,21 @@ export function truncate(text: string, maxLen: number): string {
  */
 const DATA_IMAGE_MARKDOWN_RE = /!\[[^\]]*\]\(data:image\/[^)]*\)/g;
 
+/**
+ * F-10：写人类可读派生 JSON（桌面 gongkao-xiaojiu 下的 行测/申论/错题/收藏/笔记/练习历史）前，
+ * 把内嵌 base64 图片替换为 [图片]（与 summarizeStem 同占位符）。
+ * 数据库与 user-data 真源保持原样 —— 真源逐题快照是离线无损重建题目（含图，B20）的唯一依据。
+ */
+const RAW_DATA_IMAGE_RE = /data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi;
+
+export function stripDataImages(text: string): string {
+  if (text === '' || !/data:image\//i.test(text)) return text;
+  return text
+    .replace(DATA_IMAGE_MARKDOWN_RE, '[图片]')
+    .replace(/<img\b[^>]*\bdata:image[^>]*>/gi, '[图片]')
+    .replace(RAW_DATA_IMAGE_RE, '[图片]');
+}
+
 export function summarizeStem(stem: string): string {
   const textOnly = stem
     .replace(DATA_IMAGE_MARKDOWN_RE, ' ')

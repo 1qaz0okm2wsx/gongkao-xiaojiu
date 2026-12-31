@@ -24,7 +24,7 @@ import type {
 import type { DbContext } from '@main/db/client';
 import type { ListQuestionsReq } from '@main/ipc/contract';
 import { queryAll, queryOne } from '@main/db/sql';
-import { suggestMapping } from './csv';
+import { neutralizeCsvFormula, suggestMapping } from './csv';
 import { buildListFilters } from './questionService';
 
 /** 单次导出的题目上限（防止一次 IPC / 一次文件写入长时间阻塞主进程） */
@@ -464,10 +464,12 @@ export function buildExportJson(dtos: readonly QuestionExportDto[]): string {
 const CSV_MAX_OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
 
 function csvEscape(value: string): string {
-  if (/[",\r\n]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`;
+  // S-5：以 = + - @ / Tab / CR 开头的单元格会被 Excel/WPS 当公式执行 —— 先加 ' 中和，再按 RFC 4180 转义。
+  const guarded = neutralizeCsvFormula(value);
+  if (guarded !== value || /[",\r\n]/.test(guarded)) {
+    return `"${guarded.replace(/"/g, '""')}"`;
   }
-  return value;
+  return guarded;
 }
 
 const TRUE_VALUES = new Set(['对', '正确', 'true', 't', '√', '是', 'y', 'yes']);

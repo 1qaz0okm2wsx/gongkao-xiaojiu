@@ -16,6 +16,7 @@ import type { SaveQuestionReq } from '@main/ipc/contract';
 vi.mock('electron', () => ({}));
 
 import { closeDb, getDb } from '@main/db/client';
+import { XINGCE_MODULES } from '@shared/types';
 import { deleteQuestions, saveQuestion } from '@main/services/questionService';
 import { finishSession, saveAnswer, startSession } from '@main/services/sessionService';
 import {
@@ -197,5 +198,81 @@ describe('stats_snapshots 交卷快照（真实 SQLite）', () => {
     }
 
     ctx.raw.prepare("DELETE FROM stats_snapshots WHERE id LIKE 'trend-%'").run();
+  });
+});
+
+describe('F-4 moduleGoalGaps / scoreTrend 时间筛选（days，真实 SQLite）', () => {
+  it('moduleGoalGaps(days) 只统计窗口内作答；缺省统计全量', () => {
+    const ctx = getDb();
+    // 隔离：清掉前面用例留下的作答记录（本用例独占 answer_records 口径）
+    ctx.raw.exec('DELETE FROM answer_records');
+    ctx.raw.exec('DELETE FROM question_latest_outcome');
+    saveStudyGoal(ctx, { targetScore: 75, moduleTargets: { verbal: 0.8 }, examDate: null });
+
+    const q1 = mustSave(saveQuestion(ctx, choiceReq({ stem: 'F4时间窗言语题一' })));
+    const q2 = mustSave(saveQuestion(ctx, choiceReq({ stem: 'F4时间窗言语题二' })));
+    const s = startSession(ctx, { mode: 'sequential', title: 'F4时间窗卷', questionIds: [q1, q2] });
+    // q1 答对、q2 答错
+    saveAnswer(ctx, {
+      sessionId: s.sessionId, questionId: q1, userAnswer: 'A',
+      timeSpentSeconds: 10, markedUncertain: false, markedFavorite: false
+    });
+    saveAnswer(ctx, {
+      sessionId: s.sessionId, questionId: q2, userAnswer: 'B',
+      timeSpentSeconds: 10, markedUncertain: false, markedFavorite: false
+    });
+    // 把 q2 的作答时间改到 10 天前：近 7 天窗口只剩 q1（答对）
+    ctx.raw
+      .prepare('UPDATE answer_records SET answered_at = ? WHERE question_id = ?')
+      .run(Date.now() - 10 * 86_400_000, q2);
+
+    const recent = moduleGoalGaps(ctx, 7).find((g) => g.module === 'verbal');
+    expect(recent?.answered).toBe(1);
+    expect(recent?.myAccuracy).toBeCloseTo(1, 5);
+    expect(recent?.gap).toBeCloseTo(-0.2, 5);
+
+    const all = moduleGoalGaps(ctx).find((g) => g.module === 'verbal');
+    expect(all?.answered).toBe(2);
+    expect(all?.myAccuracy).toBeCloseTo(0.5, 5);
+    expect(all?.gap).toBeCloseTo(0.3, 5);
+
+    deleteQuestions(ctx, [q1, q2]);
+  });
+
+  it('scoreTrend(limit, days) 先按 captured_at 过滤再 LIMIT', () => {
+    const ctx = getDb();
+    ctx.raw.exec('DELETE FROM stats_snapshots');
+    const insert = ctx.raw.prepare(
+      `INSERT INTO stats_snapshots
+         (id, kind, score_estimate, total_answers, total_correct, session_id, session_score, module_vector, captured_at)
+       VALUES (?, 'session_end', 50, 10, 5, NULL, 50, '{}', ?)`
+    );
+    const now = Date.now();
+    const old = now - 10 * 86_400_000;
+    [old - 2, old - 1, old].forEach((t, i) => insert.run(`f4-old-${i}`, t));
+    [now - 3000, now - 2000, now - 1000].forEach((t, i) => insert.run(`f4-new-${i}`, t));
+
+    // 近 7 天：只剩 3 条新快照
+    expect(scoreTrend(ctx, 100, 7).map((p) => p.capturedAt)).toEqual([
+      now - 3000,
+      now - 2000,
+      now - 1000
+    ]);
+    // limit 作用于过滤后的结果：取最近 2 条
+    expect(scoreTrend(ctx, 2, 7).map((p) => p.capturedAt)).toEqual([now - 2000, now - 1000]);
+    // 缺省 days = 全量 6 条
+    expect(scoreTrend(ctx, 100)).toHaveLength(6);
+    ctx.raw.exec('DELETE FROM stats_snapshots');
+  });
+});
+
+describe('F-8 moduleGoalGaps 只为 6 个行测模块输出目标（不再伪造申论目标）', () => {
+  it('返回恰好 XINGCE_MODULES 顺序的 6 行，无 shenlun_* 假数据', () => {
+    const ctx = getDb();
+    const gaps = moduleGoalGaps(ctx);
+    expect(gaps).toHaveLength(6);
+    expect(gaps.map((g) => g.module)).toEqual([...XINGCE_MODULES]);
+    expect(gaps.some((g) => g.module.startsWith('shenlun_'))).toBe(false);
+    expect(gaps.every((g) => g.targetAccuracy > 0)).toBe(true);
   });
 });

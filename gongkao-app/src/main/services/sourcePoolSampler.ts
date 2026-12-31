@@ -159,10 +159,19 @@ export function sampleSourceSegments(
   }
 
   if (picked.length < target) {
-    // 兜底：从随机区间、随机偏移开始扫描，避免避重集合很大时抽不满。
-    const first = Math.floor(rng() * segments.length);
-    for (let k = 0; k < segments.length && picked.length < target; k += 1) {
-      const segment = segments[(first + k) % segments.length] as SourcePoolSegment;
+    // 兜底：避重集合很大导致拒绝重试没凑满时，按权重顺序（Efraimidis–Spirakis 加权无放回抽样）
+    // 遍历区间，而不是均匀随机起点线性扫描 —— 近年的题 / 高权重章节仍优先被抽到（P2-64）。
+    const weightedOrder = segments
+      .map((segment, index) => {
+        const weight = weightOf === undefined ? 1 : Math.max(0, weightOf(segment));
+        const key = weight <= 0 ? 0 : Math.pow(Math.max(rng(), Number.MIN_VALUE), 1 / weight);
+        return { segment, key, index };
+      })
+      .filter((item) => item.key > 0)
+      .sort((a, b) => b.key - a.key || a.index - b.index)
+      .map((item) => item.segment);
+    for (const segment of weightedOrder) {
+      if (picked.length >= target) break;
       const offsetStart = Math.floor(rng() * segment.count);
       for (let o = 0; o < segment.count && picked.length < target; o += 1) {
         materialize(segment, (offsetStart + o) % segment.count);

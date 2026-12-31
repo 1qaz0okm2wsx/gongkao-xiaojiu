@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check } from 'lucide-react';
 import { invoke } from '@renderer/lib/ipc';
+import { useFocusTrap } from '@renderer/lib/focusTrap';
 import { confirmDialog } from '@renderer/components/common/confirm';
 import { EXAM_MODULE_LABELS } from '@shared/types';
 
@@ -30,6 +31,8 @@ export function QuickPracticeDialog({
   onClose: () => void;
 }): JSX.Element | null {
   const navigate = useNavigate();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(open, dialogRef);
   const [total, setTotal] = useState(15);
   // 快速练习一次只练一个模块（与粉笔「选择模块 → 直接开练」一致）
   const [module, setModule] = useState<string>('judgment');
@@ -111,6 +114,8 @@ export function QuickPracticeDialog({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label="快速练习设置"

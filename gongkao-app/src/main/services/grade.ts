@@ -79,21 +79,23 @@ export function gradeAnswer(
     case 'multiple_choice': {
       if (userAnswer === null || userAnswer === undefined) return false;
       const rawUser = Array.isArray(userAnswer) ? [...userAnswer] : [String(userAnswer)];
+      // P2-7：作答与答案都去重，['A','A','B'] 不再变成永远答不对
+      const dedupe = (items: string[]): string[] => [...new Set(items)].sort();
       // 兼容历史脏数据：多选题答案曾被存成字符串（"AB" / "A,B"）。
       // 新导入已在 DTO 层拦截，但旧库可能仍有；这里统一拆成字母数组再逐项比较。
       const rawCorrect = Array.isArray(correctAnswer) ? correctAnswer : [correctAnswer];
-      const correct = rawCorrect
-        .flatMap((item) => {
+      const correct = dedupe(
+        rawCorrect.flatMap((item) => {
           const text = String(item).trim().toUpperCase();
           return /^[A-H]+$/.test(text) ? [...text] : text.split(/[,，、\s]+/).filter(Boolean);
         })
-        .sort();
-      const user = rawUser
-        .flatMap((item) => {
+      );
+      const user = dedupe(
+        rawUser.flatMap((item) => {
           const text = item.trim().toUpperCase();
           return /^[A-H]+$/.test(text) ? [...text] : text.split(/[,，、\s]+/).filter(Boolean);
         })
-        .sort();
+      );
       if (correct.length !== user.length) return false;
       return correct.every((letter, i) => letter === user[i]);
     }
@@ -102,7 +104,8 @@ export function gradeAnswer(
       const user = normalizeTrueFalse(userAnswer, options);
       const correctRaw = Array.isArray(correctAnswer) ? (correctAnswer[0] ?? '') : correctAnswer;
       const correct = normalizeTrueFalse(correctRaw, options);
-      if (user === null || correct === null) return false;
+      // P2-6：作答或标准答案无法归一化为对/错时返回 null（未判分），不能误判为错
+      if (user === null || correct === null) return null;
       return user === correct;
     }
     case 'fill_blank': {
@@ -126,5 +129,6 @@ export function gradeAnswer(
 /** 规范化选择题答案为排序字母数组（写库前统一形态） */
 export function normalizeChoiceAnswer(answer: string | string[]): string[] {
   const list = Array.isArray(answer) ? answer : [answer];
-  return list.map((s) => s.trim().toUpperCase()).sort();
+  // P2-7：去重后再排序（与 questionExport 的去重口径一致），避免重复字母让答案永远匹配失败
+  return [...new Set(list.map((s) => s.trim().toUpperCase()).filter((s) => s !== ''))].sort();
 }

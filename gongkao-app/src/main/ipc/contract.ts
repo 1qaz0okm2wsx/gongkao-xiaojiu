@@ -71,7 +71,9 @@ import type {
   StudyGoal,
   SubModuleHeatRow,
   SubModuleCatalogRow,
-  Tag
+  Tag,
+  TagHeatRow,
+  UserDataConflictStatus
 } from '@shared/types';
 
 /* ============================== 请求类型 ============================== */
@@ -183,8 +185,6 @@ export interface SessionStartReq {
   questionIds: string[];
   durationSeconds?: number | undefined;
   paperConfig?: ComposeConfig | undefined;
-  /** 背题模式：旧数据兼容；新流程统一按做题处理 */
-  studyMode?: boolean | undefined;
   /** 判分模式：真题卷 deferred = 交卷后统一判分；缺省 immediate */
   gradingMode?: 'immediate' | 'deferred' | undefined;
   /** 集合开练来源（错题/收藏/笔记） */
@@ -215,6 +215,11 @@ export interface NotesListReq extends PageReq {
     targetType?: NoteTargetType | undefined;
     questionId?: string | undefined;
     keyword?: string | undefined;
+    /** F-15：按题目模块筛选（只匹配挂在 question 上的笔记） */
+    module?: ExamModule | undefined;
+    /** F-15：按笔记最近更新时间（updated_at）筛选 */
+    sinceMs?: number | undefined;
+    untilMs?: number | undefined;
   };
 }
 
@@ -307,7 +312,7 @@ export interface GenerateDrillReq {
 /* ============================== 事件契约（主 -> 渲染） ============================== */
 
 export interface AppDataReadyPayload {
-  action: 'none' | 'imported' | 'exported' | 'failed' | 'conflict';
+  action: 'none' | 'imported' | 'failed' | 'conflict';
   detail?: string | undefined;
 }
 
@@ -393,7 +398,6 @@ export interface IpcContract {
   'paper:composeAndStart': {
     req: ComposeConfig & {
       durationSeconds?: number | undefined;
-      studyMode?: boolean | undefined;
       gradingMode?: 'immediate' | 'deferred' | undefined;
     };
     /** warnings：题量不足/避重/软上限等组卷警告，开卷前由界面展示 */
@@ -408,7 +412,6 @@ export interface IpcContract {
     req: {
       paperId?: string | undefined;
       source?: string | undefined;
-      studyMode?: boolean | undefined;
       durationSeconds?: number | undefined;
     };
     res: { sessionId: string };
@@ -431,6 +434,8 @@ export interface IpcContract {
     req: { paperIds: number[] };
     res: SourceImportResult;
   };
+  /** 取消正在进行的源卷导入（当前套完成后停止，已导入的保留） */
+  'source:cancelImport': { req: Record<string, never>; res: OkRes };
   /** 回源校验/修复：默认扫描全库异常字段并修复，可限定某题 */
   'source:audit': {
     req: { questionId?: string | undefined; repair?: boolean | undefined };
@@ -440,7 +445,7 @@ export interface IpcContract {
   /* 分析 */
   'analytics:moduleSummary': { req: { days?: number | undefined }; res: { summaries: ModuleSummary[] } };
   'analytics:errorDistribution': { req: { days?: number | undefined; scope?: ErrorDistScope | undefined }; res: { items: ErrorDistributionItem[] } };
-  'analytics:subModuleHeatmap': { req: { days?: number | undefined }; res: { rows: SubModuleHeatRow[] } };
+  'analytics:subModuleHeatmap': { req: { days?: number | undefined }; res: { rows: SubModuleHeatRow[]; tagRows: TagHeatRow[] } };
   'analytics:subModuleCatalog': { req: Record<string, never>; res: { rows: SubModuleCatalogRow[] } };
   /** 错题 / 收藏 / 笔记按知识点计数（对标粉笔「我的错题」知识树；支持时间筛选与订正开关） */
   /** 错题训练答对后的逐题保留/移出决定；state=null 清除覆盖。 */
@@ -471,8 +476,6 @@ export interface IpcContract {
       wrongAutoRemove?: boolean | undefined;
       /** 出题顺序（错题本「题目排序方式」） */
       order?: ScopeOrder | undefined;
-      /** 背题模式：只浏览题目与答案，不判分、不写作答记录 */
-      studyMode?: boolean | undefined;
     };
     res: { sessionId: string };
   };
@@ -487,10 +490,10 @@ export interface IpcContract {
   };
   'analytics:radar': { req: { days?: number | undefined }; res: { dimensions: Array<{ label: string; value: number }> } };
   'analytics:overview': { req: Record<string, never>; res: { stats: OverviewStats } };
-  /** 我的 vs 目标 达成分析（粉笔用户报告页右侧知识树数据源） */
-  'analytics:moduleGaps': { req: Record<string, never>; res: { rows: ModuleGoalGap[] } };
-  /** 预测分趋势（stats_snapshots 时间序列） */
-  'analytics:scoreTrend': { req: { limit?: number | undefined }; res: { points: ScoreTrendPoint[] } };
+  /** 我的 vs 目标 达成分析（粉笔用户报告页右侧知识树数据源）；只含 6 个行测模块；days 作用于 answered_at */
+  'analytics:moduleGaps': { req: { days?: number | undefined }; res: { rows: ModuleGoalGap[] } };
+  /** 预测分趋势（stats_snapshots 时间序列）；days = 最近 N 天内交卷的场次（按 captured_at） */
+  'analytics:scoreTrend': { req: { limit?: number | undefined; days?: number | undefined }; res: { points: ScoreTrendPoint[] } };
 
   /* 学习目标 */
   'goals:get': { req: Record<string, never>; res: { goal: StudyGoal } };
@@ -522,6 +525,8 @@ export interface IpcContract {
   'ai:getConfig': { req: Record<string, never>; res: { config: AiConfigView } };
   'ai:setConfig': { req: SaveAiConfigReq; res: OkRes };
   'ai:diagnose': { req: { days?: number | undefined }; res: AiDiagnoseRes };
+  /** F-17：取消所有在途 AI 请求（在途请求以「已取消 AI 请求」优雅降级，不重试） */
+  'ai:cancel': { req: Record<string, never>; res: OkRes };
   'ai:explainQuestion': {
     req: {
       questionId: string;
@@ -540,7 +545,7 @@ export interface IpcContract {
   'drill:get': { req: { id: string }; res: { drill: SpecialDrill; questions: QuestionSummary[] } };
   'drill:updateStatus': { req: { id: string; status: SpecialDrill['status'] }; res: OkRes };
   'drill:delete': { req: { id: string }; res: OkRes };
-  'drill:start': { req: { id: string; studyMode?: boolean | undefined }; res: { sessionId: string } };
+  'drill:start': { req: { id: string }; res: { sessionId: string } };
 
   /* 笔记 */
   'notes:list': { req: NotesListReq; res: PageRes<NoteSummary> };
@@ -568,6 +573,19 @@ export interface IpcContract {
   'db:backup': { req: Record<string, never>; res: { savedPath: string | null } };
   /** 从备份恢复：restored=false 表示用户在打开对话框时取消（正常返回，不是错误） */
   'db:restore': { req: Record<string, never>; res: { restored: boolean; dbPath: string | null } };
+  /**
+   * S-6：恢复备份 / 内容包隔离重建后的「冲突待确认」状态。
+   * 存在冲突期间所有自动导出被拒绝，必须由用户显式选择以桌面 JSON 或当前数据库为准。
+   */
+  'userdata:conflictStatus': { req: Record<string, never>; res: UserDataConflictStatus };
+  'userdata:resolveConflict': {
+    req: { choice: 'json' | 'db'; confirmOverwriteUserData?: boolean | undefined };
+    res: {
+      ok: true;
+      imported?: { sessions: number; answers: number; notes: number; flags: number } | undefined;
+      exported?: { counts: Record<string, number> } | undefined;
+    };
+  };
   'app:openDataDir': { req: Record<string, never>; res: OkRes };
   'dialog:openFile': { req: OpenFileReq; res: OpenFileRes };
   'app:info': { req: Record<string, never>; res: { info: AppInfo } };

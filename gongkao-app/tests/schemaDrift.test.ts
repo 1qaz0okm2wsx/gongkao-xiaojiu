@@ -21,6 +21,7 @@ import {
   dataMeta,
   essayDrafts,
   importBatches,
+  moduleDailyStats,
   notes,
   paperQuestions,
   papers,
@@ -83,7 +84,8 @@ describe('运行期 DDL 与 schema.ts 一致', () => {
       statsSnapshots,
       questionLatestFlags,
       questionLatestOutcome,
-      wrongBookOverrides
+      wrongBookOverrides,
+      moduleDailyStats
     ].map((table) => getTableName(table));
 
     expect(runtime).toEqual([...schemaTables].sort());

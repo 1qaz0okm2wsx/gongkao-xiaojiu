@@ -14,9 +14,25 @@ const QUESTION_HREF_RE = /^gongkao-question:\/\/(.+)$/;
 
 /**
  * 本地离线题库的图片以 base64 data URI 内嵌。默认 urlTransform 会丢弃 data:，
- * 这里仅对 <img src> 放行常见位图格式，不放行 SVG 或任意 data: 链接。
+ * 这里仅对 <img src> 放行常见位图格式（含 BMP：部分源站 .bmp 以 image/jpeg 返回，
+ * 导入端已按字节改标 image/bmp），不放行 SVG 或任意 data: 链接。
  */
-const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/]+=*$/i;
+export const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif|bmp);base64,[a-z0-9+/]+=*$/i;
+
+export function isSafeImageDataUrl(url: string): boolean {
+  return SAFE_IMAGE_DATA_URL_RE.test(url);
+}
+
+/**
+ * 兼容旧数据库里的错标 BMP：旧版导入把 BMP 字节写成了 image/jpeg 的 data URI
+ * （base64 以 Qk 开头，即 'BM' 魔数），浏览器按 JPEG 解码会失败。
+ * 渲染前把这类前缀改回 image/bmp，让历史数据无需重导也能显示。
+ */
+const MISLABELED_BMP_DATA_URL_RE = /data:image\/(?:jpeg|png|webp|gif);base64,(?=Qk[0-3])/gi;
+
+export function normalizeLegacyImageDataUrls(content: string): string {
+  return content.replace(MISLABELED_BMP_DATA_URL_RE, 'data:image/bmp;base64,');
+}
 
 /** 导出供单测：自定义题目协议必须原样保留，其它 URL 交给默认安全过滤。 */
 export function questionLinkUrlTransform(url: string): string {
@@ -25,7 +41,7 @@ export function questionLinkUrlTransform(url: string): string {
 }
 
 const urlTransform: UrlTransform = (url, key, node) => {
-  if (key === 'src' && node.tagName === 'img' && SAFE_IMAGE_DATA_URL_RE.test(url)) {
+  if (key === 'src' && node.tagName === 'img' && isSafeImageDataUrl(url)) {
     return url;
   }
   // 笔记内题目链接是本地自定义协议；react-markdown 默认只放行 http/https/mailto 等，
@@ -51,7 +67,7 @@ function rawImgTagsToMarkdown(content: string): string {
     const srcMatch = IMG_SRC_RE.exec(tag);
     const src = (srcMatch?.[1] ?? srcMatch?.[2] ?? srcMatch?.[3] ?? '').trim();
     if (src === '') return '';
-    const isSafeData = SAFE_IMAGE_DATA_URL_RE.test(src);
+    const isSafeData = isSafeImageDataUrl(src);
     const isRemote = /^https?:\/\//i.test(src);
     if (!isSafeData && !isRemote) return '';
     const altMatch = IMG_ALT_RE.exec(tag);
@@ -70,7 +86,7 @@ export const MarkdownView = memo(function MarkdownView({
   /** [[question:id]] 链接点击回调（传题目 id）；不传时链接渲染为不可点的标签 */
   onQuestionLink?: (questionId: string) => void;
 }): JSX.Element {
-  const prepared = rawImgTagsToMarkdown(content).replace(
+  const prepared = normalizeLegacyImageDataUrls(rawImgTagsToMarkdown(content)).replace(
     QUESTION_LINK_RE,
     '[查看题目](gongkao-question://$1)'
   );

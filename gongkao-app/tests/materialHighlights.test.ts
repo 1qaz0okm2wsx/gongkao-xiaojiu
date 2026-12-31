@@ -144,7 +144,7 @@ describe('材料高亮的题组归一化（真实 SQLite）', () => {
 });
 
 describe('材料高亮：旧键兼容与迁移（真实 SQLite）', () => {
-  it('题组题存在旧的按 questionId 高亮时，读取会回退并迁移到 group 键', () => {
+  it('题组题存在旧的按 questionId 高亮时，读取只读回退；下一次写入时迁移到 group 键', () => {
     const ctx = getDb();
     const gid = 'mat-group-legacy';
     const q = mustSave(saveQuestion(ctx, req('旧键高亮迁移题', gid, '共享材料')));
@@ -155,12 +155,23 @@ describe('材料高亮：旧键兼容与迁移（真实 SQLite）', () => {
       .prepare('INSERT INTO app_kv (key, value, updated_at) VALUES (?, ?, ?)')
       .run(legacyKey, JSON.stringify({ highlights: ranges }), Date.now());
 
-    // 读取旧键：返回内容，并迁移到 group 键、删除旧键
+    // P2-61：getHighlights 是纯 getter —— 读旧键返回内容，但不写库/不删旧键
     expect(getHighlights(ctx, q)).toEqual(ranges);
     const legacyLeft = ctx.raw
       .prepare('SELECT COUNT(*) AS c FROM app_kv WHERE key = ?')
       .get(legacyKey) as { c: number };
-    expect(legacyLeft.c).toBe(0);
+    expect(legacyLeft.c).toBe(1);
+    const beforeWrite = ctx.raw
+      .prepare('SELECT COUNT(*) AS c FROM app_kv WHERE key = ?')
+      .get(groupKey) as { c: number };
+    expect(beforeWrite.c).toBe(0);
+
+    // 下一次保存高亮时迁移到 group 键并清理旧键
+    saveHighlights(ctx, q, ranges);
+    const legacyAfter = ctx.raw
+      .prepare('SELECT COUNT(*) AS c FROM app_kv WHERE key = ?')
+      .get(legacyKey) as { c: number };
+    expect(legacyAfter.c).toBe(0);
     const migrated = ctx.raw
       .prepare('SELECT value FROM app_kv WHERE key = ?')
       .get(groupKey) as { value: string } | undefined;
@@ -171,5 +182,19 @@ describe('材料高亮：旧键兼容与迁移（真实 SQLite）', () => {
     expect(
       (ctx.raw.prepare('SELECT COUNT(*) AS c FROM app_kv WHERE key = ?').get(groupKey) as { c: number }).c
     ).toBe(0);
+  });
+
+  it('P2-61：材料内容变化后旧高亮偏移失效（返回空，不再错位显示）', () => {
+    const ctx = getDb();
+    const q = mustSave(saveQuestion(ctx, req('材料变化高亮题', null, '原始材料内容')));
+    saveHighlights(ctx, q, [{ paragraphIndex: 0, start: 0, end: 4 }]);
+    expect(getHighlights(ctx, q)).toHaveLength(1);
+
+    // 模拟材料被编辑（题目更新）
+    ctx.raw.prepare('UPDATE questions SET material = ? WHERE id = ?').run('修改后的另一份材料', q);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(getHighlights(ctx, q)).toEqual([]);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

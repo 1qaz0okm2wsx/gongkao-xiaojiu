@@ -50,7 +50,20 @@ function estimateRowsBytes(rows: readonly QuestionImportDto[]): number {
   let bytes = 0;
   for (const row of rows) {
     bytes += 256; // 对象/数组头等固定开销的粗估
-    const fields = [row.stem, row.explanation, row.material, row.source, row.subModule];
+    // P2-40：漏算过的字段全部计入（UTF-16 ×2）
+    const fields = [
+      row.stem,
+      row.explanation,
+      row.material,
+      row.source,
+      row.subModule,
+      row.groupId,
+      row.paperKey,
+      row.fingerprintKey,
+      row.dedupeKey,
+      row.region,
+      row.externalId
+    ];
     for (const value of fields) {
       if (typeof value === 'string') bytes += value.length * 2;
     }
@@ -78,7 +91,7 @@ function evictExpired(): void {
   const now = Date.now();
   for (const [token, staged] of store) {
     if (now - staged.createdAt > STAGE_TTL_MS) {
-      totalBytes -= staged.bytes;
+      totalBytes = Math.max(0, totalBytes - staged.bytes);
       store.delete(token);
     }
   }
@@ -94,7 +107,7 @@ function evictExpired(): void {
     }
     if (oldestToken === null) break;
     const removed = store.get(oldestToken);
-    if (removed !== undefined) totalBytes -= removed.bytes;
+    if (removed !== undefined) totalBytes = Math.max(0, totalBytes - removed.bytes);
     store.delete(oldestToken);
   }
 }
@@ -104,7 +117,23 @@ const cleanupTimer = setInterval(evictExpired, 60_000);
 cleanupTimer.unref?.();
 
 function insertStaged(token: string, staged: StagedImport): void {
-  totalBytes += staged.bytes;
+  // P2-63：插入前按「已有 + 本次」的预算淘汰，避免插入后总量超过 MAX_STAGE_BYTES / 容量上限
+  evictExpired();
+  while (store.size > 0 && (store.size >= MAX_STAGED || totalBytes + staged.bytes > MAX_STAGE_BYTES)) {
+    let oldestToken: string | null = null;
+    let oldestAt = Number.POSITIVE_INFINITY;
+    for (const [key, item] of store) {
+      if (item.createdAt < oldestAt) {
+        oldestAt = item.createdAt;
+        oldestToken = key;
+      }
+    }
+    if (oldestToken === null) break;
+    const removed = store.get(oldestToken);
+    if (removed !== undefined) totalBytes = Math.max(0, totalBytes - removed.bytes);
+    store.delete(oldestToken);
+  }
+  totalBytes = Math.max(0, totalBytes) + staged.bytes;
   store.set(token, staged);
 }
 
@@ -148,7 +177,7 @@ function liveStaged(token: string): StagedImport | null {
   const staged = store.get(token);
   if (staged === undefined) return null;
   if (Date.now() - staged.createdAt > STAGE_TTL_MS) {
-    totalBytes -= staged.bytes;
+    totalBytes = Math.max(0, totalBytes - staged.bytes);
     store.delete(token);
     return null;
   }
@@ -161,7 +190,7 @@ export function takeStagedJson(
 ): { rows: QuestionImportDto[]; parseErrors: ImportRowError[] } | null {
   const staged = liveStaged(token);
   if (staged === null || staged.kind !== 'json') return null;
-  totalBytes -= staged.bytes;
+  totalBytes = Math.max(0, totalBytes - staged.bytes);
   store.delete(token);
   return { rows: staged.rows, parseErrors: staged.parseErrors };
 }
@@ -170,7 +199,7 @@ export function takeStagedJson(
 export function takeStagedCsv(token: string): string | null {
   const staged = liveStaged(token);
   if (staged === null || staged.kind !== 'csv') return null;
-  totalBytes -= staged.bytes;
+  totalBytes = Math.max(0, totalBytes - staged.bytes);
   store.delete(token);
   return staged.content;
 }

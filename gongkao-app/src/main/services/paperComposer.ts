@@ -20,6 +20,7 @@ import type {
 } from '@shared/types';
 import { PAPER_MODULE_ORDER } from '@shared/types';
 import { mulberry32, seededShuffle, weightedShuffle, type Rng } from './random';
+import { broadSubModule } from './subModuleMap';
 
 /** 组卷引擎眼中的题目（题目池条目，由 handler 从数据库投影） */
 export interface ComposerQuestion {
@@ -120,6 +121,7 @@ function distributeMeta(picked: readonly ComposerQuestion[]): Pick<
 function composeModuleBalance(
   pool: readonly ComposerQuestion[],
   moduleCounts: Record<string, number>,
+  subModuleCounts: Record<string, Record<string, number>> | undefined,
   rng: Rng,
   warnings: string[]
 ): ComposerQuestion[] {
@@ -140,8 +142,63 @@ function composeModuleBalance(
       warnings.push(`模块 ${module} 题量不足：需要 ${count} 题，仅能提供 ${modulePool.length} 题`);
     }
 
-    // 按 sub_module 分组，轮转抽取以尽量均匀；同一 sub_module 不超过该模块题量的 40%
+    // F-5：显式配置了模块内子模块目标时，与源 JSON 组卷路径（selectSourceBySubModules）同口径：
+    // 先按目标逐个子模块抽（精确名或宽口径映射命中），不足部分再用模块级抽题补齐并给出 warning。
     const target = Math.min(count, modulePool.length);
+    const subTargets = subModuleCounts?.[module];
+    const subTargetEntries = Object.entries(subTargets ?? {})
+      .map(([name, value]) => [name, Math.floor(Number(value))] as const)
+      .filter(([, want]) => Number.isFinite(want) && want > 0);
+    if (subTargetEntries.length > 0) {
+      const usedInModule = new Set<string>();
+      const takenInModule = (): number => picked.filter((q) => q.module === module).length;
+      for (const [name, want] of subTargetEntries) {
+        if (takenInModule() >= target) break;
+        const subPool = seededShuffle(
+          modulePool.filter((q) => {
+            if (usedInModule.has(q.id)) return false;
+            return (
+              q.subModule === name || broadSubModule(module as ExamModule, q.subModule) === name
+            );
+          }),
+          rng
+        );
+        const need = Math.min(want, target - takenInModule(), subPool.length);
+        let got = 0;
+        for (const q of subPool) {
+          if (got >= need) break;
+          if (usedInModule.has(q.id)) continue;
+          usedInModule.add(q.id);
+          picked.push(q);
+          got += 1;
+        }
+        if (got < want) {
+          warnings.push(
+            `模块 ${module} 的子模块「${name}」题量不足：需要 ${want} 题，仅能提供 ${got} 题`
+          );
+        }
+      }
+      const missing = target - takenInModule();
+      if (missing > 0) {
+        const rest = seededShuffle(
+          modulePool.filter((q) => !usedInModule.has(q.id)),
+          rng
+        );
+        const fill = Math.min(missing, rest.length);
+        for (let i = 0; i < fill; i += 1) {
+          const q = rest[i];
+          if (q !== undefined) picked.push(q);
+        }
+        if (fill > 0) {
+          warnings.push(
+            `部分子模块题目不足，已用模块级抽题补齐 ${fill} 题；${module} 的子模块分布可能偏离目标`
+          );
+        }
+      }
+      continue;
+    }
+
+    // 未配置子模块目标：按 sub_module 分组，轮转抽取以尽量均匀；同一 sub_module 不超过该模块题量的 40%
     const cap = Math.max(1, Math.ceil(target * MAX_SUB_MODULE_RATIO));
     const groups = new Map<string, ComposerQuestion[]>();
     for (const q of modulePool) {
@@ -585,7 +642,13 @@ export function composePaper(input: ComposeInput): ComposeResult {
   let picked: ComposerQuestion[] = [];
   switch (input.config.mode) {
     case 'module_balance':
-      picked = composeModuleBalance(usablePool, input.config.moduleCounts, rng, warnings);
+      picked = composeModuleBalance(
+        usablePool,
+        input.config.moduleCounts,
+        input.config.subModuleCounts,
+        rng,
+        warnings
+      );
       break;
     case 'difficulty_gradient':
       picked = composeDifficultyGradient(

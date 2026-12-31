@@ -2,8 +2,9 @@
  * routes/QuestionEditor.tsx — 题目新建/编辑表单（提示词 3）。
  * Markdown + LaTeX 预览；选项动态增删；保存前完整性校验由后端与前端双重把关。
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@renderer/lib/ipc';
+import { useFocusTrap } from '@renderer/lib/focusTrap';
 import {
   DIFFICULTY_LABELS,
   EXAM_MODULE_LABELS,
@@ -103,6 +104,12 @@ export function QuestionEditor({
   const [showPreview, setShowPreview] = useState(true);
   const [taxonomy, setTaxonomy] = useState<TaxonomyEntryView[]>([]);
   const [tagOptions, setTagOptions] = useState<Tag[]>([]);
+  // F-1：tag:create 原先无渲染层调用 —— 在此提供「新建标签」入口（先建标签再选中，避免同义标签碎片化）
+  const [newTagName, setNewTagName] = useState('');
+  const [tagBusy, setTagBusy] = useState(false);
+  const [tagError, setTagError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(true, dialogRef);
 
   const isChoice = form.type === 'single_choice' || form.type === 'multiple_choice';
 
@@ -154,6 +161,24 @@ export function QuestionEditor({
       ? currentTags.filter((t) => t !== name)
       : [...currentTags, name];
     patch({ tags: next.join('、') });
+  };
+
+  const createTagNow = async (): Promise<void> => {
+    const name = newTagName.trim();
+    if (name === '' || tagBusy) return;
+    setTagBusy(true);
+    setTagError(null);
+    try {
+      const res = await invoke('tag:create', { name, category: 'custom' });
+      const tag = res.tag;
+      setTagOptions((prev) => (prev.some((t) => t.id === tag.id) ? prev : [...prev, tag]));
+      if (!currentTags.includes(tag.name)) patch({ tags: [...currentTags, tag.name].join('、') });
+      setNewTagName('');
+    } catch (e) {
+      setTagError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setTagBusy(false);
+    }
   };
 
   const addOption = (): void => {
@@ -282,6 +307,10 @@ export function QuestionEditor({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={requestClose}>
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={initial === null ? '新建题目' : '编辑题目'}
         className="card flex max-h-[92vh] w-[860px] max-w-full flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
@@ -518,6 +547,30 @@ export function QuestionEditor({
                 })}
               </div>
             )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                className="input h-8 w-44 px-2 py-1 text-xs"
+                placeholder="新建标签名称（最多 50 字）"
+                maxLength={50}
+                value={newTagName}
+                onChange={(e) => setNewTagName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void createTagNow();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn-outline px-2 py-1 text-xs"
+                disabled={tagBusy || newTagName.trim() === ''}
+                onClick={() => void createTagNow()}
+              >
+                {tagBusy ? '创建中…' : '新建标签'}
+              </button>
+              {tagError !== null && <span className="text-xs text-red-500">{tagError}</span>}
+            </div>
           </div>
 
           {/* 预览列 */}

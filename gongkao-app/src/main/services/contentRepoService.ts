@@ -28,7 +28,12 @@ import type {
   ContentRepoConfigView,
   SaveContentRepoConfigReq
 } from '@shared/types';
-import { isContentCancelRequested } from '@main/services/contentPackService';
+import { isContentCancelRequested, isValidContentPackId } from '@main/services/contentPackService';
+import {
+  DEFAULT_CONTENT_PACK_LIMITS,
+  formatMb,
+  type ContentPackLimits
+} from '@main/services/contentPackLimits';
 
 const GITHUB_API_BASE = 'https://api.github.com';
 const GITHUB_API_VERSION = '2022-11-28';
@@ -59,6 +64,8 @@ export interface DownloadedRepoPack {
 export interface DownloadRepoPackOptions {
   onProgress?: ((progress: ContentProgress) => void) | undefined;
   shouldCancel?: (() => boolean) | undefined;
+  /** S-10：覆盖内容包下载的规模上限（测试注入更小上限用） */
+  limits?: Partial<ContentPackLimits> | undefined;
 }
 
 interface ContentRepoConfigStore {
@@ -102,10 +109,10 @@ export class ContentNetworkError extends Error {
   }
 }
 
-/** manifest 或分片校验失败 */
+/** manifest 或分片校验失败（可带更具体的中文原因，如超过规模上限） */
 export class ContentPackValidationError extends Error {
-  constructor() {
-    super(INVALID_PACK_MESSAGE);
+  constructor(message: string = INVALID_PACK_MESSAGE) {
+    super(message);
     this.name = 'ContentPackValidationError';
   }
 }
@@ -408,7 +415,8 @@ function contentsUrl(repo: string, repoPath: string, fileName: string, branch: s
 async function requestRaw(
   url: string,
   token: string,
-  options: DownloadRepoPackOptions
+  options: DownloadRepoPackOptions,
+  maxBytes: number
 ): Promise<Buffer> {
   let lastError: unknown = null;
 
@@ -451,11 +459,42 @@ async function requestRaw(
       if (!response.ok) throw new HttpStatusError(response.status);
 
       if (isCancelled(options)) throw new ContentCancelledError();
-      return Buffer.from(await response.arrayBuffer());
+      // S-10：下载不设上限的话，一个超大文件会把主进程内存打满 —— 先看 Content-Length，
+      // 再无 Content-Length 时按流式累计字节数，超限立即取消读取并拒绝。
+      const declaredHeader = response.headers.get('content-length');
+      const declared = declaredHeader === null ? Number.NaN : Number(declaredHeader);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        throw new ContentPackValidationError(
+          `内容包文件过大（${formatMb(declared)} > ${formatMb(maxBytes)} 上限），已拒绝下载`
+        );
+      }
+      if (response.body === null) return Buffer.alloc(0);
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value === undefined) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          try {
+            await reader.cancel();
+          } catch {
+            // 取消流的失败不影响「过大」结论
+          }
+          throw new ContentPackValidationError(
+            `内容包文件过大（超过 ${formatMb(maxBytes)} 上限），已拒绝下载`
+          );
+        }
+        chunks.push(value);
+      }
+      return Buffer.concat(chunks, total);
     } catch (error) {
       if (error instanceof ContentCancelledError) throw error;
       if (cancelled || isCancelled(options)) throw new ContentCancelledError();
       if (error instanceof ContentRepoAccessError) throw error;
+      if (error instanceof ContentPackValidationError) throw error;
       lastError = timedOut ? new ContentNetworkError() : error;
       // 继续下一轮重试（最多 1 次）
     } finally {
@@ -484,7 +523,15 @@ function isSafeShardFileName(file: string): boolean {
   return !path.isAbsolute(file);
 }
 
-function parseManifest(buffer: Buffer): ContentPackManifest {
+function parseManifest(
+  buffer: Buffer,
+  limits: ContentPackLimits = DEFAULT_CONTENT_PACK_LIMITS
+): ContentPackManifest {
+  if (buffer.length > limits.maxManifestBytes) {
+    throw new ContentPackValidationError(
+      `内容包 manifest 过大（超过 ${formatMb(limits.maxManifestBytes)} 上限）`
+    );
+  }
   let raw: unknown;
   try {
     raw = parseJsonText(buffer.toString('utf-8'));
@@ -499,10 +546,20 @@ function parseManifest(buffer: Buffer): ContentPackManifest {
   if (typeof packId !== 'string' || packId.trim().length === 0) {
     throw new ContentPackValidationError();
   }
+  // S-3：packId 会被拼进落盘路径（content-assets/<packId>/…），下载阶段就拒绝穿越型 packId。
+  if (!isValidContentPackId(packId)) {
+    throw new ContentPackValidationError();
+  }
 
   const shardsRaw = raw['shards'];
   if (!Array.isArray(shardsRaw) || shardsRaw.length === 0) {
     throw new ContentPackValidationError();
+  }
+  // S-10：分片数量 / 单分片题量上限
+  if (shardsRaw.length > limits.maxShards) {
+    throw new ContentPackValidationError(
+      `内容包分片数量过多（${shardsRaw.length} > ${limits.maxShards} 上限）`
+    );
   }
 
   const shards: ContentPackShard[] = [];
@@ -515,8 +572,13 @@ function parseManifest(buffer: Buffer): ContentPackManifest {
     if (typeof file !== 'string' || !isSafeShardFileName(file)) {
       throw new ContentPackValidationError();
     }
-    if (typeof count !== 'number' || !Number.isInteger(count) || count < 0) {
+    if (typeof count !== 'number' || !Number.isInteger(count) || count <= 0) {
       throw new ContentPackValidationError();
+    }
+    if (count > limits.maxShardQuestions) {
+      throw new ContentPackValidationError(
+        `内容包分片 ${file} 的 count 过大（${count} > ${limits.maxShardQuestions} 上限）`
+      );
     }
     if (typeof sha256 !== 'string' || !/^[a-fA-F0-9]{64}$/.test(sha256)) {
       throw new ContentPackValidationError();
@@ -531,6 +593,28 @@ function parseManifest(buffer: Buffer): ContentPackManifest {
   const createdAt = raw['createdAt'];
   const questionCount = raw['questionCount'];
   const summedCount = shards.reduce((sum, shard) => sum + shard.count, 0);
+  // S-10：题量上限 + questionCount 必须与分片合计一致（旧实现不一致也放行）
+  if (summedCount > limits.maxQuestions) {
+    throw new ContentPackValidationError(
+      `内容包题量过大（${summedCount} > ${limits.maxQuestions} 上限）`
+    );
+  }
+  if (
+    typeof questionCount === 'number' &&
+    Number.isInteger(questionCount) &&
+    questionCount >= 0
+  ) {
+    if (questionCount > limits.maxQuestions) {
+      throw new ContentPackValidationError(
+        `内容包题量过大（${questionCount} > ${limits.maxQuestions} 上限）`
+      );
+    }
+    if (questionCount !== summedCount) {
+      throw new ContentPackValidationError(
+        `内容包题量不一致：questionCount=${questionCount}，分片合计=${summedCount}`
+      );
+    }
+  }
 
   return {
     format: 'gongkao-content-pack',
@@ -566,6 +650,7 @@ export async function downloadRepoPack(
   const repoPath = normalizeRepoPath(store.path);
   const branch = normalizeBranch(store.branch);
   const token = decryptToken(store.tokenEnc);
+  const limits: ContentPackLimits = { ...DEFAULT_CONTENT_PACK_LIMITS, ...(options.limits ?? {}) };
 
   const cacheRoot = path.join(app.getPath('userData'), 'content-cache');
   mkdirSync(cacheRoot, { recursive: true });
@@ -589,9 +674,10 @@ export async function downloadRepoPack(
     const manifestBuffer = await requestRaw(
       contentsUrl(repo, repoPath, 'manifest.json', branch),
       token,
-      options
+      options,
+      limits.maxManifestBytes
     );
-    const manifest = parseManifest(manifestBuffer);
+    const manifest = parseManifest(manifestBuffer, limits);
     writeFileSync(path.join(packDir, 'manifest.json'), manifestBuffer);
 
     // 原卷 PDF 也在仓库里（manifest.papers[].pdfFile，形如 pdf/xxx.pdf）。
@@ -612,6 +698,11 @@ export async function downloadRepoPack(
           .map((file) => file.replace(/\\/g, '/'))
       )
     ];
+    if (pdfFiles.length > limits.maxPapers) {
+      throw new ContentPackValidationError(
+        `内容包试卷数量过多（${pdfFiles.length} > ${limits.maxPapers} 上限）`
+      );
+    }
     const totalSteps = manifest.shards.length + pdfFiles.length + 1;
     const shardTotal = manifest.shards.length;
     reportProgress(options.onProgress, {
@@ -630,7 +721,8 @@ export async function downloadRepoPack(
       const shardBuffer = await requestRaw(
         contentsUrl(repo, repoPath, shard.file, branch),
         token,
-        options
+        options,
+        limits.maxShardBytes
       );
 
       const actualSha256 = createHash('sha256').update(shardBuffer).digest('hex');
@@ -672,7 +764,8 @@ export async function downloadRepoPack(
       const pdfBuffer = await requestRaw(
         contentsUrl(repo, repoPath, pdfFile, branch),
         token,
-        options
+        options,
+        limits.maxPdfBytes
       );
       if (pdfBuffer.length < 1024) throw new ContentPackValidationError();
       const destination = path.resolve(packDir, pdfFile);

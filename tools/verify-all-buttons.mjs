@@ -7,11 +7,15 @@
  *
  * 同时遍历页面上的 <select>：每个选项都切换一次，验证筛选/下拉不会抛错。
  *
+ * ⚠️ 本脚本注入**假 window.api（MOCK）**做全量点击扫描，只证明渲染层控件不会白屏/报错，
+ * 不启动 Electron、不验证主进程 / SQLite / 真实 IPC（V-1/V-2）；真实 Electron 验证见
+ * `npm run verify:ui`（tools/verify-live-app.mjs）。
+ *
  * 用法：node tools/verify-all-buttons.mjs
  * 前置：npm run build（使用 out/renderer 产物）
  */
 import http from 'node:http';
-import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +27,8 @@ const WEB = join(APP_ROOT, 'out', 'renderer');
 const OUT = join(REPO_ROOT, 'tools', 'shots', 'all-buttons');
 mkdirSync(OUT, { recursive: true });
 const PORT = 0;
+// 版本号从 package.json 读取，避免 mock 与真实版本漂移
+const APP_VERSION = JSON.parse(readFileSync(join(APP_ROOT, 'package.json'), 'utf-8')).version;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -303,7 +309,7 @@ const MOCK = `
         case 'db:backup': return { savedPath: 'C:/tmp/gongkao-backup.db' };
         case 'db:restore': return { restored: false, dbPath: null };
         case 'app:openDataDir': return { ok: true };
-        case 'app:info': return { info: { version: '0.7.0', dbPath: 'C:/Users/me/AppData/Roaming/公考小究/gongkao.db', ftsAvailable: true, platform: 'win32', userDataPath: 'C:/Users/me/AppData/Roaming/公考小究', personalDataPath: 'C:/Users/me/Desktop/gongkao-xiaojiu' } };
+        case 'app:info': return { info: { version: '${APP_VERSION}', dbPath: 'C:/Users/me/AppData/Roaming/公考小究/gongkao.db', ftsAvailable: true, platform: 'win32', userDataPath: 'C:/Users/me/AppData/Roaming/公考小究', personalDataPath: 'C:/Users/me/Desktop/gongkao-xiaojiu' } };
         case 'dialog:openFile': return { path: 'C:/tmp/questions.json', content: null, fileToken: 'e2e-fixture' };
         case 'import:parseFile': return { format: 'json', rows: questionList.slice(0, 2).map((x) => ({ type: x.type, stem: x.stem, module: x.module })), totalCount: 5, stagingToken: 'stage-1', csvColumns: [], suggestedMapping: null, parseErrors: [] };
         case 'import:remapCsv': return { format: 'csv', rows: [], totalCount: 5, stagingToken: 'stage-1', csvColumns: ['题干', '答案'], suggestedMapping: { '题干': 'stem', '答案': 'correct_answer' }, parseErrors: [] };
@@ -336,7 +342,8 @@ const MOCK = `
         case 'content:repoImport': return { result: { packId: 'fenbi-real-papers', version: '2026.11.30.2', imported: 0, skipped: 3491, total: 3491, cancelled: false, failures: [] } };
         case 'content:cancel': return { ok: true };
         case 'recovery:restoreBackup': return { restored: false, dbPath: null };
-        default: return {};
+        case 'userdata:conflictStatus': return { conflict: null, manifestCounts: { sessions: 0, answers: 0, notes: 0, flags: 0 }, dbCounts: { sessions: 0, answers: 0, notes: 0, flags: 0 }, dbRev: 0, manifestUpdatedAt: null, userDataRoot: 'C:/Users/me/AppData/Roaming/公考小究/user-data' };
+        default: (window.__unknownIpc = window.__unknownIpc || []).push(String(channel)); return {};
       }
     },
     on: () => () => {}
@@ -495,6 +502,8 @@ for (const [hash, label] of ROUTES) {
   await page.screenshot({ path: join(OUT, `${label}-start.png`) });
 
   const clicked = new Set();
+  const failedKeys = new Set();
+  const failedClicks = [];
   const clickLog = [];
   let steps = 0;
   let navigations = 0;
@@ -516,14 +525,23 @@ for (const [hash, label] of ROUTES) {
         const occurrence = keyCounts.get(baseKey) ?? 0;
         keyCounts.set(baseKey, occurrence + 1);
         const key = `${baseKey}#${occurrence}`;
-        if (!clicked.has(key) && target === null) target = { ...c, key };
+        if (!clicked.has(key) && !failedKeys.has(key) && target === null) target = { ...c, key };
       }
       if (target === null) break;
 
-      clicked.add(target.key);
       const beforeHash = await page.evaluate(() => location.hash);
       const beforeText = await page.evaluate(() => document.body.innerText.length);
       const method = await clickControl(target.seq);
+      if (method === 'failed') {
+        // V-2：点击失败必须显式记录并计入失败条件，绝不能先标记已覆盖
+        failedKeys.add(target.key);
+        failedClicks.push(target.key);
+        clickLog.push({ key: target.key, method, hashChanged: false, textDelta: 0 });
+        localSteps += 1;
+        steps += 1;
+        continue;
+      }
+      clicked.add(target.key);
       await page.waitForTimeout(120);
       const afterHash = await page.evaluate(() => location.hash);
       const afterText = await page.evaluate(() => document.body.innerText.length);
@@ -548,16 +566,17 @@ for (const [hash, label] of ROUTES) {
     return localSteps;
   }
 
-  await sweep(MAX_STEPS);
+  const firstSweep = await sweep(MAX_STEPS);
+  const budgetExhausted = firstSweep >= MAX_STEPS;
 
-  // 下拉框：每个选项都切换一次（筛选、排序、选择器）
+  // 下拉框：每个选项都切换一次（筛选、排序、选择器）——不再只测前 10 个
   let selectSwitches = 0;
   const selectCount = await page.locator('select').count();
   for (let i = 0; i < selectCount; i += 1) {
     const select = page.locator('select').nth(i);
     if (!(await select.isVisible().catch(() => false))) continue;
     const optionCount = await select.locator('option').count();
-    for (let o = 0; o < Math.min(optionCount, 10); o += 1) {
+    for (let o = 0; o < optionCount; o += 1) {
       try {
         await select.selectOption({ index: o });
         await page.waitForTimeout(120);
@@ -570,7 +589,8 @@ for (const [hash, label] of ROUTES) {
 
   // 下拉切换会改变列表/筛选状态，可能暴露新的控件；再扫一轮直到收敛。
   await expandCollapsed();
-  await sweep(MAX_STEPS);
+  const secondSweep = await sweep(MAX_STEPS);
+  const budgetExhaustedFinal = budgetExhausted || secondSweep >= MAX_STEPS;
 
   const final = await snapshotControls();
   // 与 sweep 相同的指纹规则，找出「当前可见、可点、但从未点过」的控件（应为 0）
@@ -595,13 +615,19 @@ for (const [hash, label] of ROUTES) {
     uniqueClicked: clicked.size,
     navigations,
     selectSwitches,
+    failedClicks: failedClicks.slice(0, 20),
+    budgetExhausted: budgetExhaustedFinal,
     ...(unclickedEnabled > 0 ? { unclickedEnabled, unclicked: unclicked.slice(0, 20) } : {}),
     disabledNow
   });
   console.log(
-    `[all-buttons] ${label.padEnd(16)} 点击 ${steps} 次 / 去重 ${clicked.size} 个控件 / 下拉切换 ${selectSwitches} 次 / 离开页面 ${navigations} 次${unclickedEnabled > 0 ? ` / 未覆盖可点 ${unclickedEnabled}` : ''}`
+    `[all-buttons] ${label.padEnd(16)} 点击 ${steps} 次 / 去重 ${clicked.size} 个控件 / 下拉切换 ${selectSwitches} 次 / 离开页面 ${navigations} 次${unclickedEnabled > 0 ? ` / 未覆盖可点 ${unclickedEnabled}` : ''}${failedClicks.length > 0 ? ` / 点击失败 ${failedClicks.length}` : ''}${budgetExhaustedFinal ? ' / 预算耗尽' : ''}`
   );
 }
+
+// 必须在 browser.close() 之前读取：页面关闭后再 page.evaluate 会抛 Target closed，
+// 导致汇总/ALL PASS 行永远打不出来（此前会误以为脚本以 0 退出就是通过）。
+const unknownIpc = await page.evaluate(() => window.__unknownIpc || []);
 
 await browser.close();
 server.close();
@@ -621,10 +647,22 @@ const realConsoleErrors = consoleErrors.filter(
 );
 console.log(`console.error（过滤资源类）: ${realConsoleErrors.length}`);
 for (const e of realConsoleErrors.slice(0, 30)) console.log(`  - ${e}`);
+console.log(`未声明 IPC 通道: ${unknownIpc.length}`);
+for (const ch of [...new Set(unknownIpc)].slice(0, 30)) console.log(`  - ${ch}`);
 
-const failedRoutes = routeReports.filter((r) => (r.unclickedEnabled ?? 0) > 0);
-if (pageErrors.length > 0 || failedRoutes.length > 0) {
+const failedRoutes = routeReports.filter(
+  (r) =>
+    (r.unclickedEnabled ?? 0) > 0 ||
+    (r.failedClicks?.length ?? 0) > 0 ||
+    r.budgetExhausted === true
+);
+if (
+  pageErrors.length > 0 ||
+  failedRoutes.length > 0 ||
+  realConsoleErrors.length > 0 ||
+  unknownIpc.length > 0
+) {
   console.log('[all-buttons] FAILED');
   process.exit(1);
 }
-console.log('[all-buttons] ALL PASS（所有可见按钮/勾选框/折叠项均已点击，无 pageerror）');
+console.log('[all-buttons] MOCK ALL PASS（假 IPC 点击扫描：不验证主进程；真实 Electron 见 npm run verify:ui）');

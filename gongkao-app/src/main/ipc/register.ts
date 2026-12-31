@@ -15,7 +15,7 @@ import { contentRepoHandlers } from './handlers/contentRepoHandlers';
 import { settingsHandlers } from './handlers/settingsHandlers';
 import { paperHandlers } from './handlers/paperHandlers';
 import { sourceHandlers } from './handlers/sourceHandlers';
-import { getDb } from '@main/db/client';
+import { getDb, resolveDatabasePath } from '@main/db/client';
 import {
   ensurePersonalDataLayout,
   syncPracticeHistory,
@@ -27,6 +27,7 @@ import {
   type UserDataReadyResult
 } from '@main/services/userDataService';
 import { probeDatabaseHealth } from '@main/services/recoveryService';
+import { reconcileRestoreArtifacts } from '@main/services/dbRestore';
 
 export type IpcHandler<K extends IpcChannel> = (
   payload: IpcContract[K]['req'],
@@ -35,7 +36,7 @@ export type IpcHandler<K extends IpcChannel> = (
 
 type HandlerMap = { [K in IpcChannel]: IpcHandler<K> };
 
-/** 合并全部领域 handler；缺失通道会在编译期报错 */
+/** 合并全部领域 handler；编译期类型仅保证结构，运行期按 reqSchemas 全通道再核对一次 */
 const handlerMap: HandlerMap = {
   ...questionHandlers,
   ...sessionHandlers,
@@ -46,6 +47,17 @@ const handlerMap: HandlerMap = {
   ...paperHandlers,
   ...sourceHandlers
 } as HandlerMap;
+
+/**
+ * P2-25：领域 handler 各自是 `Partial<{ [K in keyof IpcContract]: ... }>`，
+ * 合并后的类型推断会让 keyof 永远是全部通道，`as HandlerMap` 无法在编译期暴露缺失；
+ * 这里以 reqSchemas 的键（= IpcChannel 全集）运行期核对，缺失通道直接抛错而不是注册时跳过。
+ */
+export function missingHandlerChannels(): IpcChannel[] {
+  return (Object.keys(reqSchemas) as IpcChannel[]).filter(
+    (channel) => typeof handlerMap[channel] !== 'function'
+  );
+}
 
 let registered = false;
 
@@ -67,6 +79,10 @@ function isTrustedIpcSender(event: IpcMainInvokeEvent): boolean {
 
 export function registerIpcHandlers(): void {
   if (registered) return;
+  const missing = missingHandlerChannels();
+  if (missing.length > 0) {
+    throw new Error(`IPC handler 缺失，契约通道未注册：${missing.join('、')}`);
+  }
   registered = true;
 
   const channels = Object.keys(handlerMap) as IpcChannel[];
@@ -122,6 +138,18 @@ export function startUserDataInitialization(): void {
   setTimeout(() => {
     let result: UserDataReadyResult = { action: 'none' };
     try {
+      // S-7：先对账恢复残留（清理 staging、只留最新安全副本、当前库缺失/损坏时自动还原），
+      // 必须在 probeDatabaseHealth / getDb 之前（本函数不建库、不迁移）。
+      try {
+        const reconciled = reconcileRestoreArtifacts(resolveDatabasePath());
+        if (reconciled.action !== 'none') {
+          console.log(
+            `[restore] 启动对账：${reconciled.action}${reconciled.detail !== undefined ? `（${reconciled.detail}）` : ''}`
+          );
+        }
+      } catch (error) {
+        console.warn('[restore] 启动对账失败:', error);
+      }
       // 数据库已经损坏时，恢复页会接管；这里再 getDb/导入 personal-data 只会
       // 抛出 SqliteError 并叠加一个「个人数据未自动同步」警告框，误导用户。
       // 健康但首次启动才建目录/重建缓存。

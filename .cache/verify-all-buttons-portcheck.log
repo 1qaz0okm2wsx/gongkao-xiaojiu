@@ -1,8 +1,0 @@
-[all-buttons] 开始 settings
-[all-buttons] settings         点击 14 次 / 去重 14 个控件 / 下拉切换 3 次 / 离开页面 1 次
-
-=== 汇总 ===
-settings: 点击 14，去重 14，下拉 3，导航 1
-pageerror: 0
-console.error（过滤资源类）: 0
-[all-buttons] ALL PASS（所有可见按钮/勾选框/折叠项均已点击，无 pageerror）

@@ -4,10 +4,30 @@
  */
 import { useEffect, useState } from 'react';
 import { invoke } from '@renderer/lib/ipc';
-import { AI_DEFAULT_BASE_URLS, AI_PROVIDER_LABELS, KV_KEY_SHOW_QUESTION_NOTES } from '@shared/constants';
+import { examCountdown, formatLocalDate, parseLocalDate } from '@renderer/lib/goalProgress';
+import {
+  AI_DEFAULT_BASE_URLS,
+  AI_PROVIDER_LABELS,
+  KV_KEY_PRACTICE_SHORTCUTS,
+  KV_KEY_SHOW_QUESTION_NOTES
+} from '@shared/constants';
+import {
+  DEFAULT_SHORTCUT_CONFIG,
+  OPTION_KEY_MODES,
+  SHORTCUT_ACTIONS,
+  SHORTCUT_ACTION_LABELS,
+  SHORTCUT_OPTION_LABELS,
+  SHORTCUT_OPTIONS,
+  findShortcutIssues,
+  parseShortcutConfig,
+  serializeShortcutConfig,
+  type OptionKeyMode,
+  type ShortcutConfig
+} from '@renderer/lib/shortcuts';
 import type { AiConfigView, AiProvider, ExamModule } from '@shared/types';
 import { EXAM_MODULES, EXAM_MODULE_LABELS } from '@shared/types';
 import { useSettingsStore } from '@renderer/stores/settingsStore';
+import { useI18n, type Locale } from '@renderer/lib/i18n';
 import { confirmDialog } from '@renderer/components/common/confirm';
 import { HardDriveDownload, Save, FolderOpen, RotateCcw } from 'lucide-react';
 import type { AppInfo } from '@shared/types';
@@ -23,6 +43,7 @@ function aiTargetKey(provider: AiProvider, baseUrl: string): string | null {
 export function SettingsPage(): JSX.Element {
   const appearance = useSettingsStore((s) => s.appearance);
   const updateAppearance = useSettingsStore((s) => s.update);
+  const { locale, setLocale, t } = useI18n();
 
   const [config, setConfig] = useState<AiConfigView | null>(null);
   const [provider, setProvider] = useState<AiProvider>('openai_compatible');
@@ -33,6 +54,7 @@ export function SettingsPage(): JSX.Element {
   const [savedTip, setSavedTip] = useState(false);
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
   const [dataDirMsg, setDataDirMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
   // 密钥按 provider+origin 存储：只有当前表单目标与已保存配置一致时，
   // 才显示“已保存/清除密钥”，避免切到新端点后误以为旧 Key 仍然适用。
@@ -65,8 +87,9 @@ export function SettingsPage(): JSX.Element {
     try {
       const res = await invoke('db:restore', {});
       if (!res.restored) return; // 用户在文件选择对话框中取消：不提示
-      window.alert('恢复成功，应用将重新加载');
-      window.location.reload();
+      // F19-27：不再用阻塞式弹窗，提示写入行内消息后重新加载
+      setBackupMsg('恢复成功，应用将重新加载…');
+      window.setTimeout(() => window.location.reload(), 80);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -82,7 +105,6 @@ export function SettingsPage(): JSX.Element {
       setDataDirMsg(`打开失败：${err instanceof Error ? err.message : String(err)}`);
     }
   };
-  const [error, setError] = useState<string | null>(null);
   // 学习目标（粉笔「我的 vs 目标」体系）
   const [goalScore, setGoalScore] = useState(70);
   const [moduleTargets, setModuleTargets] = useState<Partial<Record<ExamModule, number>>>({});
@@ -91,6 +113,36 @@ export function SettingsPage(): JSX.Element {
   /** 做题页解析下方「笔记输入框」开关（缺省开启） */
   const [showQuestionNotes, setShowQuestionNotes] = useState(true);
   const [notesSettingMsg, setNotesSettingMsg] = useState<string | null>(null);
+  /** Q-1：做题快捷键配置 */
+  const [shortcuts, setShortcuts] = useState<ShortcutConfig>(DEFAULT_SHORTCUT_CONFIG);
+  const [shortcutMsg, setShortcutMsg] = useState<string | null>(null);
+
+  const applyShortcuts = async (next: ShortcutConfig): Promise<void> => {
+    const issues = findShortcutIssues(next);
+    if (issues.length > 0) {
+      setShortcutMsg(`无法保存：${issues.map((item) => item.message).join('；')}`);
+      return;
+    }
+    setShortcutMsg(null);
+    try {
+      await invoke('settings:set', {
+        key: KV_KEY_PRACTICE_SHORTCUTS,
+        value: serializeShortcutConfig(next)
+      });
+      setShortcuts(next);
+      setShortcutMsg('快捷键已保存');
+    } catch (e) {
+      setShortcutMsg(`保存失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  useEffect(() => {
+    void invoke('settings:get', { key: KV_KEY_PRACTICE_SHORTCUTS })
+      .then((res) => setShortcuts(parseShortcutConfig(res.value)))
+      .catch(() => {
+        /* 读取失败保持默认快捷键 */
+      });
+  }, []);
 
   const toggleQuestionNotes = async (next: boolean): Promise<void> => {
     setShowQuestionNotes(next);
@@ -146,7 +198,7 @@ export function SettingsPage(): JSX.Element {
       const res = await invoke('goals:set', {
         targetScore: goalScore,
         moduleTargets,
-        // examDate 界面暂未编辑，但保存其他目标时不能把它重置为 null
+        // F-7：考试日期已可在上方日期控件编辑（清空 = null）
         examDate
       });
       setGoalScore(res.goal.targetScore);
@@ -203,7 +255,7 @@ export function SettingsPage(): JSX.Element {
 
   return (
     <div className="mx-auto max-w-6xl p-6">
-      <h1 className="text-xl font-bold">设置</h1>
+      <h1 className="text-xl font-bold">{t('settings.title')}</h1>
 
       <div className="mt-5 grid items-start gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-6">
@@ -212,6 +264,7 @@ export function SettingsPage(): JSX.Element {
         <h2 className="mb-1 text-sm font-semibold">学习目标</h2>
         <p className="mb-3 text-xs text-slate-400">
           用于分析页「正确率：我的 vs 目标」知识树。默认值参考粉笔（政治/常识/数量 65%、判断 75%、言语 82%、资料 88%）。
+          考试日期为可选项，设置后显示倒计时，并按本地自然日保存。
         </p>
         <div className="space-y-3 text-sm">
           <label className="flex items-center gap-3">
@@ -225,6 +278,19 @@ export function SettingsPage(): JSX.Element {
               onChange={(e) => setGoalScore(Math.max(1, Math.min(100, Math.round(Number(e.target.value) || 70))))}
             />
             <span className="text-xs text-slate-400">/ 100</span>
+          </label>
+          <label className="flex items-center gap-3">
+            <span className="w-24 shrink-0 text-slate-500">考试日期</span>
+            <input
+              className="input w-44"
+              type="date"
+              aria-label="考试日期"
+              value={examDate !== null ? formatLocalDate(examDate) : ''}
+              onChange={(e) => setExamDate(e.target.value === '' ? null : parseLocalDate(e.target.value))}
+            />
+            <span className="text-xs text-slate-400">
+              {examCountdown(examDate, Date.now())?.label ?? '可选；设置后显示考试倒计时'}
+            </span>
           </label>
           <div>
             <div className="mb-2 text-xs font-semibold text-slate-500">各模块目标正确率（%）</div>
@@ -343,39 +409,57 @@ export function SettingsPage(): JSX.Element {
         <div className="min-w-0 space-y-6">
       {/* 外观 */}
       <section className="card p-4">
-        <h2 className="mb-3 text-sm font-semibold">外观</h2>
-        <div className="flex flex-wrap gap-4 text-sm">
-          <div className="flex items-center gap-2">
-            <span className="text-slate-500">字号</span>
+        <h2 className="mb-3 text-sm font-semibold">{t('settings.appearance')}</h2>
+        <div className="flex flex-wrap items-center gap-4 text-sm">
+          <div className="flex items-center gap-2" role="group" aria-label={t('settings.fontSize')}>
+            <span className="text-slate-500">{t('settings.fontSize')}</span>
             {(['sm', 'md', 'lg'] as const).map((fs) => (
               <button
                 key={fs}
                 type="button"
+                aria-pressed={appearance.fontSize === fs}
                 className={`chip ${appearance.fontSize === fs ? 'border-blue-500 text-blue-600' : 'border-slate-300'}`}
                 onClick={() => void updateAppearance({ fontSize: fs })}
               >
-                {fs === 'sm' ? '小' : fs === 'md' ? '中' : '大'}
+                {fs === 'sm'
+                  ? t('settings.font.small')
+                  : fs === 'md'
+                    ? t('settings.font.medium')
+                    : t('settings.font.large')}
               </button>
             ))}
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-slate-500">主题</span>
-            {(['light', 'dark'] as const).map((t) => (
+          <div className="flex items-center gap-2" role="group" aria-label={t('settings.theme')}>
+            <span className="text-slate-500">{t('settings.theme')}</span>
+            {(['light', 'dark'] as const).map((theme) => (
               <button
-                key={t}
+                key={theme}
                 type="button"
-                className={`chip ${appearance.theme === t ? 'border-blue-500 text-blue-600' : 'border-slate-300'}`}
-                onClick={() => void updateAppearance({ theme: t })}
+                aria-pressed={appearance.theme === theme}
+                className={`chip ${appearance.theme === theme ? 'border-blue-500 text-blue-600' : 'border-slate-300'}`}
+                onClick={() => void updateAppearance({ theme })}
               >
-                {t === 'light' ? '日间' : '夜间'}
+                {theme === 'light' ? t('settings.theme.light') : t('settings.theme.dark')}
               </button>
             ))}
           </div>
+          <label className="flex items-center gap-2">
+            <span className="text-slate-500">{t('settings.language')}</span>
+            <select
+              aria-label={t('settings.language')}
+              className="input h-8 w-32 py-0 text-xs"
+              value={locale}
+              onChange={(e) => void setLocale(e.target.value as Locale)}
+            >
+              <option value="zh-CN">{t('settings.language.zh')}</option>
+              <option value="en-US">{t('settings.language.en')}</option>
+            </select>
+          </label>
         </div>
       </section>
 
       <section className="card p-4">
-        <h2 className="mb-1 text-sm font-semibold">做题页</h2>
+        <h2 className="mb-1 text-sm font-semibold">{t('settings.practicePage')}</h2>
         <label className="flex cursor-pointer items-start gap-2 text-sm">
           <input
             type="checkbox"
@@ -393,9 +477,58 @@ export function SettingsPage(): JSX.Element {
         {notesSettingMsg !== null && <p className="mt-2 text-xs text-slate-500">{notesSettingMsg}</p>}
       </section>
 
+      <section className="card p-4">
+        <h2 className="mb-1 text-sm font-semibold">{t('settings.shortcuts')}</h2>
+        <p className="mb-3 text-xs text-slate-400">
+          自定义做题页按键（保存后下次进入做题页生效）；中文输入法组合输入时快捷键自动暂停并显示提示。
+          字母键 A–H 与选项绑定冲突时无法保存，可改用仅数字 1–8。
+        </p>
+        <div className="grid gap-2 text-sm sm:grid-cols-2">
+          {SHORTCUT_ACTIONS.map((action) => (
+            <label key={action} className="flex items-center justify-between gap-3">
+              <span>{SHORTCUT_ACTION_LABELS[action]}</span>
+              <select
+                aria-label={`${SHORTCUT_ACTION_LABELS[action]}快捷键`}
+                className="input w-44"
+                value={shortcuts[action]}
+                onChange={(e) => void applyShortcuts({ ...shortcuts, [action]: e.target.value })}
+              >
+                {SHORTCUT_OPTIONS[action].map((option) => (
+                  <option key={option} value={option}>
+                    {SHORTCUT_OPTION_LABELS[option] ?? option}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+          <label className="flex items-center justify-between gap-3">
+            <span>选择题选项键</span>
+            <select
+              aria-label="选择题选项键模式"
+              className="input w-44"
+              value={shortcuts.optionKeys}
+              onChange={(e) =>
+                void applyShortcuts({ ...shortcuts, optionKeys: e.target.value as OptionKeyMode })
+              }
+            >
+              {OPTION_KEY_MODES.map((mode) => (
+                <option key={mode.value} value={mode.value}>
+                  {mode.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {shortcutMsg !== null && (
+          <p role="status" className="mt-2 text-xs text-slate-500">
+            {shortcutMsg}
+          </p>
+        )}
+      </section>
+
       {/* 应用信息 */}
       <section className="card p-4 text-sm">
-        <h2 className="mb-3 text-sm font-semibold">应用信息</h2>
+        <h2 className="mb-3 text-sm font-semibold">{t('settings.appInfo')}</h2>
         {info !== null && (
           <ul className="space-y-1 text-xs text-slate-500 dark:text-slate-400">
             <li>版本：{info.version}</li>

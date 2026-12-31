@@ -17,6 +17,7 @@
  */
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -113,6 +114,19 @@ function isLoadableInElectron() {
   return res.status === 0;
 }
 
+/**
+ * V-8.6：已安装预编译二进制的 SHA-256 校验表（win32-x64，better-sqlite3 12.11.1）。
+ * 升级 Electron / Node / better-sqlite3 时若新版本未登记，会告警（不阻断）并提示补充哈希。
+ */
+const KNOWN_BINARY_SHA256 = {
+  'electron|33.4.11|win32|x64': '359cbd480d7c5b2e4693a68605dc1429e05c48d04016b7aa2ac0b04d6b176b17',
+  'node|24.21.0|win32|x64': 'e75b8c024a85179d8e0e51203a8b8867916e9a51327ce3953db5f8483cc9a91e'
+};
+
+function sha256File(file) {
+  return createHash('sha256').update(readFileSync(file)).digest('hex');
+}
+
 /** 在隔离的临时目录里运行 prebuild-install（包信息取自 better-sqlite3 的 package.json），解压后直接安放到 destFile */
 function downloadPrebuild(runtime, target, destFile) {
   if (!existsSync(prebuildInstallBin)) {
@@ -135,6 +149,18 @@ function downloadPrebuild(runtime, target, destFile) {
         .slice(-4)
         .join(' | ');
       throw new Error(`下载 ${runtime}@${target} 预编译包失败：${tail || `exit ${res.status}`}`);
+    }
+    // 校验下载产物（若该 runtime/版本/平台已登记哈希）——哈希不匹配绝不安装
+    const key = `${runtime}|${target}|${process.platform}|${process.arch}`;
+    const expected = KNOWN_BINARY_SHA256[key];
+    const actual = sha256File(extracted);
+    if (expected !== undefined) {
+      if (actual !== expected) {
+        throw new Error(`下载的 ${key} 预编译包 SHA-256 不匹配（期望 ${expected}，实际 ${actual}）`);
+      }
+      log(`已校验 ${key} SHA-256 匹配`);
+    } else {
+      warn(`${key} 未登记 SHA-256（新版本？实际 ${actual}），已跳过哈希校验`);
     }
     installBinary(destFile, extracted);
   } finally {

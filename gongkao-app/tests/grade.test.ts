@@ -42,7 +42,8 @@ describe('gradeAnswer 判分', () => {
     expect(gradeAnswer('true_false', '正确', 'T')).toBe(true);
     expect(gradeAnswer('true_false', '错误', '错')).toBe(true);
     expect(gradeAnswer('true_false', '对', 'false')).toBe(false);
-    expect(gradeAnswer('true_false', '不知道', 'true')).toBe(false);
+    // P2-6：无法归一化的作答视为未判分（null），不再误判为错
+    expect(gradeAnswer('true_false', '不知道', 'true')).toBeNull();
   });
 
   it('填空题：trim 与空白归一化后比较', () => {
@@ -110,5 +111,8 @@ describe('normalizeChoiceAnswer', () => {
   it('大写化并排序', () => {
     expect(normalizeChoiceAnswer(['c', 'a'])).toEqual(['A', 'C']);
     expect(normalizeChoiceAnswer('b')).toEqual(['B']);
+    // P2-7：重复字母去重
+    expect(normalizeChoiceAnswer(['A', 'A', 'B'])).toEqual(['A', 'B']);
+    expect(normalizeChoiceAnswer(['b', 'a', 'a'])).toEqual(['A', 'B']);
   });
 });

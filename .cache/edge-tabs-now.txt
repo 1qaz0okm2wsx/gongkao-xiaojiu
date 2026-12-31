@@ -1,4 +1,0 @@
-[1] selected=False 扩展 - 内存使用率 - 144 MB
-[2] selected=False 提取错误信息 - DeepSeek - 内存使用率 - 168 MB
-[3] selected=False 基元律动 AI API Platform - 内存使用率 - 112 MB
-[4] selected=True 设置 - 内存使用率 - 30.0 MB

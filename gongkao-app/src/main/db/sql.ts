@@ -50,5 +50,8 @@ export const RAW_ATTEMPTED_SQL =
 /** 已判分口径：真题卷未交卷的原始答案 graded_at 为 NULL，不进入错题/正确率/全局统计。 */
 export const GRADED_SQL = '(graded_at IS NOT NULL)';
 
-/** 全局「已作答」口径默认只认已判分记录（保持旧调用点语义）。 */
+/**
+ * 全局「已作答」口径默认只认已判分记录（保持旧调用点语义）。
+ * P2-26：v4/v8 迁移里的 RAW 回填只是历史中间态，v10 总会在其后按 GRADED_SQL 重建物化表。
+ */
 export const ATTEMPTED_SQL = GRADED_SQL;

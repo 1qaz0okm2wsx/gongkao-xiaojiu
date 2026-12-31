@@ -380,7 +380,6 @@ export const sessionHandlers: Partial<{
         result.questionIds,
         config,
         durationSeconds,
-        false,
         gradingMode ?? (config.mode === 'real_paper' ? 'deferred' : 'immediate')
       );
     } catch (error) {
@@ -448,7 +447,6 @@ export const sessionHandlers: Partial<{
       ordered.map((r) => r.id),
       undefined,
       undefined,
-      false,
       'immediate',
       payload.kind
     );
@@ -537,7 +535,6 @@ export const sessionHandlers: Partial<{
       ids,
       { mode: 'real_paper', source, excludeRecentDays: 0 },
       payload.durationSeconds,
-      false,
       'deferred'
     );
     // 打开整卷即建立个人数据文件（含当前作答次数与上次答案）。

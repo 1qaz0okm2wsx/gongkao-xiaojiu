@@ -29,6 +29,7 @@ import { invoke } from '@renderer/lib/ipc';
 import { ScoreGauge } from '@renderer/components/ScoreGauge';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
 import { ReportTabs } from '@renderer/components/report/ReportTabs';
+import { describeGoalProgress } from '@renderer/lib/goalProgress';
 import { EXAM_MODULE_LABELS, WEAK_PRIORITIES } from '@shared/constants';
 import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
 import { composePathForModule } from '@renderer/lib/composeTargets';
@@ -41,7 +42,8 @@ import type {
   OverviewStats,
   RadarDimension,
   ScoreTrendPoint,
-  SubModuleHeatRow
+  SubModuleHeatRow,
+  TagHeatRow
 } from '@shared/types';
 import {
   ArrowRight,
@@ -66,7 +68,12 @@ const PRIORITY_STYLES: Record<(typeof WEAK_PRIORITIES)[number], string> = {
 const PRIORITY_LABELS: Record<(typeof WEAK_PRIORITIES)[number], string> = {
   high: '高优先级薄弱',
   medium: '需关注',
-  low: '正常'
+  low: '低优先级'
+};
+const PRIORITY_HINTS: Record<(typeof WEAK_PRIORITIES)[number], string> = {
+  high: '正确率低于 60% 且平均用时高于整体平均',
+  medium: '正确率 60%–80%，或平均用时明显偏慢',
+  low: '未触发薄弱条件；若正确率很低但用时很短也会落在这一档，请结合正确率判断'
 };
 
 const PIE_COLORS = ['#3b82f6', '#f97316', '#22c55e', '#a855f7', '#ef4444', '#14b8a6', '#eab308'];
@@ -98,6 +105,8 @@ export function AnalysisPage(): JSX.Element {
   const [summaries, setSummaries] = useState<ModuleSummary[]>([]);
   const [errors, setErrors] = useState<ErrorDistributionItem[]>([]);
   const [heat, setHeat] = useState<SubModuleHeatRow[]>([]);
+  /** F19-9：标签维度热力（与 sub_module 热力同一协议返回） */
+  const [tagHeat, setTagHeat] = useState<TagHeatRow[]>([]);
   const [radar, setRadar] = useState<RadarDimension[]>([]);
   const [gaps, setGaps] = useState<ModuleGoalGap[]>([]);
   const [scoreTrend, setScoreTrend] = useState<ScoreTrendPoint[]>([]);
@@ -138,8 +147,8 @@ export function AnalysisPage(): JSX.Element {
         invoke('analytics:errorDistribution', { days, scope }),
         invoke('analytics:subModuleHeatmap', { days }),
         invoke('analytics:radar', { days }),
-        invoke('analytics:moduleGaps', {}),
-        invoke('analytics:scoreTrend', { limit: 100 }),
+        invoke('analytics:moduleGaps', { days }),
+        invoke('analytics:scoreTrend', { limit: 100, days }),
         invoke('analytics:overview', {}),
         // 目标分只是展示增强项：读取失败不应让整页分析数据一起失败
         invoke('goals:get', {}).catch(() => null)
@@ -148,6 +157,7 @@ export function AnalysisPage(): JSX.Element {
       setSummaries(s.summaries);
       setErrors(e.items);
       setHeat(h.rows);
+      setTagHeat(h.tagRows ?? []);
       setRadar(r.dimensions);
       setGaps(g.rows);
       setScoreTrend(trend.points);
@@ -248,6 +258,11 @@ export function AnalysisPage(): JSX.Element {
   const totalCorrect = summaries.reduce((a, s) => a + s.correct, 0);
   const overallAccuracy = totalAnswered > 0 ? totalCorrect / totalAnswered : 0;
   const sessionCount = overview?.totalSessions ?? 0;
+  // F-7：目标总分 vs 累计预测分（overview.scoreEstimate，不受时间筛选影响）；无作答不计算达成。
+  const goalProgress =
+    overview !== null && goalScore !== null
+      ? describeGoalProgress(overview.scoreEstimate, goalScore, overview.totalAnswers > 0)
+      : null;
   // 顶部「正确率」卡只展示行测六模块（与粉笔用户报告的 行测 口径一致）；
   // 申论模块仍保留在下方「模块与知识点掌握」中，不丢数据。
   const GAP_MODULE_ORDER = [
@@ -385,6 +400,13 @@ export function AnalysisPage(): JSX.Element {
               </span>
             </li>
           </ul>
+          {goalScore !== null && (
+            <div className="mt-auto border-t border-slate-100 pt-2 text-xs text-slate-500 dark:border-slate-700/60 dark:text-slate-400">
+              {goalProgress === null
+                ? `目标总分 ${goalScore} 分（暂无累计作答，暂不计算达成情况）`
+                : `目标总分 ${goalScore} 分 · 累计预测分 ${overview?.scoreEstimate ?? 0} 分 · ${goalProgress.label}`}
+            </div>
+          )}
         </div>
 
         {/* 预测分趋势（每次交卷一个点；与粉笔一致放在预测分卡下方同一列） */}
@@ -730,7 +752,9 @@ export function AnalysisPage(): JSX.Element {
               >
                 <div className="flex items-center justify-between">
                   <span className="font-semibold">{EXAM_MODULE_LABELS[s.module]}</span>
-                  <span className="text-xs">{PRIORITY_LABELS[s.priority]}</span>
+                  <span className="text-xs" title={PRIORITY_HINTS[s.priority]}>
+                    {PRIORITY_LABELS[s.priority]}
+                  </span>
                 </div>
                 <div className="mt-1 text-sm">
                   正确率 {(s.accuracy * 100).toFixed(0)}% · 答题 {s.answered} · 平均{' '}
@@ -902,6 +926,52 @@ export function AnalysisPage(): JSX.Element {
             </tbody>
           </table>
         </div>
+        {/* F19-9：标签热力（按题目标签聚合，规格要求 sub_module / tags 两个维度） */}
+        <h3 className="mb-1 mt-4 text-xs font-semibold text-slate-600 dark:text-slate-300">
+          标签热力（按题目标签统计，色越红正确率越低）
+        </h3>
+        {tagHeat.length === 0 ? (
+          <p className="text-xs text-slate-400">暂无标签数据：给题目打上标签后，这里会显示各标签的作答数与正确率。</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[420px] border-collapse text-xs">
+              <thead>
+                <tr className="text-left text-slate-400">
+                  <th className="border border-slate-200 px-2 py-1 font-normal dark:border-slate-600">标签</th>
+                  <th className="border border-slate-200 px-2 py-1 font-normal dark:border-slate-600">作答数</th>
+                  <th className="border border-slate-200 px-2 py-1 font-normal dark:border-slate-600">正确率</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tagHeat.map((row) => (
+                  <tr key={row.tag}>
+                    <td className="border border-slate-200 px-2 py-1.5 font-medium dark:border-slate-600">
+                      {row.tag}
+                    </td>
+                    <td className="border border-slate-200 px-2 py-1.5 dark:border-slate-600">
+                      {row.answered}
+                    </td>
+                    <td
+                      className="border border-slate-200 px-2 py-1.5 text-center dark:border-slate-600"
+                      style={{
+                        backgroundColor:
+                          row.answered === 0 ? '#f1f5f9' : `${accuracyColor(row.accuracy)}33`
+                      }}
+                    >
+                      {row.answered === 0 ? (
+                        <span className="text-slate-400">—</span>
+                      ) : (
+                        <span className="font-medium" style={{ color: accuracyText(row.accuracy) }}>
+                          {Math.round(row.accuracy * 100)}%
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {/* AI 薄弱诊断：真正调用 ai:diagnose（此前只有一个「去配置」的静态提示，功能空转） */}
@@ -917,11 +987,29 @@ export function AnalysisPage(): JSX.Element {
                 type="button"
                 className="btn-ghost px-2 py-1 text-xs"
                 onClick={() => {
-                  void navigator.clipboard.writeText(aiReport).catch(() => undefined);
-                  setAiMessage('已复制到剪贴板');
+                  // F-19：剪贴板不可用 / 写入失败时不能再谎报「已复制到剪贴板」
+                  const clipboard = navigator.clipboard;
+                  if (clipboard === undefined) {
+                    setAiMessage('复制失败：当前环境不支持剪贴板，请手动选择文本复制');
+                    return;
+                  }
+                  void clipboard.writeText(aiReport).then(
+                    () => setAiMessage('已复制到剪贴板'),
+                    () => setAiMessage('复制失败，请手动选择文本复制')
+                  );
                 }}
               >
                 复制
+              </button>
+            )}
+            {aiBusy && (
+              <button
+                type="button"
+                className="btn-outline px-3 py-1 text-xs"
+                title="取消所有在途 AI 请求（不再重试、不继续计费）"
+                onClick={() => void invoke('ai:cancel', {}).catch(() => undefined)}
+              >
+                取消请求
               </button>
             )}
             <button
@@ -950,7 +1038,7 @@ export function AnalysisPage(): JSX.Element {
               <span>·</span>
               <span>已存入 AI 分析历史，可在下方查看</span>
             </div>
-            <div className="prose-sm max-w-none">
+            <div className="max-w-none">
               <MarkdownView content={aiReport} />
             </div>
           </div>

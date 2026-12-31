@@ -47,6 +47,14 @@ const closeRecoveryReqSchema = z
   .object({ action: z.enum(['retry', 'forceQuit']) })
   .strict() as z.ZodType<{ action: 'retry' | 'forceQuit' }>;
 
+/** S-6：恢复冲突解除请求（choice=json 用桌面 JSON 覆盖当前库；choice=db 用当前库覆盖桌面 JSON） */
+const resolveUserDataConflictReqSchema = z
+  .object({
+    choice: z.enum(['json', 'db']),
+    confirmOverwriteUserData: z.boolean().optional()
+  })
+  .strict() as z.ZodType<{ choice: 'json' | 'db'; confirmOverwriteUserData?: boolean | undefined }>;
+
 const pageReq: z.ZodType<PageReq> = z.object({
   page: z.number().int().min(1),
   pageSize: z.number().int().min(1).max(200)
@@ -276,7 +284,6 @@ export const sessionStartReqSchema: z.ZodType<SessionStartReq> = z.object({
   questionIds: z.array(z.string().min(1).max(64)).min(1).max(500),
   durationSeconds: z.number().int().min(120).max(24 * 3600).optional(),
   paperConfig: composeConfigSchema.optional(),
-  studyMode: z.boolean().optional(),
   gradingMode: z.enum(['immediate', 'deferred']).optional(),
   // 集合开练来源（错题/收藏/笔记）。Zod object 默认 strip 未声明字段：
   // 漏声明会让 collectionKind 静默消失，错题训练答对后不再询问是否移出错题本。
@@ -320,35 +327,31 @@ export const sessionDeleteReqSchema = z.object({
 
 export const wrongPoolReqSchema = z.object({ limit: z.number().int().min(1).max(1000) });
 
-/** 整卷开练：paperId 优先（按 paper_questions 顺序）；旧客户端可继续传 source；studyMode = 背题模式 */
+/** 整卷开练：paperId 优先（按 paper_questions 顺序）；旧客户端可继续传 source */
 export const paperSourceReqSchema: z.ZodType<{
   paperId?: string | undefined;
   source?: string | undefined;
-  studyMode?: boolean | undefined;
   durationSeconds?: number | undefined;
 }> = z
   .object({
     paperId: z.string().min(1).max(80).optional(),
     source: z.string().min(1).max(200).optional(),
-    studyMode: z.boolean().optional(),
     durationSeconds: z.number().int().min(120).max(24 * 3600).optional()
   })
   .refine((value) => value.paperId !== undefined || value.source !== undefined, {
     message: 'paperId / source 至少提供一个'
   });
 
-/** 组卷并开始：在 ComposeConfig 之上叠加可选倒计时 / 背题模式 */
+/** 组卷并开始：在 ComposeConfig 之上叠加可选倒计时 / 判分模式 */
 export const composeAndStartReqSchema: z.ZodType<
   ComposeConfig & {
     durationSeconds?: number | undefined;
-    studyMode?: boolean | undefined;
     gradingMode?: 'immediate' | 'deferred' | undefined;
   }
 > = z.intersection(
   composeConfigSchema,
   z.object({
     durationSeconds: z.number().int().min(120).max(24 * 3600).optional(),
-    studyMode: z.boolean().optional(),
     gradingMode: z.enum(['immediate', 'deferred']).optional()
   })
 );
@@ -384,10 +387,9 @@ export const generateDrillReqSchema: z.ZodType<GenerateDrillReq> = z.object({
 
 export const drillGetReqSchema = z.object({ id: z.string().min(1).max(64) });
 
-/** 开始专题练习：studyMode = 以背题模式打开（不判分、不写作答记录） */
+/** 开始专题练习 */
 export const drillStartReqSchema = z.object({
-  id: z.string().min(1).max(64),
-  studyMode: z.boolean().optional()
+  id: z.string().min(1).max(64)
 });
 
 /** GitHub 私有仓库配置：repo 支持 owner/repo 或完整 URL；token 留空保持旧值 */
@@ -411,7 +413,10 @@ export const notesListReqSchema: z.ZodType<NotesListReq> = z.object({
   filters: z.object({
     targetType: z.enum(NOTE_TARGET_TYPES).optional(),
     questionId: z.string().max(64).optional(),
-    keyword: z.string().max(200).optional()
+    keyword: z.string().max(200).optional(),
+    module: z.enum(EXAM_MODULES).optional(),
+    sinceMs: z.number().int().positive().max(4_000_000_000_000).optional(),
+    untilMs: z.number().int().positive().max(4_000_000_000_000).optional()
   })
 });
 
@@ -484,7 +489,8 @@ export const saveStudyGoalReqSchema = z.object({
 });
 
 export const scoreTrendReqSchema = z.object({
-  limit: z.number().int().min(1).max(1000).optional()
+  limit: z.number().int().min(1).max(1000).optional(),
+  days: z.number().int().min(1).max(3650).optional()
 });
 
 /* ============================== 草稿纸笔迹 ============================== */
@@ -559,6 +565,7 @@ export const reqSchemas: { [K in IpcChannel]: z.ZodType<IpcContract[K]['req']> }
   'source:importPapers': z.object({
     paperIds: z.array(z.number().int().positive()).min(1).max(1000)
   }),
+  'source:cancelImport': emptyObject,
   'source:audit': z.object({
     questionId: z.string().min(1).max(64).optional(),
     repair: z.boolean().optional()
@@ -584,14 +591,13 @@ export const reqSchemas: { [K in IpcChannel]: z.ZodType<IpcContract[K]['req']> }
     sinceMs: z.number().int().positive().max(4_000_000_000_000).optional(),
     untilMs: z.number().int().positive().max(4_000_000_000_000).optional(),
     wrongAutoRemove: z.boolean().optional(),
-    order: z.enum(SCOPE_ORDERS).optional(),
-    studyMode: z.boolean().optional()
+    order: z.enum(SCOPE_ORDERS).optional()
   }),
   'analytics:scoreDistribution': z.object({ sessionId: z.string().min(1).max(64).optional() }),
   'analytics:sessionScore': z.object({ sessionId: z.string().min(1).max(64) }),
   'analytics:radar': days,
   'analytics:overview': emptyObject,
-  'analytics:moduleGaps': emptyObject,
+  'analytics:moduleGaps': days,
   'analytics:scoreTrend': scoreTrendReqSchema,
   'goals:get': emptyObject,
   'goals:set': saveStudyGoalReqSchema,
@@ -614,6 +620,7 @@ export const reqSchemas: { [K in IpcChannel]: z.ZodType<IpcContract[K]['req']> }
   'ai:getConfig': emptyObject,
   'ai:setConfig': aiSetConfigReqSchema,
   'ai:diagnose': days,
+  'ai:cancel': emptyObject,
   'ai:explainQuestion': aiExplainReqSchema,
   'ai:analysisHistory': pageReq,
   'drill:generate': generateDrillReqSchema,
@@ -640,6 +647,8 @@ export const reqSchemas: { [K in IpcChannel]: z.ZodType<IpcContract[K]['req']> }
   'draft:set': draftSetReqSchema,
   'db:backup': emptyObject,
   'db:restore': emptyObject,
+  'userdata:conflictStatus': emptyObject,
+  'userdata:resolveConflict': resolveUserDataConflictReqSchema,
   'app:openDataDir': emptyObject,
   'dialog:openFile': openFileReqSchema,
   'app:info': emptyObject,

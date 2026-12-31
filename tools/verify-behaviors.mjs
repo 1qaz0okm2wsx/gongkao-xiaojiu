@@ -1,5 +1,10 @@
 /**
- * tools/verify-behaviors.mjs — 关键交互的行为断言集合（一次跑完，失败即退出码非 0）。
+ * tools/verify-behaviors.mjs — 渲染层关键交互的行为断言集合（一次跑完，失败即退出码非 0）。
+ *
+ * ⚠️ 本脚本用无头 Edge 加载 out/renderer 并注入**假 window.api（MOCK）**，只验证渲染层布局/交互契约，
+ * 不启动 Electron、不验证主进程 / preload / SQLite / IPC handler。
+ * V-1 之后：`npm run verify:ui` 改为真实 Electron 套件（tools/verify-live-app.mjs）；
+ * 本脚本改由 `npm run verify:mock-ui` 调用，仅作渲染层快速回归（输出明确标 MOCK，不冒充真实验证）。
  *
  * 为什么需要它：静态截图只能证明「页面渲染出来了」，无法证明「功能真的生效」。
  * 前几轮正是靠行为断言抓出了三个 P0：
@@ -542,4 +547,4 @@ if (failed.length > 0) {
   console.log(`[verify-behaviors] FAILED: ${failed.map((f) => f.name).join(', ')}`);
   process.exit(1);
 }
-console.log('[verify-behaviors] ALL PASS');
+console.log('[verify-behaviors] MOCK ALL PASS（假 IPC：仅渲染层布局/交互；真实 Electron 请跑 npm run verify:ui）');

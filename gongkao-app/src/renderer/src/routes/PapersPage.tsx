@@ -15,6 +15,7 @@ import { ComposeDialog } from '@renderer/components/practice/ComposeDialog';
 import type { ComposeYearRange } from '@renderer/components/practice/ComposeDialog';
 import { useSourceProgress } from '@renderer/lib/useSourceProgress';
 import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
+import { useFocusTrap } from '@renderer/lib/focusTrap';
 import type {
   ContentPackPaper,
   PaperDetail,
@@ -216,6 +217,10 @@ export function PapersPage(): JSX.Element {
   const [detail, setDetail] = useState<PaperDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [preview, setPreview] = useState<Question | null>(null);
+  const detailDialogRef = useRef<HTMLDivElement>(null);
+  const previewDialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(detail !== null, detailDialogRef);
+  useFocusTrap(preview !== null, previewDialogRef);
   const [pdfMessage, setPdfMessage] = useState<string | null>(null);
   // 只有「本次操作确实在导入源卷」时才展示进度条；否则 useSourceProgress 会保留
   // 上一次导入的 done 事件，点已入库试卷时短暂显示过期进度。
@@ -473,11 +478,6 @@ export function PapersPage(): JSX.Element {
   };
 
   const openDetail = async (paper: PaperRow): Promise<void> => {
-    if (paper.id === '') {
-      // 旧库按 source 聚合的伪试卷没有稳定 paperId，无法读取章节/逐题详情
-      setError('这套卷来自旧版聚合数据（没有稳定试卷 id），无法查看详情；可直接开始练习。');
-      return;
-    }
     const seq = ++detailSeqRef.current;
     setDetailLoading(true);
     setPdfMessage(null);
@@ -564,13 +564,16 @@ export function PapersPage(): JSX.Element {
       return;
     }
     startingRef.current = true;
-    const busyKey = paper.id !== '' ? paper.id : paper.source;
+    const busyKey = paper.id;
     setError(null);
     setBusySource(busyKey);
     try {
       const paperId = await ensureImported(paper);
+      // P2-65：`source:<source>` 是按来源聚合的合成试卷，库里没有对应 papers 行，
+      // 交给 paper:startSource 的 source 回退分支按来源取题。
+      const resolvedPaperId = paperId.startsWith('source:') ? '' : paperId;
       const res = await invoke('paper:startSource', {
-        ...(paperId !== '' ? { paperId } : { source: paper.source }),
+        ...(resolvedPaperId !== '' ? { paperId: resolvedPaperId } : { source: paper.source }),
         // 历年试卷是 120 分钟考试：倒计时到 0 自动交卷。
         durationSeconds: 120 * 60
       });
@@ -804,7 +807,7 @@ export function PapersPage(): JSX.Element {
             <>
               <p>
                 申论历年试卷暂时没有读到本地 JSON。请确认 历年试卷/题库/申论 目录存在后重新打开本页；
-                这里会显示 1,652 套申论卷；试卷题只在历年试卷中练习，不会进入专题练习。
+                这里会显示本地申论历年试卷；试卷题只在历年试卷中练习，不会进入专题练习。
               </p>
               <button
                 type="button"
@@ -850,7 +853,7 @@ export function PapersPage(): JSX.Element {
             const rowTitle = sourceOnly
               ? '直接读取该卷 JSON，并开始练习'
               : '点击整行开始练习';
-            const busyKey = p.id !== '' ? p.id : p.source;
+            const busyKey = p.id;
             const startLabel = busySource === busyKey
               ? p.sourceOnly === true
                 ? '读取中…'
@@ -1033,6 +1036,10 @@ export function PapersPage(): JSX.Element {
           }}
         >
           <div
+            ref={detailDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="试卷详情"
             className="flex h-[86vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-white shadow-xl dark:bg-slate-800"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1159,6 +1166,10 @@ export function PapersPage(): JSX.Element {
           onClick={closePreview}
         >
           <div
+            ref={previewDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="题目与解析"
             className="max-h-[85vh] w-full max-w-3xl overflow-auto rounded-xl bg-white p-5 shadow-xl dark:bg-slate-800"
             onClick={(e) => e.stopPropagation()}
           >

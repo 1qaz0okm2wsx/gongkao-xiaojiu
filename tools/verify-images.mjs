@@ -48,16 +48,22 @@ for (const dir of packs) {
   const label = dir.split(/[\\/]/).pop() ?? dir;
   const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf-8').replace(/^﻿/, ''));
   let questions = [];
+  let missingShards = 0;
   for (const shard of manifest.shards ?? []) {
     const file = join(dir, shard.file);
-    if (!existsSync(file) || typeof shard.file !== 'string' || shard.file.includes('..')) continue;
+    if (!existsSync(file) || typeof shard.file !== 'string' || shard.file.includes('..')) {
+      missingShards += 1;
+      continue;
+    }
     const rows = JSON.parse(readFileSync(file, 'utf-8'));
     if (Array.isArray(rows)) questions.push(...rows);
   }
+  check(`[${label}] 分片齐全`, missingShards === 0, `缺失/非法 ${missingShards} 个`);
   let imageCount = 0;
   let remoteImages = 0;
   let rawImgTags = 0;
   let badData = 0;
+  let unknownDataImages = 0;
   const perQuestion = [];
   for (const q of questions) {
     const fields = [
@@ -69,8 +75,10 @@ for (const dir of packs) {
     ].filter((x) => typeof x === 'string');
     let count = 0;
     for (const text of fields) {
+      let matchedHere = 0;
       for (const match of text.matchAll(DATA_IMAGE_RE)) {
         count += 1;
+        matchedHere += 1;
         const mime = match[2];
         const bytes = Buffer.from(match[3], 'base64');
         const magic =
@@ -80,9 +88,14 @@ for (const dir of packs) {
               ? bytes.subarray(0, 3).equals(MAGIC.jpg)
               : mime === 'gif'
                 ? bytes.subarray(0, 4).equals(MAGIC.gif)
-                : bytes.subarray(0, 4).equals(MAGIC.webp);
+                : bytes.length >= 12 &&
+                  bytes.subarray(0, 4).equals(MAGIC.webp) &&
+                  bytes.subarray(8, 12).toString('ascii') === 'WEBP';
         if (!magic) badData += 1;
       }
+      // 其它形态的 data:image（如非标准 Markdown 语法）不被上面的正则识别 → 单独计为未知形态
+      const allData = (text.match(/data:image\//g) ?? []).length;
+      if (allData > matchedHere) unknownDataImages += allData - matchedHere;
       if (/!\[[^\]]*\]\((?:https?:)?\/\//.test(text)) remoteImages += 1;
       if (/<img\b/i.test(text)) rawImgTags += 1;
     }
@@ -94,8 +107,10 @@ for (const dir of packs) {
   if (imageCount > 0) packsWithImages += 1;
   check(
     `[${label}] data URI 图片可解码`,
-    badData === 0,
-    badData === 0 ? `${imageCount} 张` : `${badData} 张损坏`
+    badData === 0 && unknownDataImages === 0,
+    badData === 0 && unknownDataImages === 0
+      ? `${imageCount} 张`
+      : `${badData} 张损坏，${unknownDataImages} 处未知图片语法`
   );
   check(
     `[${label}] 无远程图片 / raw img 残留`,

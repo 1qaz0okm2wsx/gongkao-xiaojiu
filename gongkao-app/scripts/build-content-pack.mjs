@@ -195,7 +195,7 @@ if (rows.length === 0) {
   process.exit(1);
 }
 
-// 基础字段校验（更深层的选项/答案一致性由应用导入前的 jsonValueToDto 校验）
+// 基础字段校验（与 contentPackService.validatePackDto、tools/verify-content-pack.mjs 同口径）
 const errors = [];
 rows.forEach((row, index) => {
   if (typeof row !== 'object' || row === null) {
@@ -210,8 +210,47 @@ rows.forEach((row, index) => {
   if (typeof r.module !== 'string' || !EXAM_MODULES.has(r.module)) {
     errors.push(`#${index + 1} module 非法: ${String(r.module)}`);
   }
-  if (r.correctAnswer === undefined || r.correctAnswer === null) {
+  if (typeof r.explanation !== 'string' || r.explanation.trim() === '') {
+    errors.push(`#${index + 1} 缺少 explanation`);
+  }
+  const answer = r.correctAnswer;
+  const emptyAnswer =
+    answer === undefined ||
+    answer === null ||
+    (typeof answer === 'string' && answer.trim() === '') ||
+    (Array.isArray(answer) && answer.length === 0);
+  if (emptyAnswer) {
     errors.push(`#${index + 1} 缺少 correctAnswer`);
+  } else {
+    const answers = Array.isArray(answer) ? answer : [answer];
+    if (answers.some((item) => typeof item !== 'string' || item.trim() === '')) {
+      errors.push(`#${index + 1} correctAnswer 含空项/非字符串`);
+    }
+    if (r.type === 'single_choice' && answers.length !== 1) {
+      errors.push(`#${index + 1} 单选题答案数量必须为 1`);
+    }
+    if (
+      r.type === 'true_false' &&
+      (typeof answer !== 'string' || !['true', 'false', '正确', '错误', '对', '错'].includes(answer))
+    ) {
+      errors.push(`#${index + 1} 判断题答案非法: ${String(answer)}`);
+    }
+    if (r.type === 'single_choice' || r.type === 'multiple_choice') {
+      const options =
+        typeof r.options === 'object' && r.options !== null && !Array.isArray(r.options)
+          ? r.options
+          : null;
+      if (options === null || Object.keys(options).length < 2) {
+        errors.push(`#${index + 1} 选择题选项不足 2 个`);
+      } else {
+        const letters = new Set(Object.keys(options));
+        for (const item of answers) {
+          if (typeof item === 'string' && !letters.has(item.toUpperCase())) {
+            errors.push(`#${index + 1} 答案 ${item} 不在选项范围内`);
+          }
+        }
+      }
+    }
   }
 });
 if (errors.length > 0) {
@@ -304,13 +343,30 @@ if (shardTotal !== rows.length) {
   process.exit(1);
 }
 
+// V-8.7：可复现构建 —— createdAt 默认墙钟时间；传 --created-at <ISO> 或 SOURCE_DATE_EPOCH 可字节级复现
+let createdAt = new Date().toISOString();
+if (typeof args['created-at'] === 'string' && args['created-at'] !== '') {
+  const parsedDate = new Date(args['created-at']);
+  if (Number.isNaN(parsedDate.getTime())) {
+    console.error(`--created-at 不是合法时间：${args['created-at']}`);
+    process.exit(1);
+  }
+  createdAt = parsedDate.toISOString();
+} else if (process.env['SOURCE_DATE_EPOCH'] !== undefined) {
+  const epoch = Number(process.env['SOURCE_DATE_EPOCH']);
+  if (!Number.isFinite(epoch)) {
+    console.error(`SOURCE_DATE_EPOCH 非法：${process.env['SOURCE_DATE_EPOCH']}`);
+    process.exit(1);
+  }
+  createdAt = new Date(epoch * 1000).toISOString();
+}
 const manifest = {
   format: 'gongkao-content-pack',
   formatVersion: 1,
   packId,
   name,
   version,
-  createdAt: new Date().toISOString(),
+  createdAt,
   questionCount: rows.length,
   shards,
   ...(papers !== undefined ? { papers: papersForManifest(papers) } : {}),

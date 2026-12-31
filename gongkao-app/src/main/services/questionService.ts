@@ -928,6 +928,41 @@ export function mergeDuplicates(ctx: DbContext, keepId: string, removeIds: strin
     const keepUncertain = flagRows.some((r) => r.marked_uncertain === 1);
     if (keepFavorite) setLatestFlag(ctx, keepId, 'favorite', true);
     if (keepUncertain) setLatestFlag(ctx, keepId, 'uncertain', true);
+    // P0-3：被合并删除的题同样要写软墓碑 —— 否则下次导入（skip 策略）时按 fingerprint / externalId
+    // 都命不中已不存在的题，会把合并掉的重复题重新插回来（复活）。
+    if (removeIds.length > 0) {
+      const removedRows = queryAll<{ id: string; externalId: string | null; fingerprint: string }>(
+        ctx.raw,
+        `SELECT id, external_id AS externalId, fingerprint FROM questions
+         WHERE id IN (${removeIds.map(() => '?').join(',')})`,
+        removeIds
+      );
+      rememberDeletedQuestions(ctx, removedRows);
+      // 被删题上的错题本逐题覆盖（kept / removed）迁到保留题：保留题已有覆盖时以保留题为准，
+      // 否则取被删题里最新的一条。放在 refreshLatestOutcome 之前 —— 若保留题合并后的最近一次
+      // 作答又答错了，refreshLatestOutcome 会按「答错即清覆盖」的既有口径把它清掉。
+      const keepOverride = queryOne<{ state: string }>(
+        ctx.raw,
+        'SELECT state FROM wrong_book_overrides WHERE question_id = ?',
+        [keepId]
+      );
+      if (keepOverride === undefined) {
+        const removedOverride = queryOne<{ state: string; updated_at: number }>(
+          ctx.raw,
+          `SELECT state, updated_at FROM wrong_book_overrides
+           WHERE question_id IN (${removeIds.map(() => '?').join(',')})
+           ORDER BY updated_at DESC LIMIT 1`,
+          removeIds
+        );
+        if (removedOverride !== undefined) {
+          ctx.raw
+            .prepare(
+              'INSERT INTO wrong_book_overrides (question_id, state, updated_at) VALUES (?, ?, ?)'
+            )
+            .run(keepId, removedOverride.state, removedOverride.updated_at);
+        }
+      }
+    }
     // 记录迁移完毕后重算保留题的最近一次作答（迁移可能带入更新的记录），并清掉被删题的物化行
     refreshLatestOutcome(ctx, keepId);
     dropLatestOutcomes(ctx, removeIds);

@@ -6,7 +6,9 @@
  *   - catalog.json 的 totalPapers / totalQuestions 与实际条目一致；
  *   - paperId / source 不重复；questionCount 与 questionIds.length 一致；
  *   - 每套卷的源 JSON 存在，且 solutions 数量与 questionCount 一致；
- *   - 行测每题有正确答案，行测 / 申论每题有解析（solution 或 solutionAccessories）；
+ *   - 行测每题有正确答案；行测 / 申论每题有解析（solution 或 solutionAccessories）——
+ *     申论源数据已知缺失的题位登记在 `tools/verify-source-known-gaps.json` 基线中，
+ *     未登记的新缺口直接失败（不再静默 warn 通过）；
  *   - catalog 的 jsonFile 真实存在；pdfFile 只允许在 PDF 真实存在时保留（悬空即失败）。
  *
  * 内容包的 manifest/sha256/图片由 `npm run verify:content` 与 `npm run verify:images` 检查。
@@ -24,6 +26,7 @@ const SUBJECTS = [
   { name: '申论', dir: '申论' }
 ];
 
+const KNOWN_GAPS_FILE = join(dirname(fileURLToPath(import.meta.url)), 'verify-source-known-gaps.json');
 let failures = 0;
 let warnings = 0;
 
@@ -33,6 +36,18 @@ function pass(label, detail = '') {
 function fail(label, detail = '') {
   failures += 1;
   console.log(`FAIL  ${label}${detail === '' ? '' : ` — ${detail}`}`);
+}
+
+let knownGapsBySubject = {};
+try {
+  const parsed = JSON.parse(readFileSync(KNOWN_GAPS_FILE, 'utf8'));
+  if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    knownGapsBySubject = parsed;
+  } else {
+    fail('已知缺口基线格式非法', KNOWN_GAPS_FILE);
+  }
+} catch (error) {
+  fail('读取已知缺口基线失败', `${KNOWN_GAPS_FILE} — ${error instanceof Error ? error.message : String(error)}`);
 }
 function warn(label, detail = '') {
   warnings += 1;
@@ -133,7 +148,10 @@ for (const subject of SUBJECTS) {
   let missingAnswer = 0;
   let missingExplanation = 0;
   const missingExplanationPapers = [];
+  const missingExplanationKeys = [];
   const missingAnswerSamples = [];
+  const knownGapsRaw = knownGapsBySubject[subject.name];
+  const knownGaps = new Set(Array.isArray(knownGapsRaw) ? knownGapsRaw.map((k) => String(k)) : []);
 
   for (const paper of papers) {
     if (paperIds.has(paper.paperId)) fail(`[${subject.name}] paperId 重复：${paper.paperId}`);
@@ -183,6 +201,7 @@ for (const subject of SUBJECTS) {
       if (!explanationOf(solution)) {
         missingExplanation += 1;
         paperMissingExplanation += 1;
+        missingExplanationKeys.push(`${String(paper.paperId)}:${String(solution?.id)}`);
       }
       if (subject.name === '行测' && !answerOf(solution)) {
         missingAnswer += 1;
@@ -220,14 +239,32 @@ for (const subject of SUBJECTS) {
     pass(`[${subject.name}] 正确答案完整`, subject.name === '行测' ? `${totalSlots}/${totalSlots}` : '主观题不适用');
   }
   if (missingExplanation > 0) {
-    warn(
-      `[${subject.name}] 解析有空缺`,
-      `${missingExplanation} 个题位；${missingExplanationPapers.slice(0, 10).join('；')}${
-        missingExplanationPapers.length > 10 ? '…' : ''
-      }`
-    );
+    const newMissing = missingExplanationKeys.filter((key) => !knownGaps.has(key));
+    if (newMissing.length > 0) {
+      fail(
+        `[${subject.name}] 解析有空缺`,
+        `${missingExplanation} 个题位，其中 ${newMissing.length} 个未登记在已知缺口基线：${newMissing
+          .slice(0, 10)
+          .join('；')}${newMissing.length > 10 ? '…' : ''}`
+      );
+    } else {
+      pass(
+        `[${subject.name}] 解析完整（已知源缺口无新增）`,
+        `${missingExplanation}/${totalSlots} 个题位缺少解析，全部登记在 verify-source-known-gaps.json 基线（源数据未提供，不伪造）`
+      );
+      if (missingExplanationPapers.length > 0) {
+        info(`[${subject.name}] 已知缺口分布`, missingExplanationPapers.slice(0, 5).join('；'));
+      }
+    }
   } else {
     pass(`[${subject.name}] 解析完整`, `${totalSlots}/${totalSlots}`);
+  }
+  const resolvedKnown = [...knownGaps].filter((key) => !missingExplanationKeys.includes(key));
+  if (resolvedKnown.length > 0) {
+    info(
+      `[${subject.name}] 已知缺口已补回`,
+      `${resolvedKnown.length} 条基线记录已不再缺失，可从 verify-source-known-gaps.json 移除`
+    );
   }
   info(
     `[${subject.name}] 去重题 / 复用`,
@@ -252,8 +289,8 @@ for (const subject of SUBJECTS) {
 }
 
 console.log('');
-if (failures > 0) {
+if (failures > 0 || warnings > 0) {
   console.log(`[verify-source-library] FAIL（${failures} 项失败，${warnings} 项警告）`);
   process.exit(1);
 }
-console.log(`[verify-source-library] PASS（${warnings} 项警告）`);
+console.log('[verify-source-library] PASS（0 项警告）');

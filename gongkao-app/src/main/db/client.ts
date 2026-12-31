@@ -33,6 +33,208 @@ export interface DbContext {
 let context: DbContext | null = null;
 
 /** 首次建表的内嵌 DDL（与 schema.ts 保持一致；幂等） */
+/**
+ * Q-4：模块正确率日粒度汇总表 + 触发器维护。
+ *
+ * `moduleSummary` 原实现每次 GROUP BY 全量 answer_records JOIN questions，扫描量随作答数线性增长。
+ * 改为按「本地自然日 + 模块」累计 answered/correct/time_count/sum_time/sum_sq（均值和总体标准差可由
+ * 和式精确还原），由触发器在 answer_records 增删改、题目删除/换模块时同步维护。
+ * `moduleSummary` 对 days 筛选仍保留精确边界：整日走汇总表，cutoff 所在日走原始记录补齐。
+ */
+const MODULE_DAILY_STATS_DDL = `
+CREATE TABLE IF NOT EXISTS module_daily_stats (
+  day TEXT NOT NULL,
+  module TEXT NOT NULL,
+  answered INTEGER NOT NULL DEFAULT 0,
+  correct INTEGER NOT NULL DEFAULT 0,
+  time_count INTEGER NOT NULL DEFAULT 0,
+  sum_time REAL NOT NULL DEFAULT 0,
+  sum_sq REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, module)
+);
+
+CREATE TRIGGER IF NOT EXISTS answer_records_mds_insert
+AFTER INSERT ON answer_records
+WHEN NEW.is_correct IS NOT NULL
+BEGIN
+  INSERT OR IGNORE INTO module_daily_stats (day, module, answered, correct, time_count, sum_time, sum_sq)
+  SELECT strftime('%Y-%m-%d', NEW.answered_at / 1000, 'unixepoch', 'localtime'), q.module, 0, 0, 0, 0, 0
+  FROM questions q WHERE q.id = NEW.question_id;
+  UPDATE module_daily_stats
+  SET answered = answered + 1,
+      correct = correct + NEW.is_correct,
+      time_count = time_count + (CASE WHEN NEW.time_spent_seconds IS NOT NULL THEN 1 ELSE 0 END),
+      sum_time = sum_time + COALESCE(NEW.time_spent_seconds, 0),
+      sum_sq = sum_sq + COALESCE(NEW.time_spent_seconds, 0) * COALESCE(NEW.time_spent_seconds, 0)
+  WHERE day = strftime('%Y-%m-%d', NEW.answered_at / 1000, 'unixepoch', 'localtime')
+    AND module = (SELECT q.module FROM questions q WHERE q.id = NEW.question_id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS answer_records_mds_update
+AFTER UPDATE ON answer_records
+BEGIN
+  UPDATE module_daily_stats
+  SET answered = answered - 1,
+      correct = correct - OLD.is_correct,
+      time_count = time_count - (CASE WHEN OLD.time_spent_seconds IS NOT NULL THEN 1 ELSE 0 END),
+      sum_time = sum_time - COALESCE(OLD.time_spent_seconds, 0),
+      sum_sq = sum_sq - COALESCE(OLD.time_spent_seconds, 0) * COALESCE(OLD.time_spent_seconds, 0)
+  WHERE OLD.is_correct IS NOT NULL
+    AND day = strftime('%Y-%m-%d', OLD.answered_at / 1000, 'unixepoch', 'localtime')
+    AND module = (SELECT q.module FROM questions q WHERE q.id = OLD.question_id);
+  DELETE FROM module_daily_stats
+  WHERE OLD.is_correct IS NOT NULL
+    AND answered <= 0
+    AND day = strftime('%Y-%m-%d', OLD.answered_at / 1000, 'unixepoch', 'localtime')
+    AND module = (SELECT q.module FROM questions q WHERE q.id = OLD.question_id);
+  INSERT OR IGNORE INTO module_daily_stats (day, module, answered, correct, time_count, sum_time, sum_sq)
+  SELECT strftime('%Y-%m-%d', NEW.answered_at / 1000, 'unixepoch', 'localtime'), q.module, 0, 0, 0, 0, 0
+  FROM questions q
+  WHERE q.id = NEW.question_id AND NEW.is_correct IS NOT NULL;
+  UPDATE module_daily_stats
+  SET answered = answered + 1,
+      correct = correct + NEW.is_correct,
+      time_count = time_count + (CASE WHEN NEW.time_spent_seconds IS NOT NULL THEN 1 ELSE 0 END),
+      sum_time = sum_time + COALESCE(NEW.time_spent_seconds, 0),
+      sum_sq = sum_sq + COALESCE(NEW.time_spent_seconds, 0) * COALESCE(NEW.time_spent_seconds, 0)
+  WHERE NEW.is_correct IS NOT NULL
+    AND day = strftime('%Y-%m-%d', NEW.answered_at / 1000, 'unixepoch', 'localtime')
+    AND module = (SELECT q.module FROM questions q WHERE q.id = NEW.question_id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS answer_records_mds_delete
+AFTER DELETE ON answer_records
+WHEN OLD.is_correct IS NOT NULL
+BEGIN
+  UPDATE module_daily_stats
+  SET answered = answered - 1,
+      correct = correct - OLD.is_correct,
+      time_count = time_count - (CASE WHEN OLD.time_spent_seconds IS NOT NULL THEN 1 ELSE 0 END),
+      sum_time = sum_time - COALESCE(OLD.time_spent_seconds, 0),
+      sum_sq = sum_sq - COALESCE(OLD.time_spent_seconds, 0) * COALESCE(OLD.time_spent_seconds, 0)
+  WHERE day = strftime('%Y-%m-%d', OLD.answered_at / 1000, 'unixepoch', 'localtime')
+    AND module = (SELECT q.module FROM questions q WHERE q.id = OLD.question_id);
+  DELETE FROM module_daily_stats
+  WHERE answered <= 0
+    AND day = strftime('%Y-%m-%d', OLD.answered_at / 1000, 'unixepoch', 'localtime')
+    AND module = (SELECT q.module FROM questions q WHERE q.id = OLD.question_id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS questions_mds_delete
+BEFORE DELETE ON questions
+BEGIN
+  UPDATE module_daily_stats
+  SET answered = answered - (
+        SELECT COUNT(*) FROM answer_records ar
+        WHERE ar.question_id = OLD.id AND ar.is_correct IS NOT NULL
+          AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+      ),
+      correct = correct - (
+        SELECT COALESCE(SUM(ar.is_correct), 0) FROM answer_records ar
+        WHERE ar.question_id = OLD.id AND ar.is_correct IS NOT NULL
+          AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+      ),
+      time_count = time_count - (
+        SELECT COUNT(ar.time_spent_seconds) FROM answer_records ar
+        WHERE ar.question_id = OLD.id AND ar.is_correct IS NOT NULL
+          AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+      ),
+      sum_time = sum_time - (
+        SELECT COALESCE(SUM(ar.time_spent_seconds), 0) FROM answer_records ar
+        WHERE ar.question_id = OLD.id AND ar.is_correct IS NOT NULL
+          AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+      ),
+      sum_sq = sum_sq - (
+        SELECT COALESCE(SUM(ar.time_spent_seconds * ar.time_spent_seconds), 0) FROM answer_records ar
+        WHERE ar.question_id = OLD.id AND ar.is_correct IS NOT NULL
+          AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+      )
+  WHERE module = OLD.module
+    AND EXISTS (
+      SELECT 1 FROM answer_records ar
+      WHERE ar.question_id = OLD.id AND ar.is_correct IS NOT NULL
+        AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+    );
+  DELETE FROM module_daily_stats WHERE module = OLD.module AND answered <= 0;
+END;
+
+CREATE TRIGGER IF NOT EXISTS questions_mds_module_update
+AFTER UPDATE OF module ON questions
+WHEN OLD.module <> NEW.module
+BEGIN
+  INSERT OR IGNORE INTO module_daily_stats (day, module, answered, correct, time_count, sum_time, sum_sq)
+  SELECT strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime'), NEW.module, 0, 0, 0, 0, 0
+  FROM answer_records ar
+  WHERE ar.question_id = NEW.id AND ar.is_correct IS NOT NULL
+  GROUP BY 1;
+  UPDATE module_daily_stats
+  SET answered = answered + (
+        SELECT COUNT(*) FROM answer_records ar
+        WHERE ar.question_id = NEW.id AND ar.is_correct IS NOT NULL
+          AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+      ),
+      correct = correct + (
+        SELECT COALESCE(SUM(ar.is_correct), 0) FROM answer_records ar
+        WHERE ar.question_id = NEW.id AND ar.is_correct IS NOT NULL
+          AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+      ),
+      time_count = time_count + (
+        SELECT COUNT(ar.time_spent_seconds) FROM answer_records ar
+        WHERE ar.question_id = NEW.id AND ar.is_correct IS NOT NULL
+          AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+      ),
+      sum_time = sum_time + (
+        SELECT COALESCE(SUM(ar.time_spent_seconds), 0) FROM answer_records ar
+        WHERE ar.question_id = NEW.id AND ar.is_correct IS NOT NULL
+          AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+      ),
+      sum_sq = sum_sq + (
+        SELECT COALESCE(SUM(ar.time_spent_seconds * ar.time_spent_seconds), 0) FROM answer_records ar
+        WHERE ar.question_id = NEW.id AND ar.is_correct IS NOT NULL
+          AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+      )
+  WHERE module = NEW.module
+    AND EXISTS (
+      SELECT 1 FROM answer_records ar
+      WHERE ar.question_id = NEW.id AND ar.is_correct IS NOT NULL
+        AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+    );
+  UPDATE module_daily_stats
+  SET answered = answered - (
+        SELECT COUNT(*) FROM answer_records ar
+        WHERE ar.question_id = NEW.id AND ar.is_correct IS NOT NULL
+          AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+      ),
+      correct = correct - (
+        SELECT COALESCE(SUM(ar.is_correct), 0) FROM answer_records ar
+        WHERE ar.question_id = NEW.id AND ar.is_correct IS NOT NULL
+          AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+      ),
+      time_count = time_count - (
+        SELECT COUNT(ar.time_spent_seconds) FROM answer_records ar
+        WHERE ar.question_id = NEW.id AND ar.is_correct IS NOT NULL
+          AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+      ),
+      sum_time = sum_time - (
+        SELECT COALESCE(SUM(ar.time_spent_seconds), 0) FROM answer_records ar
+        WHERE ar.question_id = NEW.id AND ar.is_correct IS NOT NULL
+          AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+      ),
+      sum_sq = sum_sq - (
+        SELECT COALESCE(SUM(ar.time_spent_seconds * ar.time_spent_seconds), 0) FROM answer_records ar
+        WHERE ar.question_id = NEW.id AND ar.is_correct IS NOT NULL
+          AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+      )
+  WHERE module = OLD.module
+    AND EXISTS (
+      SELECT 1 FROM answer_records ar
+      WHERE ar.question_id = NEW.id AND ar.is_correct IS NOT NULL
+        AND strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') = module_daily_stats.day
+    );
+  DELETE FROM module_daily_stats WHERE module = OLD.module AND answered <= 0;
+END;
+`;
+
 const BOOTSTRAP_DDL = `
 CREATE TABLE IF NOT EXISTS questions (
   id TEXT PRIMARY KEY,
@@ -275,6 +477,7 @@ CREATE INDEX IF NOT EXISTS wrong_book_overrides_state_idx ON wrong_book_override
 
 CREATE TABLE IF NOT EXISTS source_question_index (
   external_id TEXT PRIMARY KEY,
+  subject TEXT NOT NULL DEFAULT 'xingce',
   paper_id INTEGER NOT NULL,
   paper_source TEXT NOT NULL DEFAULT '',
   json_path TEXT NOT NULL,
@@ -297,6 +500,7 @@ CREATE TABLE IF NOT EXISTS question_repair_logs (
 );
 CREATE INDEX IF NOT EXISTS question_repair_logs_question_idx ON question_repair_logs (question_id, repaired_at);
 CREATE INDEX IF NOT EXISTS question_repair_logs_time_idx ON question_repair_logs (repaired_at);
+${MODULE_DAILY_STATS_DDL}
 `;
 
 /**
@@ -391,6 +595,13 @@ function initFts(raw: Database.Database): boolean {
       raw.exec(FTS_DDL);
       if (before === null) rebuildNoteFts(raw);
     }
+    // P2-57：自愈对账 —— notes 行数与 notes_fts 行数不一致（旧版非事务写入中途崩溃）时全量重建
+    const noteCount = (raw.prepare('SELECT COUNT(*) AS c FROM notes').get() as { c: number }).c;
+    const ftsCount = (raw.prepare('SELECT COUNT(*) AS c FROM notes_fts').get() as { c: number }).c;
+    if (noteCount !== ftsCount) {
+      console.warn(`[db] notes_fts 行数不一致（notes=${noteCount}, fts=${ftsCount}），正在重建索引`);
+      rebuildNoteFts(raw);
+    }
     return true;
   } catch (error) {
     // FTS5 / trigram 不可用：降级为 LIKE 搜索，不影响其他功能
@@ -408,7 +619,7 @@ function initFts(raw: Database.Database): boolean {
  * - 结构性变更（建表 + 回填数据 + 重建索引）登记在 MIGRATIONS，按 version 递增执行；
  * - 执行前记录 user_version，成功后才推进，失败会抛出并保持原版本（下次启动重试）。
  */
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 16;
 const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> = [
   // 登记格式（发布后加列时追加，勿删历史条目）：
   // v2 -> v3：导入批次关联（老库补列，新导入的题目可追溯到批次）
@@ -428,7 +639,9 @@ const COLUMN_MIGRATIONS: Array<{ table: string; column: string; ddl: string }> =
   { table: 'practice_sessions', column: 'last_active_at', ddl: 'ALTER TABLE practice_sessions ADD COLUMN last_active_at INTEGER' },
   // v11 -> v12：暂停状态持久化（离开做题页/重开应用后仍能恢复暂停与累计时长）
   { table: 'practice_sessions', column: 'paused_total_ms', ddl: 'ALTER TABLE practice_sessions ADD COLUMN paused_total_ms INTEGER NOT NULL DEFAULT 0' },
-  { table: 'practice_sessions', column: 'paused_at', ddl: 'ALTER TABLE practice_sessions ADD COLUMN paused_at INTEGER' }
+  { table: 'practice_sessions', column: 'paused_at', ddl: 'ALTER TABLE practice_sessions ADD COLUMN paused_at INTEGER' },
+  // v14 -> v15：源题库索引区分行测/申论（申论 external_id 带 shenlun- 前缀，json_path 相对申论根）
+  { table: 'source_question_index', column: 'subject', ddl: "ALTER TABLE source_question_index ADD COLUMN subject TEXT NOT NULL DEFAULT 'xingce'" }
 ];
 
 interface Migration {
@@ -506,9 +719,9 @@ const MIGRATIONS: readonly Migration[] = [
     description: '新增 question_latest_outcome 物化表并从 answer_records 回填',
     up: (raw) => {
       raw.exec(QUESTION_LATEST_OUTCOME_DDL);
-      // 回填：每题取「已作答」记录中 answered_at 最新的一条。
-      // 口径必须与 ATTEMPTED_SQL 一致——仅浏览未作答的记录（is_correct 为 NULL 且答案为空中）
-      // 若参与最近一次判定，会把真错题误判为已订正，污染错题本与模块正确率。
+      // 回填：每题取「有作答内容」记录中 answered_at 最新的一条（P2-26：这里用的是迁移当时的
+      // RAW 谓词「is_correct 非空或答案非空」，不是 ATTEMPTED_SQL=graded_at；升序迁移保证
+      // v10 随后会用 graded_at 口径整体重建物化表，最终态恒为 GRADED_SQL）。
       raw.exec(`
         INSERT INTO question_latest_outcome (question_id, is_correct, answered_at, answered_count)
         SELECT question_id, is_correct, answered_at, cnt FROM (
@@ -688,7 +901,8 @@ const MIGRATIONS: readonly Migration[] = [
           uncertain_at = excluded.uncertain_at,
           updated_at = excluded.updated_at
       `);
-      // 老库物化表按当前 ATTEMPTED_SQL 口径重建一次，避免历史空白答案误判。
+      // P2-26：v8 重建用的是 RAW 谓词（有作答内容即算），随后 v10 会按 graded_at 口径再次重建；
+      // 迁移按 version 升序固定执行，因此最终物化表口径恒为 ATTEMPTED_SQL(=GRADED_SQL)。
       raw.exec(`DELETE FROM question_latest_outcome`);
       raw.exec(`
         INSERT INTO question_latest_outcome (question_id, is_correct, answered_at, answered_count)
@@ -758,6 +972,40 @@ const MIGRATIONS: readonly Migration[] = [
         CREATE UNIQUE INDEX IF NOT EXISTS notes_question_target_uq
           ON notes (target_id)
           WHERE target_type = 'question' AND target_id IS NOT NULL;
+      `);
+    }
+  },
+  {
+    version: 15,
+    description: '源题库索引按 subject 重建（清空被申论裸 id 覆盖污染的旧索引并失效索引标记）',
+    up: (raw) => {
+      // 旧实现把申论题的裸数字 id 写进 source_question_index：既查不到（questions.external_id 是
+      // shenlun- 前缀），又用 INSERT OR REPLACE 覆盖了 13 个与行测撞车 id 的行测行；json_path 还
+      // 相对申论根，修复时却按行测根解析。旧行无法区分归属 → 清空并删索引标记，下次
+      // ensureSourceIndex / source:refreshIndex 按 subject 重建（行测 + 申论）。
+      raw.exec('DELETE FROM source_question_index');
+      raw.exec("DELETE FROM app_kv WHERE key IN ('source.index.builtAt', 'source.index.complete')");
+    }
+  },
+  {
+    version: 16,
+    description: '模块正确率日粒度汇总表 module_daily_stats + 触发器 + 从 answer_records 回填',
+    up: (raw) => {
+      raw.exec(MODULE_DAILY_STATS_DDL);
+      // 幂等重建：迁移重跑/老库升级都从 answer_records 全量回填一次
+      raw.exec('DELETE FROM module_daily_stats');
+      raw.exec(`
+        INSERT INTO module_daily_stats (day, module, answered, correct, time_count, sum_time, sum_sq)
+        SELECT strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') AS day,
+               q.module AS module,
+               COUNT(*) AS answered,
+               SUM(ar.is_correct) AS correct,
+               SUM(CASE WHEN ar.time_spent_seconds IS NOT NULL THEN 1 ELSE 0 END) AS time_count,
+               COALESCE(SUM(ar.time_spent_seconds), 0) AS sum_time,
+               COALESCE(SUM(ar.time_spent_seconds * ar.time_spent_seconds), 0) AS sum_sq
+        FROM answer_records ar JOIN questions q ON q.id = ar.question_id
+        WHERE ar.is_correct IS NOT NULL
+        GROUP BY day, q.module
       `);
     }
   }

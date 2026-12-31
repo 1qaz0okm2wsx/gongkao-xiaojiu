@@ -448,6 +448,12 @@ export const sourceQuestionIndex = sqliteTable(
   'source_question_index',
   {
     externalId: text('external_id').primaryKey(),
+    /**
+     * 所属题库：xingce=行测（external_id 为裸粉笔 id，json_path 相对行测根）；
+     * shenlun=申论（external_id 带 `shenlun-` 前缀，json_path 相对申论根）。
+     * 加这一列之前，申论索引写的是裸 id（会与 13 个行测 id 撞车互相覆盖）且无法区分路径根。
+     */
+    subject: text('subject').$type<'xingce' | 'shenlun'>().notNull().default('xingce'),
     paperId: integer('paper_id').notNull(),
     paperSource: text('paper_source').notNull().default(''),
     /** 源 JSON 相对题库根目录的路径 */
@@ -506,7 +512,11 @@ export const statsSnapshots = sqliteTable(
     sessionId: text('session_id'),
     /** 本次会话得分（正确率×100） */
     sessionScore: integer('session_score'),
-    /** JSON：各模块正确率向量 { [module]: { accuracy, answered, correct } }，用于趋势与对比 */
+    /**
+     * JSON：各模块正确率向量 { [module]: { accuracy, answered, correct } }。
+     * P2-31：当前预测分趋势直接用 score_estimate/total_answers，不消费此列；但备份导出/导入
+     * （userDataService）与测试会读写它，保留用于审计与后续分析功能。
+     */
     moduleVector: text('module_vector', { mode: 'json' })
       .$type<Record<string, { accuracy: number; answered: number; correct: number }>>()
       .notNull()
@@ -557,6 +567,27 @@ export const questionLatestOutcome = sqliteTable(
   (t) => ({
     correctIdx: index('question_latest_outcome_correct_idx').on(t.isCorrect, t.answeredAt),
     answeredIdx: index('question_latest_outcome_answered_idx').on(t.answeredAt)
+  })
+);
+
+/**
+ * 模块正确率日粒度汇总表（Q-4）：由 answer_records 上的触发器自动维护，
+ * moduleSummary 直接从这里聚合，避免每次全量扫描 answer_records。
+ * day = 本地自然日 YYYY-MM-DD；sum_time/sum_sq 仅统计 time_spent_seconds 非空记录（time_count 计数）。
+ */
+export const moduleDailyStats = sqliteTable(
+  'module_daily_stats',
+  {
+    day: text('day').notNull(),
+    module: text('module').notNull(),
+    answered: integer('answered').notNull().default(0),
+    correct: integer('correct').notNull().default(0),
+    timeCount: integer('time_count').notNull().default(0),
+    sumTime: real('sum_time').notNull().default(0),
+    sumSq: real('sum_sq').notNull().default(0)
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.day, t.module] })
   })
 );
 
@@ -629,3 +660,4 @@ export type QuestionLatestFlagsRow = typeof questionLatestFlags.$inferSelect;
 export type QuestionLatestOutcomeRow = typeof questionLatestOutcome.$inferSelect;
 export type SourceQuestionIndexRow = typeof sourceQuestionIndex.$inferSelect;
 export type QuestionRepairLogRow = typeof questionRepairLogs.$inferSelect;
+export type ModuleDailyStatsRow = typeof moduleDailyStats.$inferSelect;

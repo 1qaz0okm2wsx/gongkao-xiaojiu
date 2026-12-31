@@ -13,12 +13,51 @@
 
 ## P1（健壮性 / 数据）
 
-（当前无 P1 待办。历史三项——FTS 统一封装 / zip 批量导出+全库备份 / 错因双视角——已于 2026-11-24 落地，详见已修复区。）
+（历史三项——FTS 统一封装 / zip 批量导出+全库备份 / 错因双视角——已于 2026-11-24 落地，详见已修复区。）
+
+### 2026-12-30 审计报告（`待完善.md`）修复队列 — 进行中
+
+- [x] P0-3 `mergeDuplicates` 写墓碑 + 迁移错题本覆盖（`tests/p0Regression.test.ts`）
+- [x] P0-5 `wrong_book_overrides` 导入跳过库内不存在的题（不再整库回滚）
+- [x] P0-1 + P0-2 申论索引 `subject` 命名空间 + `repairQuestion` 路由（`tests/sourceIndexSubject.test.ts`，schema v15）
+- [x] P0-4（已降级为静态隐患）空题干/空解析改为跳过单题并警告（`paperAfterSkipping` 同步收缩章节/题量/题位，`statusOf` 按入库有效题量；`tests/p0QuestionSkip.test.ts` 3 例）
+- [x] S-1 AI 地址严格回环守卫（`tests/securityRegression.test.ts`）
+- [x] S-3 内容包 `packId` 白名单 + `persistPackPdfs` 纵深防御（`tests/securityHardening.test.ts`）
+- [x] S-4 IPv4-mapped IPv6 十六进制绕过（`tests/urlSafety.test.ts` +3）；DNS rebinding TOCTOU 已加固（`node:http/https` 固定校验地址 `createPinnedLookup`，`tests/imageDownload.test.ts` 12 例）；同批 PDF/申论 realpath 包含性加固（`tests/securityHardening.test.ts` +6）
+- [x] S-5 CSV 公式注入中和 + 导入还原（`tests/securityRegression.test.ts`）
+- [x] S-8 `setSourceRoot` 校验 + 源 JSON 包含性复检（`tests/securityHardening.test.ts`）
+- [x] S-9 资产索引 `entry.file` 单段名校验 + realpath（`tests/securityHardening.test.ts`）
+- [x] S-6 恢复备份 / 内容包重建后强制「冲突待确认」状态（`tests/userDataConflict.test.ts` 9 例 + `UserDataConflictBanner.tsx` + 2 个 IPC）
+- [x] S-7 恢复原子替换 + 安全副本含 WAL + 启动自动恢复兜底（`tests/dbRestoreAtomic.test.ts` 6 例 + `reconcileRestoreArtifacts`）
+- [x] S-10 导入资源耗尽（字节/分片/题量/行数上限前置校验）（`tests/importLimits.test.ts` 11 + `tests/contentPackLimits.test.ts` 7 + `tests/contentRepo.test.ts` +5）
+- [x] S-11 `GONGKAO_DEBUG_PORT` 仅开发态（打包态需 `GONGKAO_DEBUG_ALLOW_PACKAGED=1`，`tests/debugPort.test.ts` 4 例）；被跟踪日志/`.cache` 等 20,806 文件已于 2026-12-31 `git rm -r --cached` 清理（ignored tracked 0，索引备份在 `.cache/git-index-before-cleanup-20261231.bin`，未提交）
+- [x] F-1 11 个零入口 IPC 通道接线（notes:export/exportAll、analytics:knowledgeCounts、tag:create、session:start、drill:* 6；`tests/ipcRendererWiring.test.ts` + `tests/handlersWiring.test.ts`）
+- [x] F-2 按 2026-12-02 口径：删 BankTabs、删假自动导入开关、ContentPackPanel(recovery)/ContentRepoPanel 仅恢复页、KnowledgeTree 挂错题本、essay 入口、隐藏路由保留（`tests/ipcRendererWiring.test.ts`）
+- [x] F-3 TipTap 富文本双模式（`src/renderer/src/lib/richText.ts` + `RichTextNoteEditor.tsx` + 两个笔记编辑器 contentJson；`tests/renderer/richText.test.ts`、`tests/essayDraftLimit.test.ts`）
+- [x] F-4 分析页 moduleGaps/scoreTrend 时间筛选（后端 SQL + IPC days + 前端；`tests/goals.test.ts`）
+- [x] F-5 组卷引擎支持 subModuleCounts（`tests/paperComposer.test.ts` +4）
+- [x] F-6 AI 专题选题真实薄弱子模块 + 200 候选池（`tests/drillAi.test.ts` 4）
+- [x] F-7 targetScore / examDate / selfAssessmentScore 三字段落地（`tests/renderer/goalProgress.test.ts`）
+- [x] F-8 moduleGoalGaps 仅 6 个行测模块（`tests/goals.test.ts`）
+- [x] F-9 延期判分未判分时 percent=null（`tests/scoringDeferred.test.ts` 3）
+- [x] F-10 派生个人数据 JSON 剥离 base64 data:image（`tests/personalDataImageStrip.test.ts` 2）
+- [x] F-11 内容包试卷导入 savepoint 隔离（`tests/contentPack.test.ts` +1）
+- [x] F-12 导入改 executeImportAsync（`tests/importAsync.test.ts` 3）
+- [x] F-13 申论组卷地区/难度/近 N 天筛选（`tests/shenlunComposeFilters.test.ts` 4）
+- [x] F-14 DrillsPage 专题选题完整 UI + 空态区分（`tests/handlersWiring.test.ts`）
+- [x] F-15 笔记模块/时间筛选（`tests/notesFilter.test.ts` +3）
+- [x] F-16 笔记 FTS 相关度排序保留 + 分页（`tests/notesFilter.test.ts` +2）
+- [x] F-17 AI max_tokens/usage/响应缓存/ai:cancel（`tests/aiCost.test.ts` 6；ai_analyses 保留策略按产品决策不做）
+- [x] F-18 AI 重试分类 + 指数退避 + Retry-After（`tests/aiRetry.test.ts` 6）
+- [x] F-19 除 F19-10 快捷键配置化 / F19-12 i18n / F19-11 其余自定义弹窗外全部修复（`tests/renderer/f19Wiring.test.ts`、`tests/essayDraftLimit.test.ts`、`tests/analyticsTags.test.ts`）
+- [x] P2/P3 72 条：第一批 P2-1/2/3/4/6/7/18/25/40/41/42/43/44/45/46/47/63（`tests/p2Fixes.test.ts` 6 例 + `tests/grade.test.ts` 更新）；第二批 P2-8/14/20/21/22/36/39/48/49/50/51/52/53/57/58/61/62/65/66/67（`tests/p2Batch2.test.ts` 16 例等）；第三批 P2-10/12/13/19/24/30/32/33/34/35/54/55/60/64/68/69/71（`tests/p2Batch3.test.ts`、`tests/essayFeedbackHistory.test.ts` 等）；P2-5/11/23/26/27/28/31/37/59 已按口径说明不改；❌ 证伪的 15/16/17/29/38/56/72 不修。
+- [x] V-1 ~ V-8、§7 工程与仓库卫生、§8 文档刷新（按 `待完善.md` §8 顺序逐批完成）：V-1~V-8 脚本/CI/native-setup 校验/确定性内容包已加固；§7.3 bundle 分包、§7.4 文档数字、§7.5 问题追踪回填、§7.6 IMPROVEMENTS 现状描述、§7.7 数据现状已更新；§7.1 重复目录已删除、§7.2 git index 已清理（20,806 文件，ignored tracked 0，索引备份未提交）。
+- [x] F 批完成后：`typecheck` / `test`（613 passed / 86 files）/ `lint` 0 / `build` 全绿；`待完善.md` F-1~F-19 就近写「🔧 修复记录」
 
 ## P2（打磨 / 扩展）
 
 - [x] ~~错题 / 收藏 / 笔记页的时间筛选（最近 7 天 / 30 天 / 日期范围）与「订正正确自动移除错题」开关（当前固定为自动移除）~~ ✅ 2026-11-27 已落地（sinceMs/untilMs + wrongAutoRemove 全链路，筛选偏好持久化到 ui.wrongbook.filters）。
-- [ ] 考点目录页仍是卡片版式，首页 / 错题本已是粉笔式知识树行版式——可统一为「树 + 筛选」并给行尾按钮配「题量 / 范围」弹窗。
+- [x] ~~考点目录页仍是卡片版式，首页 / 错题本已是粉笔式知识树行版式——可统一为「树 + 筛选」并给行尾按钮配「题量 / 范围」弹窗。~~ ✅ 2026-12-30 已落地（F19-18 考点目录改为可折叠知识树行 + 行内状态/进度/正确率/专项练习；F-1 错题本增加「按知识点练习」知识树折叠区块；首页为 HomeTopicTree 行版式）。
 - [x] ~~分析页补「我的正确率 vs 目标正确率」知识树（粉笔预测分页：每模块带目标值 65%/75%/82%/88%，行尾 已做/总题量）与「预测分趋势图」~~ ✅ 2026-11-27 已落地（study_goals 表 + analytics:moduleGaps + stats_snapshots 趋势 + 分析页双轨知识树与趋势图 + 设置页目标配置）。
 - [x] ~~错题 / 收藏 / 笔记页的时间筛选（最近 7 天 / 30 天 / 日期范围）与「订正正确自动移除错题」开关~~ ✅ 2026-11-27 已落地。
 - [x] ~~用 `shared/fenbiTaxonomy.ts` 给导入题目做知识点自动归类 / 命名对齐建议（当前仅作参考展示）~~ ✅ 2026-11-27 已落地扫描+建议+批量对齐全链路。
@@ -28,19 +67,21 @@
 - [x] ~~错题本自定义开始-结束日期~~ ✅ 2026-11-27 已落地（本地时区 00:00–23:59:59，统计与开练共用同一对 since/until，偏好持久化，非法日期页内提示）。
 - [x] ~~练习历史「全部 / 练习 / 试卷 / 背题」页签与时间筛选~~ ✅ 2026-11-27 已落地（session:list 服务端 kind/sinceMs/untilMs 过滤 + UI chips + 请求序号防竞态）。
 - [x] ~~题库批量删除 UI~~ ✅ 2026-11-27 已落地（行首 checkbox、已选 N 题操作条、二次确认、单次 500 上限、虚拟滚动选择状态保持）。
-- [ ] `stats_snapshots` 的累计字段是「交卷时刻的不可变快照」：删除历史会话只清该场快照，更晚快照里的累计答题数不会回溯减少。需在删除确认文案中说明，或改为增量存储 + 查询时累加。
+- [x] ~~`stats_snapshots` 的累计字段是「交卷时刻的不可变快照」：删除历史会话只清该场快照，更晚快照里的累计答题数不会回溯减少。需在删除确认文案中说明，或改为增量存储 + 查询时累加。~~ ✅ 2026-12-30 已按 F19-17 在删除确认文案中明确说明「预测分趋势快照记录交卷当时累计值，删除更早场次不会回溯减少更晚快照里的累计答题数」。
 - [x] ~~删除会话后重算 `redo_count/last_redo_at`~~ ✅ 2026-11-27 已在 deleteSessions 事务内按「其他会话实际作答」重算，3 个真实 SQLite 用例锁定。
 - [x] ~~草稿纸：撤销/重做栈、多色笔、笔迹不随窗口宽高比变化~~ ✅ 2026-11-27 已落地（Ctrl+Z/Ctrl+Y、4 色、归一化坐标；并修复「清空不落盘」「关闭丢最后几笔」）。
-- [ ] 键盘快捷键可配置化，中英文输入法状态下的冲突提示。
-- [ ] 无障碍：焦点管理、aria 标签、完整键盘导航。
-- [ ] i18n 框架（当前中文硬编码）。
+- [x] ~~键盘快捷键可配置化，中英文输入法状态下的冲突提示（F19-10）~~ ✅ 2026-12-31：`lib/shortcuts.ts` + 设置页「做题快捷键」（5 个动作 + 选项键字母/数字模式、冲突校验、持久化 `ui.practiceShortcuts`）；PracticePage 按配置分发，输入法组合时暂停并提示；`tests/renderer/shortcuts.test.ts` 7 例。
+- [x] ~~无障碍：焦点管理、aria 标签、完整键盘导航（F19-11）~~ ✅ 2026-12-31：全部自定义弹层 `useFocusTrap` + 嵌套陷阱栈；全局 `:focus-visible` 焦点环、`prefers-reduced-motion`、skip link、`<main id="main-content">`；答题卡/选项/分段控件 `aria-label`/`aria-current`/`aria-pressed`，题组 tablist 支持 ←/→/Home/End roving 键盘导航；设置页外观按钮 `aria-pressed`；`tests/renderer/f19Wiring.test.ts` 静态接线断言。
+- [x] ~~i18n 框架（当前中文硬编码）~~ ✅ 2026-12-31：`lib/i18n.tsx`（zh-CN / en-US 词典、`translate` 回退与插值、`I18nProvider`、`ui.locale` 持久化、`<html lang>` 同步）；外壳/导航/搜索/加载 fallback/设置页接入 `t()` 并可在设置页切换语言；`tests/renderer/i18n.test.ts` 3 例。
 - [x] ~~性能：analytics 全量拉 answer_records 到 JS 计算标准差，数据量 >10 万条时应下推到 SQL~~ ✅ 2026-11-27 已下推 SQL（`SQRT(AVG(x*x)-AVG(x)²)`），5 万作答 210ms → 71~87ms。
-- [ ] `moduleSummary` 的 module 聚合仍走 answer_records 全量 JOIN（`GROUP BY` 已在 SQL 侧，但扫描量随作答数线性增长）；10 万+ 可考虑日粒度汇总表。
+- [x] ~~`moduleSummary` 的 module 聚合仍走 answer_records 全量 JOIN（`GROUP BY` 已在 SQL 侧，但扫描量随作答数线性增长）；10 万+ 可考虑日粒度汇总表~~ ✅ 2026-12-31：schema v16 `module_daily_stats` 日粒度汇总表 + answer_records/questions 触发器维护 + v16 迁移回填；`moduleSummary` 与周趋势改读汇总表（days 筛选 cutoff 当日回退原始记录保持精确边界）；`tests/moduleDailyStats.test.ts` 3 例，perf 5 万作答 200ms 级 → 1ms。
 ## 已修复（保留记录）
+
+- [x] **2026-12-02 最终交付：UI 去重 + 按卷成绩计算 + 桌面安装包**：移除首页重复的练习历史 / 预测分 / 错题 / 笔记 / 收藏栏；「地区题库 / 题目管理」从导航移除（仅保留隐藏兼容路由），设置页移除内容包 / 仓库导入面板，试卷页与空状态不再出现导入文案；新增 `scoring.ts` + `analytics:sessionScore`，行测按章节 `presetScore ÷ 章节题量`、申论按题干声明分值折算 100 分制、无卷面按模块权重折算 100 分制（行测/申论统一 100 分卷），结果页与分析页共用；直接双击 `win-unpacked` exe 也能从 exe 目录逐级向上找到源题库；清理默认配置中的 E2E 假数据（备份在 `.cache/fake-data-backup-20261202-154624`）；`GONGKAO_USER_DATA_DIR` 创建失败不再弹崩溃框。最终验证：`npm test` 315 通过 / 46 文件（2 skipped）、`verify:package` 12/12、`verify:packaged-main` 21/21、`verify:live` **44/44**（对打包 exe，cwd=win-unpacked，等价直接双击）、`verify:ui` 26/26、`verify:all-buttons` 15 页全过、pageerror 0。
 
 - [x] **2026-12-02 方案 A：JSON 真源 + SQLite 可重建缓存 + 关闭保存**：`user-data/` 保存 sessions/answers/notes/flags/settings/goals/drills/essays/stats/ai/manual-questions/tags + manifest；SQLite 只做缓存；删除 DB 可重建。答题不再每题重写 JSON；真题卷延期判分（未交卷不显示对错/不进错题）；关闭 X 先最小化、导出+sha256 校验、弹「保存完成」才允许退出。验证：`npm test` 302 通过、`verify:ui` 26/26，删库重建 6 场/13 条作答实测通过。
 
-- [x] **2026-12-02 个人数据 JSON + 一题一笔记 + 首页专题树**：安装器与启动时创建桌面 `gongkao-xiaojiu`，试卷/错题/收藏/笔记/练习历史镜像为 JSON；schema v9 清理重复笔记并加唯一索引；练习历史过滤空白卷；首页行测 6 / 申论 5 模块多级考点可点（0 题提示暂无）；快速练习固定历年试卷 + 单模块。验证：`npm test` 301 通过、`verify:ui` 26/26。完整口径见 `gongkao-app/docs/2026-12-02-变更与文档冲突.md`。
+- [x] **2026-12-02 个人数据 JSON + 一题一笔记 + 首页专题树**：启动即在 Windows 桌面创建 `gongkao-xiaojiu`（行测/申论/错题/收藏/笔记/练习历史），试卷、错题、收藏、笔记、练习历史全部镜像为 JSON；schema v9 清理重复笔记并加 `notes_question_target_uq` 唯一索引，`saveNote` 无 id 也 upsert；练习历史只显示真正作答的场次；首页专题树固定行测 6/申论 5 模块、多级考点可点（0 题提示「暂无专项题目」）、展开状态持久化；快速练习固定历年试卷 + 单模块。验证：`npm test` 301 通过。
 
 - [x] **2026-11-27 0.3.0-test.1 发布前验证**：`tests/contentPack.test.ts` 用 `cpSync(recursive)` 复制 starter 内容包时，本机 Vitest worker 直接退出，导致 8 个用例整体未执行；改为逐文件 `copyFileSync` 的 `copyDirSync` 后 33/33 文件、242/242 用例全通过，typecheck / lint / build 同时全绿。
 - [x] **2026-11-27 晚 真实题库内容包 + 损坏恢复 + GitHub 私有仓库**：内置 36 套国考行测真题（3,280 道去重题；省考 765 套源数据另存）
@@ -150,3 +191,14 @@
 - [x] 2026-11-27 **省考真实卷源数据**：按国考/省考/市考/选调/政法干警 → 地区 → 年份建立结构化目录，765 套/88,918 题 JSON 全部落盘；现有 Edge 页面内登录态 fetch + 本机接收服务断点续传，不复制 Cookie；官方 PDF 受限后提供真实内容本地渲染兜底。
 - [x] 2026-11-27 **重复题干不再静默合并**：同题干不同 Fenbi 题目 id 通过 `fingerprintKey` 区分；内容包试卷 `questionIds` 与 `paper_questions` 关联校验，每卷关联题量不符直接报错。
 - [x] 2026-11-27 **内容包 manifest 支持 papers[] 与 PDF**：构建器可复制原卷 PDF、校验题量/章节/PDF 体积；应用导入后建立试卷结构。
+- [x] 2026-12-30 P2 第二批：源题库难度线性归一化 1-5、subModule 两条路径共用 trim/回退；user-data 增量失败回退全量、4 处敏感键正则合一、原子写 rename 重试、生涯（goals/overrides）分片恢复、已存在会话更新与作答 id 冲突处理、跳过计数告警、paper_questions 章节还原、safeName 消歧与陈旧 staging 清理；笔记+FTS 事务/自愈/统一 YAML 安全导出；材料高亮哈希校验与纯读；htmlToMarkdown 去 script/style/注释；合成试卷稳定 id 与真实详情。新增 `tests/p2Batch2.test.ts`，全量 637 passed。
+- [x] 2026-12-30 P2 第三批：源题库兼容 `.build/shenlun-assets` 缓存、索引异步刷新、资产索引懒校验、源卷导入取消 IPC/按钮；删除无调用方函数；专题候选池 SQL 下推；移除废弃 studyMode 入参；内容包 cancelled 阶段与校验期取消；申论草稿反馈复用/继承/历史保留；组卷子模块分布与兜底加权；评分章节损坏告警与题位扣减；未知申论模块排序；备份版本号下限校验。新增 p2Batch3 / essayFeedbackHistory 测试，全量 650 passed。
+- [x] 2026-12-31 V-1~V-8 + §7：`verify:ui` 改为真实 Electron 套件（42/44 passed、2 skipped、0 failed），旧 mock 行为断言改名 `verify:mock-ui`；all-buttons 失败判定加固；v1~v8 脚本加固、CI、native-setup SHA-256、确定性内容包；§7.3 bundle 分包（index 188.83 kB + vendor chunks）；§7.4 文档数字刷新；§7.5 问题追踪回填 Q-1~Q-9；§7.6 IMPROVEMENTS 状态更正并同步根目录；§7.7 数据口径更新；`autoFinish.ts` 纯函数 + 5 例测试；全部自定义弹层接入 `useFocusTrap`（含嵌套陷阱栈）；分析页优先级文案修正。
+- [x] 2026-12-31 最终四关：`typecheck` 0、`npm test` 677 passed / 95 files（3 skipped files、5 skipped tests；共 98 文件 682 用例）、`lint` 0、`rm -rf out && npm run build` 通过。
+- [x] 2026-12-31 Q-1~Q-4 + §7.1/§7.2：快捷键配置化、无障碍收尾、i18n 框架、`module_daily_stats` 日汇总（schema v16）；全量 SHA-256 比对后删除 2.1GB 重复 `题库答案及解析/`；索引备份后 `git rm -r --cached` 20,806 个跟踪文件（ignored tracked 13,155 → 0）；`verify:source` 已知缺口基线后实跑 PASS。
+- [x] 2026-12-31 打包与真实测试（用户新要求）：重建内容包（3,491 + 5,943 题，version 2026.12.31）→ `npm run package` 产出 `release/公考小究-0.7.3-x64-setup.exe`（590,920,241 字节）+ win-unpacked；实跑 `verify:content` ALL PASS、`verify:images` ALL PASS、`verify:package` 13/13、`verify:packaged-main` 22/22、`verify:live:packaged` 42/44 passed（2 skipped 0 failed）、`verify:ui` 42/44 passed（2 skipped 0 failed）；四关 typecheck 0 / test 677 passed（98 文件）/ lint 0 / build 通过。
+- [x] 2026-12-31 打包真实测试暴露的 2 个 bug 修复：① F19-22 错题弹窗显式 `autoCloseSeconds: 0`；② 源站 `.bmp` 被误标 `Content-Type: image/jpeg` → `sniffImageMime` 按 magic 识别 BMP 返回 `image/bmp`、`AssetStore.dataUri()` 读字节复核自愈旧缓存、`MarkdownView` 放行 `image/bmp` 并归一化旧错标 `data:image/{jpeg,png,webp,gif};base64,Qk*`；新增 4 例单测，`verify-live-app` 图片题优先选 BMP 题；重新打包（590,920,241 字节），`verify:package` 13/13、`verify:packaged-main` 22/22、`verify:live:packaged` 42/44 passed 2 skipped 0 failed（图片题 500×395 BMP 解码成功）。
+- [x] 2026-12-31 可见界面真实点击手测（用户新要求）：打包 exe 可见窗口 + 隔离数据 + `.cache/manual-student/ui-driver.ps1` 真实鼠标/键盘 + 每步 `PrintWindow` 截图逐张检查（旧构建 `tools/shots/real-student/` 00–48；最终构建 `tools/shots/real-student-fixes/` 10–31）；测试后应用保持打开。发现并修复 3 个产品 bug：① 答题卡收起后无重新展开入口 → 左侧新增竖向「答题卡」按钮（`aria-label="展开答题卡"`，`setSheetOpen(true)`）；② 点击选项后焦点在选项按钮导致 Enter 不进入下一题 + 延期判分 `submitCurrent` 返回 true 不推进 → `resolveSubmitKeyAction` + `data-question-option` Enter 例外；③ 复盘/展开解析把题目区挤到不可见 → ExplanationPanel `max-h-[46%]` 独立滚动、按钮移出 grid、题头 `shrink-0`。回归：`shortcuts.test.ts` 8 例、`f19Wiring.test.ts` 22 例。
+- [x] 2026-12-31 附带修复：`UserDataConflictBanner` 空响应崩溃（`status.conflict == null` + 字段兜底）+ `tools/preview-ui.mjs` MOCK 补 `userdata:conflictStatus`（`verify:mock-ui` 25/25）；`tools/verify-recovery.mjs` 跟进 F19-27 行内 notice（原等 `window.alert` 超时；改为并行轮询 DOM，12/12 ALL PASS）；`tools/verify-all-buttons.mjs` 修复 `browser.close()` 后读取 `window.__unknownIpc` 崩溃（汇总/ALL PASS 曾丢失）+ 其独立 MOCK 补 `userdata:conflictStatus`（此前未声明 IPC 通道 1 判失败）→ **MOCK ALL PASS**（15 页 / 1049 次点击 / 0 pageerror / 0 console.error / 0 未声明 IPC）。
+- [x] 2026-12-31 最终四关与打包：`verify:ci` typecheck 0 / lint 0 / `npm test` **679 passed / 95 passed files（3 skipped files，5 skipped tests；共 98 文件 684 用例）**；最终 `npm run package` 产出 `release/公考小究-0.7.3-x64-setup.exe` **590,920,673 字节**（SHA-256 `8056c7f2b9b0e14a4032d2181759d47f5e1447f1be41a3ef5138f1f138d87f86`）；`verify:package` 13/13、`verify:packaged-main` 22/22、`verify:live:packaged` 42/44 passed 2 skipped 0 failed（`window=visible`）；`verify:source`/`verify:content`/`verify:images` ALL PASS；`verify:highlight`/`verify:splitter` PASS；`verify:mock-ui` 25/25；`verify:recovery` 12/12；`verify:ui` 42/44 passed 2 skipped 0 failed（window=visible）；`verify:all-buttons` MOCK ALL PASS（15 页 / 1049 次点击）。
+- [x] 2026-12-31 发布 **v0.7.4**：`package.json`/`package-lock.json` 升 0.7.4；`verify:ci` typecheck 0 / lint 0 / `npm test` 679 passed（98 文件：95 passed/3 skipped；5 skipped；684 用例）/ build 通过；`npm run package` 产出 `release/公考小究-0.7.4-x64-setup.exe` **590,920,664 字节**（SHA-256 `5558c8a5c75e1ca7a6fec63481cd4305952c84d808f0c33ac149dae2a5772dcd`）；`verify:package` 13/13、`verify:packaged-main` 22/22、`verify:live:packaged` 42/44 passed 2 skipped 0 failed（window=visible，app:info 0.7.4）、`verify:ui` 42/44 passed 2 skipped 0 failed；全部记忆文件（`docs/memory/` 60 文件 + `.workbuddy/memory/` 5 文件 + `CLAUDE.md`）与全部修复入库；推送 `main` + tag `v0.7.4`，Release 上传安装包 `gongkao-xiaojiu-0.7.4-x64-setup.exe` 与题库包 `gongkao-xiaojiu-question-bank-v0.7.4.7z`（257,333,197 字节，SHA-256 `5f83d4ab…e0345ec7`），上传后完整性核对。

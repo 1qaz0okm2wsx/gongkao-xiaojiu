@@ -20,6 +20,8 @@ import {
 import { invoke } from '@renderer/lib/ipc';
 import { useContentProgress } from '@renderer/lib/useContentProgress';
 import { ContentProgressBar } from '@renderer/components/content/ContentProgressBar';
+import { ContentPackPanel } from '@renderer/components/content/ContentPackPanel';
+import { ContentRepoPanel } from '@renderer/components/content/ContentRepoPanel';
 import type { ContentImportResult, ContentProgress, RecoveryStatus } from '@shared/types';
 
 type BusyAction = 'bundle' | 'backup' | 'repo' | 'open';
@@ -73,6 +75,12 @@ export function RecoveryPage({ status, onRetry }: RecoveryPageProps): JSX.Elemen
     }
   };
 
+  /** F19-27：替代阻塞式弹窗 —— 把结果写入行内 notice，短暂停留后重新加载 */
+  const reloadWithNotice = (text: string): void => {
+    setNotice(text);
+    window.setTimeout(() => window.location.reload(), 900);
+  };
+
   const runContentRestore = async (
     kind: 'bundle' | 'repo',
     restore: () => Promise<{ result: ContentImportResult }>
@@ -88,10 +96,9 @@ export function RecoveryPage({ status, onRetry }: RecoveryPageProps): JSX.Elemen
         setNotice(`已取消恢复：${describeImportResult(result)}已完成的批次会保留，可稍后重试。`);
         return;
       }
-      window.alert(
-        '题库恢复完成。\n\n注意：内容包只包含题目；若本次是从损坏数据库重建，用户作答记录、笔记与学习目标未恢复。'
+      reloadWithNotice(
+        '题库恢复完成。\n\n注意：内容包只包含题目；若本次是从损坏数据库重建，用户作答记录、笔记与学习目标未恢复。应用即将重新加载…'
       );
-      window.location.reload();
     } catch (err) {
       setError(`恢复失败：${describeError(err)}`);
     } finally {
@@ -114,8 +121,7 @@ export function RecoveryPage({ status, onRetry }: RecoveryPageProps): JSX.Elemen
       const res = await invoke('recovery:restoreBackup', {});
       // restored=false 表示用户在文件选择对话框中取消：按约定不提示。
       if (!res.restored) return;
-      window.alert('备份恢复完成，应用将重新加载。');
-      window.location.reload();
+      reloadWithNotice('备份恢复完成，应用将重新加载…');
     } catch (err) {
       setError(`从本地备份恢复失败：${describeError(err)}`);
     } finally {
@@ -141,6 +147,14 @@ export function RecoveryPage({ status, onRetry }: RecoveryPageProps): JSX.Elemen
     setError(null);
     setNotice(null);
     onRetry();
+  };
+
+  // 内容包 / 仓库面板只在恢复页使用（2026-12-02 口径：设置页不出现，内容包只在数据库损坏恢复时使用）。
+  // 面板导入成功后会重建数据库；与上方恢复按钮一致，提示后重新加载应用。
+  const handlePanelRestored = (): void => {
+    reloadWithNotice(
+      '题库恢复完成。\n\n注意：内容包只包含题目；若本次是从损坏数据库重建，用户作答记录、笔记与学习目标未恢复。应用即将重新加载…'
+    );
   };
 
   return (
@@ -275,6 +289,19 @@ export function RecoveryPage({ status, onRetry }: RecoveryPageProps): JSX.Elemen
                 </div>
               </div>
             )}
+
+            {/* 内容包面板 / GitHub 仓库配置面板只挂在恢复页（设置页按 2026-12-02 口径不再显示）：
+                恢复页正是「内容包只在数据库损坏恢复时使用」的场景；ContentRepoPanel 提供仓库配置入口，
+                否则 content-repo.json 无法通过界面创建。 */}
+            <details className="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
+              <summary className="cursor-pointer text-sm font-medium text-slate-700 dark:text-slate-200">
+                更多恢复方式：从本地文件夹导入内容包 / 配置 GitHub 私有仓库
+              </summary>
+              <div className="mt-3 space-y-3">
+                <ContentPackPanel recovery onChanged={handlePanelRestored} />
+                <ContentRepoPanel onChanged={handlePanelRestored} />
+              </div>
+            </details>
           </div>
 
           {contentBusy && (

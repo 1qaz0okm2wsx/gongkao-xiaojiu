@@ -18,7 +18,8 @@
 import { existsSync, readdirSync, readFileSync, statSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { spawn, execFileSync, spawnSync } from 'node:child_process';
+import { createServer } from 'node:net';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(__dirname, '..');
@@ -57,9 +58,12 @@ if (existsSync(setupPath)) {
 // 背景：release/win-unpacked 可能因 asar 被系统进程锁定而停留在旧版本；安装包才是交付物。
 // 用项目内 7-Zip 解开 NSIS → $PLUGINSDIR/app-64.7z → 真实应用目录，后续所有检查都针对它。
 const unpackedWork = mkdtempSync(join(TMP_BASE, 'setup-unpack-'));
-const sevenZip = existsSync(join(REPO, 'tools', '7zip', 'full', '7z.exe'))
-  ? join(REPO, 'tools', '7zip', 'full', '7z.exe')
-  : '7z';
+const sevenZipCandidates = [
+  join(REPO, 'tools', '7zip', 'full', '7z.exe'),
+  join(APP, 'node_modules', '7zip-bin', 'win', 'x64', '7za.exe'),
+  join(APP, 'node_modules', '7zip-bin', 'win', 'ia32', '7za.exe')
+];
+const sevenZip = sevenZipCandidates.find((candidate) => existsSync(candidate)) ?? '7z';
 let unpacked = '';
 try {
   if (existsSync(setupPath)) {
@@ -67,13 +71,17 @@ try {
       timeout: 300000,
       stdio: 'ignore'
     });
-    const appArchive = join(unpackedWork, 'nsis', '$PLUGINSDIR', 'app-64.7z');
+    const nsisDir = join(unpackedWork, 'nsis');
+    const appArchive = join(nsisDir, '$PLUGINSDIR', 'app-64.7z');
     if (existsSync(appArchive)) {
       unpacked = join(unpackedWork, 'app');
       execFileSync(sevenZip, ['x', appArchive, `-o${unpacked}`, '-y'], {
         timeout: 600000,
         stdio: 'ignore'
       });
+    } else if (existsSync(join(nsisDir, 'resources', 'app.asar'))) {
+      // 新版 electron-builder NSIS 安装包可直接解出完整应用目录（无 $PLUGINSDIR/app-64.7z 中间层）
+      unpacked = nsisDir;
     }
   }
 } catch (e) {
@@ -221,6 +229,79 @@ if (existsSync(asarPath)) {
     );
   } finally {
     rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // ---------- 8. 真实启动安装包里解出的 exe（不只是 --version） ----------
+  // 在隔离的临时 user-data/db/personal 目录里以无头方式启动，等调试端口就绪并确认窗口加载了应用页面。
+  if (existsSync(exePath) && process.platform === 'win32') {
+    const port = await new Promise((resolvePort) => {
+      const srv = createServer();
+      srv.listen(0, '127.0.0.1', () => {
+        const addr = srv.address();
+        const p = typeof addr === 'object' && addr !== null ? addr.port : 0;
+        srv.close(() => resolvePort(p));
+      });
+      srv.on('error', () => resolvePort(0));
+    });
+    const launchDir = mkdtempSync(join(TMP_BASE, 'pkg-launch-'));
+    const env = { ...process.env };
+    delete env['ELECTRON_RUN_AS_NODE'];
+    delete env['ELECTRON_ENABLE_LOGGING'];
+    for (const key of Object.keys(env)) if (key.startsWith('CHROME_')) delete env[key];
+    env['GONGKAO_DEBUG_PORT'] = String(port);
+    env['GONGKAO_DEBUG_ALLOW_PACKAGED'] = '1';
+    env['GONGKAO_HEADLESS'] = '1';
+    env['GONGKAO_USER_DATA_DIR'] = join(launchDir, 'userdata');
+    env['GONGKAO_DB_PATH'] = join(launchDir, 'launch.db');
+    env['GONGKAO_PERSONAL_DATA_DIR'] = join(launchDir, 'personal');
+    env['GONGKAO_E2E'] = '1';
+    env['TEMP'] = TMP_BASE;
+    env['TMP'] = TMP_BASE;
+    let launched = null;
+    let pageUrl = '';
+    try {
+      launched = spawn(
+        exePath,
+        ['--no-sandbox', '--disable-gpu', '--disable-breakpad', '--no-crashpad'],
+        { cwd: unpacked, env, stdio: 'ignore', windowsHide: true }
+      );
+      const deadline = Date.now() + 35_000;
+      while (Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 500));
+        try {
+          const res = await fetch(`http://127.0.0.1:${port}/json/list`, {
+            signal: AbortSignal.timeout(1000)
+          });
+          if (res.ok) {
+            const list = await res.json();
+            const page = Array.isArray(list) ? list.find((t) => t.type === 'page' && String(t.url ?? '').startsWith('file://')) : null;
+            if (page !== null && page !== undefined) {
+              pageUrl = String(page.url);
+              break;
+            }
+          }
+        } catch {
+          /* 还在启动 */
+        }
+      }
+      check(
+        '13. 安装包 exe 真实启动并加载应用窗口（隔离目录 / 无头）',
+        pageUrl.startsWith('file://'),
+        pageUrl === '' ? `端口 ${port} 未出现应用页面` : pageUrl
+      );
+    } catch (error) {
+      check('13. 安装包 exe 真实启动并加载应用窗口（隔离目录 / 无头）', false, String(error).slice(0, 160));
+    } finally {
+      if (launched !== null && launched.pid !== undefined) {
+        if (process.platform === 'win32') {
+          spawnSync('taskkill', ['/pid', String(launched.pid), '/T', '/F'], { stdio: 'ignore' });
+        } else {
+          try { launched.kill('SIGKILL'); } catch { /* ignore */ }
+        }
+      }
+      await new Promise((r) => setTimeout(r, 600));
+      rmSync(launchDir, { recursive: true, force: true });
+    }
   }
 }
 

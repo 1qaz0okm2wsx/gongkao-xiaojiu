@@ -14,7 +14,7 @@
  *   node tools/fetch-question-bank.mjs
  *   node tools/fetch-question-bank.mjs --force
  *   node tools/fetch-question-bank.mjs --dest "D:/gongkao/题库"
- *   node tools/fetch-question-bank.mjs --archive ".cache/question-bank-v0.7.3.7z"
+ *   node tools/fetch-question-bank.mjs --archive ".cache/question-bank-v0.7.4.7z"
  *
  * 依赖：Node 18+；7-Zip 命令（优先用 gongkao-app/node_modules/7zip-bin 自带版本，
  *       也可设置 SEVEN_ZIP 或把 7z/7za 加入 PATH）。

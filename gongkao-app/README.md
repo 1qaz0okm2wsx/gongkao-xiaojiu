@@ -2,7 +2,7 @@
 
 本地离线优先的公考 / 行测 / 申论刷题工作台。前端交互参考粉笔电脑端做题界面（去除广告与冗余信息），题库自主可控、数据分析深度可定制。
 
-当前版本：**v0.7.3**。完整变更与「不同文件说法不一致」清单见 **[docs/2026-12-02-变更与文档冲突.md](docs/2026-12-02-变更与文档冲突.md)**。
+当前版本：**v0.7.4**。完整变更与「不同文件说法不一致」清单见 **[docs/2026-12-02-变更与文档冲突.md](docs/2026-12-02-变更与文档冲突.md)**。
 未解决问题统一登记在 **[../问题追踪.md](../问题追踪.md)**，已解决/用户决定不处理的归档在 **[../已完成问题.md](../已完成问题.md)**。
 
 **当前产品口径**：
@@ -41,7 +41,7 @@
   若本机在 Chromium 沙箱初始化阶段直接退出（受控环境的已知问题），请改用启动器——
   启动器会附加 `--no-sandbox --disable-gpu --disable-breakpad`。**本项目不需要也不启用 Chromium 沙箱**，
   这里只是规避「Windows 直接双击 exe 时默认沙箱先于应用代码初始化」的环境问题。
-- **安装版**：运行 `release\公考小究-0.7.3-x64-setup.exe`（本机 NSIS 对父目录中文路径敏感时，
+- **安装版**：运行 `release\公考小究-0.7.4-x64-setup.exe`（本机 NSIS 对父目录中文路径敏感时，
   先用 `release\install-from-ascii-path.cmd` 把安装包复制到英文路径再运行）。安装版只随包分发两个内容包
   （39 套行测国考真题 + 1,652 套申论），**不包含项目内的 7,474 套行测源 JSON**；要用全量源卷，请运行项目内的
   `release\win-unpacked` 版本，或设置环境变量 `GONGKAO_SOURCE_LIBRARY_ROOT` 指向 `历年试卷\题库` 所在目录。
@@ -101,7 +101,7 @@ npm run package      # 见下方「打包说明」
 - **关闭应用**：先最小化，冲掉最后一个防抖窗口并校验 manifest/sha256；没有新改动时跳过全量重写，通过后弹出「个人数据已保存，可以安全退出」，用户确认才退出；失败恢复窗口并提示。
 - **重建**：删除 `gongkao.db` 后启动，会从 `user-data` 重建会话、作答、笔记、收藏、目标、草稿、错题逐题覆盖等；源题库按需从 `历年试卷/题库/` JSON 重新导入。
 - 开发/测试：`GONGKAO_DB_PATH=/path/to/dev.db` 覆盖缓存路径；`GONGKAO_PERSONAL_DATA_DIR` 覆盖桌面用户数据目录。
-- SQLite schema v14（v10 延期判分 + v11 最近活动时间 + v12 暂停持久化 + v13 错题逐题保留/移出 + v14 移除背题模式）：`practice_sessions.grading_mode`（真题卷 `deferred` 交卷后统一判分）、`answer_records.graded_at`（判分定稿标记）、`practice_sessions.last_active_at`（恢复未完成会话时排除离线墙钟时间）、`practice_sessions.paused_total_ms` / `paused_at`（暂停状态持久化）、`data_meta`。
+- SQLite schema v16（v10 延期判分 + v11 最近活动时间 + v12 暂停持久化 + v13 错题逐题保留/移出 + v14 移除背题模式 + v15 源索引 subject 命名空间 + v16 模块日粒度汇总表）：`practice_sessions.grading_mode`（真题卷 `deferred` 交卷后统一判分）、`answer_records.graded_at`（判分定稿标记）、`practice_sessions.last_active_at`（恢复未完成会话时排除离线墙钟时间）、`practice_sessions.paused_total_ms` / `paused_at`（暂停状态持久化）、`source_question_index.subject`、`module_daily_stats`（由触发器维护的模块日汇总）、`data_meta`。
 - 笔记全文搜索：FTS5 trigram；`notes_question_target_uq` 唯一索引保证一道题一条笔记。
 
 ## AI 配置（可选增强）
@@ -189,7 +189,7 @@ npm run icon:build     # SVG → build/icon.png(512) + icon-{256,128,64,48,32,16
 
 ```powershell
 npm run typecheck            # 类型安全（主/渲染进程）
-npm run test                 # 410 个测试通过 / 59 个测试文件（3 skipped；含真实 SQLite 集成）
+npm run test                 # 679 个测试通过 / 95 passed files（3 skipped files，5 skipped tests；共 98 文件 684 用例；含真实 SQLite 集成）
 npm run build                # 构建产物
 npm run lint                 # 代码规范
 npm run verify:preview       # 无头 Edge 截图 + pageerror 门禁
@@ -197,26 +197,28 @@ npm run verify:content       # 内容包 manifest / sha256 / 题量 / 题干唯�
 npm run catalog:sync         # 只检查 catalog 的 jsonFile / pdfFile 是否与磁盘一致
 npm run catalog:sync:apply   # 写回 catalog：补 jsonFile、删除悬空 pdfFile
 npm run verify:source        # 本地源题库：catalog / 源 JSON / 答案与解析完整性 / PDF 字段是否悬空
-npm run verify:images        # 两个内容包 9,459 题 / 11,149 张内嵌图片：data URI 可解码、无远程图片残留
-npm run verify:ui            # 25 项界面行为断言（浏览器 + 注入测试替身；不经过真实主进程）
-npm run verify:all-buttons   # 遍历 15 个页面，点击所有可见按钮/勾选框/折叠项与全部 select 选项，零 pageerror
-npm run verify:recovery      # 11 项数据库损坏恢复全链路（真实 Electron + 6 万题压力包，测试数据不随包分发）
+npm run verify:images        # 两个内容包 9,434 题 / 11,149 张内嵌图片：data URI 可解码、无远程图片残留
+npm run verify:ui            # 真实 Electron 全链路套件（verify-live-app.mjs，默认可见窗口；42/44 passed，2 skipped，0 failed）
+npm run verify:mock-ui       # 假 IPC 渲染层行为断言（25/25；仅布局/交互回归，不冒充真实验证）
+npm run verify:all-buttons   # 遍历 15 个页面，点击所有可见按钮/勾选框/折叠项与全部 select 选项，零 pageerror（假 IPC 点击扫描）
+npm run verify:recovery      # 12 项数据库损坏恢复全链路（真实 Electron + 6 万题压力包；行内 notice + 取消场景）
 npm run verify:live          # 真实 Electron 全链路点击（含删除/排序/标签/日期/图片题/图片分类）
-npm run verify:package       # 12 项安装包完整性检查（含 ffmpeg.dll 等 Electron 运行时）
-npm run verify:packaged-main # 21 项「打包后的主进程真实运行」检查
+npm run verify:live:packaged # 对 release/win-unpacked/公考小究.exe 跑真实打包应用套件（默认可见窗口）
+npm run verify:package       # 13 项安装包完整性检查（含解包 exe 真实无头启动）
+npm run verify:packaged-main # 22 项「打包后的主进程真实运行」检查
 npm run verify:all           # 以上 verify 一起跑（需先 build + package）
 ```
 
 **`verify:live` 是真实点击层**：它自己启动真实 Electron 窗口（项目内独立 userData / SQLite），
 通过 CDP + Playwright 用**真实鼠标点击/键盘**走完「导入 → 导航 → 题库详情 → 组卷做题 → 交卷 →
 分析 → 错题本 → 笔记 → 设置 → 批量删除 → 分类/排序/标签筛选 → 图片题」。
-加 `--exe="release\win-unpacked\公考小究.exe"` 可对**打包后的 exe** 跑同一套断言；实际通过数需以当次运行结果为准。
+加 `--exe=release/win-unpacked/公考小究.exe`（必须带等号）可对**打包后的 exe** 跑同一套断言；实际通过数需以当次运行结果为准。
 
-**2026-12-03 最终包实测**：`verify:package` 12/12、`verify:packaged-main` 21/21（101 个 IPC handler）；
-`verify:live` **44/44** 已在最终代码上重跑通过（见 `问题追踪.md`，当前无未解决问题）。
+**2026-12-31 v0.7.4 实测**：`verify:package` **13/13**、`verify:packaged-main` **22/22**（106 个 IPC handler）、`verify:live:packaged` **42/44 passed（2 skipped，0 failed，window=visible，app:info 版本 0.7.4）**；`verify:ui` **42/44 passed（2 skipped，0 failed）**；`verify:source` / `verify:content` / `verify:images` ALL PASS；`verify:mock-ui` 25/25；`verify:all-buttons` MOCK ALL PASS（15 页 / 1049 次点击 / 0 pageerror / 0 未声明 IPC）；`verify:recovery` 12/12；`verify:highlight` / `verify:splitter` PASS。安装包 **590,920,664 字节**，SHA-256 `5558c8a5c75e1ca7a6fec63481cd4305952c84d808f0c33ac149dae2a5772dcd`。
+真实测试按用户 2026-12-31 要求采用打包 exe 可见窗口 + 真实鼠标/键盘点击 + 每步后台截屏检查（结果与截图见 `PROGRESS.md` 与 `tools/shots/real-student-fixes/`）。
 
 **`verify:packaged-main`** 则用 `ELECTRON_RUN_AS_NODE` + 最小 electron 桩加载 asar 内真实 main bundle，
-直接调用 101 个 IPC handler 完成「内容包首导/幂等 → 存题 → 答题 → 判分 → 交卷 → 分析 → 学习目标 →
+直接调用 106 个 IPC handler 完成「内容包首导/幂等 → 存题 → 答题 → 判分 → 交卷 → 分析 → 学习目标 →
 考点对齐 → 旧 studyMode 忽略 → 删除场次 → 题库导出 → 内容包恢复不覆盖用户题」全链路，
 并确认 SQLite 在打包路径下真实创建、内容包就在安装包 `resources/` 内。
 
@@ -234,7 +236,7 @@ npm run package    # electron-vite build + electron-builder → release/公考�
   `build/Release/node/better_sqlite3.node` 为 Node 版（Vitest 用，打包时被 files 规则排除）。
 - 若 GitHub 证书链报 `unable to verify the first certificate`，env.ps1 已设 `NODE_USE_SYSTEM_CA=1`（Node 改用 Windows 系统证书库）。
 - 应用数据（SQLite、AI 密钥）在 `%APPDATA%/公考小究/`，升级/卸载不丢数据；开发态经 `app.setName` 与安装态共用同一目录。
-- 应用图标位于 `build/icon.png`（正式发布前建议替换为设计版图标）。
+- 应用图标已接入（`build/icon.png`，512×512；`build/icon-source.svg` 为源文件，勿当占位图）。
 
 ### 本机打包实测注意事项（2026-11-27）
 
@@ -262,16 +264,17 @@ npm run package    # electron-vite build + electron-builder → release/公考�
 ### 一条命令验证安装包（推荐）
 
 ```powershell
-npm run verify:package        # 验证 release/
-npm run verify:packaged-main  # 验证「打包后的主进程真能跑」
-npm run verify:live           # 真实 Electron 窗口点击全链路
+npm run verify:package        # 验证 release/（13 项，含解包 exe 无头真实启动）
+npm run verify:packaged-main  # 验证「打包后的主进程真能跑」（22 项）
+npm run verify:live:packaged  # 对打包 exe 跑真实窗口点击全链路（默认可见窗口）
 ```
 
-`verify:package` 的 12 项断言：安装包存在且版本号正确 / 体积合理 / 从安装包解出主 exe /
+`verify:package` 的 13 项断言：安装包存在且版本号正确 / 体积合理 / 从安装包解出主 exe /
 exe 可执行（`--version`）/ asar 存在 / asar 体积 / **main+preload+renderer 三件套齐全** /
-**近几轮修复的 19 个关键模块全部进包** / **打包的 renderer 与已验证构建文件名一致** /
+**近几轮修复的 23 个关键模块全部进包** / **打包的 renderer 与已验证构建文件名一致** /
 **better-sqlite3 已 asarUnpack** / **真实题库内容包已随安装包分发** /
-**Electron 运行时齐全（含 ffmpeg.dll / libEGL.dll / locales）**。
+**Electron 运行时齐全（含 ffmpeg.dll / libEGL.dll / locales）** /
+**解包后的 exe 在隔离目录真实启动并加载应用窗口**。
 
 其中第 9 项抓过一个真实事故：改完源码重新 `build` 了但忘了重新 `package`，安装包里还是旧界面。
 第 10 项则是最常见的「装完启动即崩」原因（原生模块没解包）。
@@ -284,10 +287,10 @@ exe 可执行（`--version`）/ asar 存在 / asar 体积 / **main+preload+rende
 2. Chromium 沙箱初始化被拦截 → 启动时加 `--no-sandbox`（本项目为个人离线应用，安装器快捷方式
    已通过 `build/installer.nsh` 自动附加 `--no-sandbox --disable-gpu --disable-breakpad`）。
 
-**验证证据（2026-11-27）**：
-- `verify:live` 对**开发构建**、**打包后的 exe** 与**静默安装后的真实应用**各跑 40 项真实点击，均 **40/40 通过**；
-- `verify:packaged-main` 对打包 asar 的主进程跑 **21 项**，全部通过（**101 个 IPC handler**，含两个内容包 9,459 题的首导/幂等/恢复不覆盖用户题、整库导出取消路径）；
-- `verify:package` **12/12**；`verify:recovery` **11/11**（真实损坏库 + 6 万题压力包，进度/取消/隔离/重试）；`verify:images` **ALL PASS（4,987 处图片）**；
+**验证证据（2026-12-31 最终包）**：
+- `verify:live:packaged` 对打包后的 exe 跑 **42/44 passed（2 skipped，0 failed，window=visible）**，`verify:ui` 对开发构建同套件；另有可见窗口真实点击手测（`.cache/manual-student/ui-driver.ps1`，真实鼠标/键盘 + 每步 PrintWindow 截图逐张检查）覆盖首页→历年试卷→导入→做题→答题卡→交卷→结果→复盘→设置大字号/夜间；
+- `verify:packaged-main` 对打包 asar 的主进程跑 **22 项**，全部通过（**106 个 IPC handler**，含两个内容包 9,434 题的首导/幂等/恢复不覆盖用户题、整库导出取消路径）；
+- `verify:package` **13/13**；`verify:recovery` **12/12**（真实损坏库 + 6 万题压力包，进度/取消/隔离/重试/行内 notice）；`verify:images` **ALL PASS（11,149 张图片）**；`verify:mock-ui` **25/25**；
 - 安装包静默安装到真实目录后，**桌面快捷方式启动成功**（CDP 可连、界面正常加载），卸载亦正常。
 
 **⚠️ 安装包路径限制**：本机 NSIS 安装器从**父目录含中文**的路径启动会直接退出（exit 2，无提示）。

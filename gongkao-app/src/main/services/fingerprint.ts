@@ -29,8 +29,10 @@ export function computeDtoFingerprint(dto: {
   dedupeKey?: string | undefined;
 }): string {
   // 导出 -> 导入：dedupeKey 已经是库内指纹（可能是 keep 变体），必须原样使用。
+  // P2-45：只接受合法的库内指纹形态（64 位 sha256 hex，可带 #keepN 变体后缀）；
+  // 构造的导入文件写任意 dedupeKey 会让十万题撞同一个唯一索引 / 绕过指纹语义，一律忽略。
   const dedupe = dto.dedupeKey?.trim() ?? '';
-  if (dedupe !== '') return dedupe;
+  if (dedupe !== '' && /^[A-Za-z0-9][A-Za-z0-9._:#-]{0,199}$/.test(dedupe)) return dedupe;
   const key = dto.fingerprintKey?.trim() ?? '';
   return computeFingerprint(key === '' ? dto.stem : `${dto.stem}
 #fingerprint:${key}`);

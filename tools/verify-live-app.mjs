@@ -53,6 +53,8 @@ function readArg(name, fallback) {
 
 const PORT = Number.parseInt(readArg('--port', '9337'), 10);
 const KEEP_OPEN = argv.includes('--keep-open');
+/** 2026-12-31 用户要求：真实测试必须让用户看到应用运行界面；默认显示窗口，只有显式 --headless 才隐藏。 */
+const HEADLESS = argv.includes('--headless');
 /** 默认测试结束删除 .cache/live-verify（单次约 900MB）；排障时加 --keep-data 保留。 */
 const KEEP_DATA = argv.includes('--keep-data');
 const WAIT_TIMEOUT = Number.parseInt(readArg('--timeout', '30000'), 10);
@@ -78,12 +80,23 @@ function assert(condition, message) {
 
 /* ============================== 结果记录 ============================== */
 
-/** @type {Array<{ name: string; ok: boolean; detail: string }>} */
+/** @type {Array<{ name: string; ok: boolean; skipped?: boolean; detail: string }>} */
 const results = [];
+const SKIP_MARKER = '@@SKIP@@';
+/** 标记「本项未真正验证」：不计 PASS，也不冒充已覆盖（V-3） */
+function skip(reason) {
+  return `${SKIP_MARKER}${reason}`;
+}
 
 async function run(name, fn) {
   try {
     const detail = await fn();
+    if (typeof detail === 'string' && detail.startsWith(SKIP_MARKER)) {
+      const reason = detail.slice(SKIP_MARKER.length);
+      results.push({ name, ok: false, skipped: true, detail: reason });
+      console.log(`SKIP ${name} — ${reason}`);
+      return;
+    }
     results.push({ name, ok: true, detail: detail ?? '' });
     console.log(`PASS ${name}${detail ? ` — ${detail}` : ''}`);
   } catch (error) {
@@ -158,6 +171,8 @@ function prepareEnvironment() {
     if (key.startsWith('CHROME_')) delete env[key];
   }
   env['GONGKAO_DEBUG_PORT'] = String(PORT);
+  // S-11: packaged build disables remote debugging by default; automation opts in explicitly
+  env['GONGKAO_DEBUG_ALLOW_PACKAGED'] = '1';
   env['GONGKAO_DB_PATH'] = DB_PATH;
   // 打包后的 exe 无法传 --user-data-dir；主进程支持该环境变量覆盖，避免污染真实用户数据
   env['GONGKAO_USER_DATA_DIR'] = USER_DATA_DIR;
@@ -170,8 +185,9 @@ function prepareEnvironment() {
   // 说明：该成功分支当前因 contextBridge 暴露的 window.api 不可写而不可达
   // （patch.ok 恒 false，脚本实际走降级分支），此处保留以便将来注入策略变化后仍可用。
   env['GONGKAO_E2E_FIXTURE_DIR'] = join(APP_ROOT, 'tests', 'fixtures');
-  // 自动化全链路默认隐藏窗口，避免真实窗口在用户桌面停留；--keep-open 时保留可见便于排查。
-  if (!KEEP_OPEN) env['GONGKAO_HEADLESS'] = '1';
+  // 真实测试默认显示窗口，用户可直接看到应用界面随真实点击操作变化；
+  // 仅显式 --headless（无人值守/CI）时保持隐藏，避免误用成「假真实测试」。
+  if (HEADLESS) env['GONGKAO_HEADLESS'] = '1';
   env['TEMP'] = TEMP_DIR;
   env['TMP'] = TEMP_DIR;
   return env;
@@ -384,7 +400,7 @@ async function main() {
   child = startElectron(env);
   const childPid = child.pid;
   console.log(
-    `INFO 启动 ${RUN_PACKAGED ? '打包应用' : 'Electron'} pid=${String(childPid)} port=${PORT} exe=${RUN_EXE} db=${DB_PATH}`
+    `INFO 启动 ${RUN_PACKAGED ? '打包应用' : 'Electron'} pid=${String(childPid)} port=${PORT} exe=${RUN_EXE} db=${DB_PATH} window=${HEADLESS ? 'headless' : 'visible'}`
   );
 
   try {
@@ -415,7 +431,7 @@ async function main() {
         const res = await window.api.invoke('content:status', {});
         return res?.status?.bundledImportRunning === true;
       });
-      if (!importing) return '无需导入或已完成，跳过导入中点击验证';
+      if (!importing) return skip('内置包已导入完成，未观察到「导入进行中」状态（本项未验证）');
       const importToast = page
         .getByRole('status')
         .filter({ hasText: '正在后台导入内置题库' });
@@ -1179,11 +1195,11 @@ async function main() {
           .getByText('选择 JSON 文件', { exact: true })
           .waitFor({ state: 'detached' });
 
-        const text = await bodyText();
-        const rowMatch = text.match(/共\s*(\d+)\s*题/);
-        return `降级：window.api 被 contextBridge 冻结（frozen=${String(patch.frozen)}, method=${patch.method}），` +
-          `无法替换 dialog:openFile；已验证「导入题目」向导可打开并关闭，` +
-          `预览→执行链路由第 0 步 IPC 覆盖（题库共 ${rowMatch?.[1] ?? '?'} 题）`;
+        // V-3：成功分支不可达时明确 SKIP，不计 PASS（真实导入链路由第 0 步 IPC 覆盖）
+        return skip(
+          `window.api 被 contextBridge 冻结（frozen=${String(patch.frozen)}, method=${patch.method}），` +
+            '无法替换 dialog:openFile，「预览→执行」UI 成功分支不可达；仅验证了向导可打开关闭'
+        );
       }
 
       try {
@@ -1441,7 +1457,10 @@ async function main() {
       );
       assert(daIndex >= 0, '整卷中没有带 groupId 的资料分析题');
       const answerSheet = page.locator('aside').filter({ hasText: '答题卡' }).first();
-      await answerSheet.getByRole('button', { name: String(daIndex + 1), exact: true }).click();
+      // 答题卡按钮的 aria-label 为「第 N 题，状态…」（Q-2 无障碍），按前缀定位
+      await answerSheet
+        .getByRole('button', { name: new RegExp(`^第 ${daIndex + 1} 题`) })
+        .click();
       const groupView = page.getByTestId('group-question-view');
       await groupView.waitFor({ state: 'visible', timeout: 10_000 });
       const tablist = page.getByRole('tablist', { name: '题组内题目' });
@@ -1609,16 +1628,23 @@ async function main() {
           pageSize: 200,
           filters: { modules: ['judgment'] }
         });
+        let fallback = null;
         for (const item of list.items) {
+          // 优先挑 BMP 内嵌图（源站 .bmp 会误标 Content-Type: image/jpeg，必须按字节改标 image/bmp 才能解码）
+          if (item.hasImages !== true) continue;
           const detail = await window.api.invoke('question:detail', { id: item.id });
-          if (
-            typeof detail.question?.stem === 'string' &&
-            detail.question.stem.includes('data:image/')
-          ) {
-            return { id: item.id, module: item.module, stem: detail.question.stem.slice(0, 40) };
-          }
+          const stem = detail.question?.stem;
+          if (typeof stem !== 'string' || !stem.includes('data:image/')) continue;
+          const candidate = {
+            id: item.id,
+            module: item.module,
+            stem: stem.slice(0, 40),
+            isBmp: stem.includes('data:image/bmp;base64,')
+          };
+          if (candidate.isBmp) return candidate;
+          if (fallback === null) fallback = candidate;
         }
-        return null;
+        return fallback;
       });
       assert(found !== null, '真实题库中未找到内嵌图片的判断题');
 
@@ -1651,7 +1677,7 @@ async function main() {
         `内嵌图片未解码：${JSON.stringify(imageInfo)}`
       );
       await shot('19-image-question.png');
-      return `图片题 ${found.id} 渲染成功（${imageInfo.length} 张 data URI 图片，${imageInfo
+      return `图片题 ${found.id} 渲染成功${found.isBmp ? '（BMP data URI 按字节识别）' : ''}（${imageInfo.length} 张 data URI 图片，${imageInfo
         .map((x) => `${x.width}x${x.height}`)
         .join(',')}）`;
     });
@@ -1691,7 +1717,18 @@ async function main() {
       const overview = await page.evaluate(() => window.api.invoke('source:library', {}));
       assert(overview !== null && typeof overview === 'object', 'source:library 未返回对象');
       assert(overview.available === true, `源题库不可用：${String(overview.root)}`);
-      assert(Number(overview.totalPapers) === 7474, `源卷总数应为 7474，实际 ${String(overview.totalPapers)}`);
+      // V-6f：期望值从行测 catalog 实时读取，不硬编码 7474
+      const catalogFile = join(APP_ROOT, '历年试卷', '题库', '行测', 'catalog.json');
+      const catalog = JSON.parse(readFileSync(catalogFile, 'utf8').replace(/^\uFEFF/, ''));
+      const expectedTotal = Number(catalog.totalPapers);
+      assert(
+        Number.isFinite(expectedTotal) && expectedTotal > 0,
+        `catalog.totalPapers 非法：${String(catalog.totalPapers)}`
+      );
+      assert(
+        Number(overview.totalPapers) === expectedTotal,
+        `源卷总数应为 catalog.totalPapers=${expectedTotal}，实际 ${String(overview.totalPapers)}`
+      );
       assert(
         Number(overview.importedPapers) >= 2,
         `已入库应至少 2 套，实际 ${String(overview.importedPapers)}`
@@ -1925,6 +1962,14 @@ try {
 }
 
 const passed = results.filter((item) => item.ok).length;
+const skipped = results.filter((item) => item.skipped === true).length;
+const failed = results.length - passed - skipped;
 const total = results.length;
-if (passed !== total) process.exitCode = 1;
-console.log(`SUMMARY ${passed}/${total} passed`);
+if (failed > 0) process.exitCode = 1;
+console.log(`SUMMARY ${passed}/${total} passed, ${skipped} skipped, ${failed} failed`);
+if (skipped > 0) {
+  console.log('SKIPPED 项（未真正验证，不计 PASS）：');
+  for (const item of results.filter((r) => r.skipped === true)) {
+    console.log(`  - ${item.name}：${item.detail}`);
+  }
+}

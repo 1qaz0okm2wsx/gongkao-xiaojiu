@@ -517,3 +517,93 @@ describe('模式 6：单考点专项组卷', () => {
     expect(result.questionIds.sort()).toEqual(['u1', 'u2']);
   });
 });
+
+describe('F-5 subModuleCounts 模块内子模块目标题量', () => {
+  it('按目标题量精确分配（复现审计 6 题 S1=2/S2=4，旧实现按 40% 上限轮转得 3/3）', () => {
+    const pool = [
+      ...Array.from({ length: 10 }, (_, i) => q(`s1-${i}`, 'verbal', 'S1', 3)),
+      ...Array.from({ length: 10 }, (_, i) => q(`s2-${i}`, 'verbal', 'S2', 3))
+    ];
+    const result = composePaper({
+      config: {
+        mode: 'module_balance',
+        moduleCounts: { verbal: 6 },
+        subModuleCounts: { verbal: { S1: 2, S2: 4 } },
+        seed: 42
+      },
+      pool,
+      recentlyUsedIds: []
+    });
+    const ids = result.questionIds;
+    expect(ids).toHaveLength(6);
+    expect(new Set(ids).size).toBe(6);
+    const s1 = ids.filter((id) => id.startsWith('s1-')).length;
+    const s2 = ids.filter((id) => id.startsWith('s2-')).length;
+    expect({ s1, s2 }).toEqual({ s1: 2, s2: 4 });
+    expect(result.meta.warnings).toEqual([]);
+  });
+
+  it('子模块题量不足时用模块级抽题补齐并明确 warning', () => {
+    const pool = [
+      q('s1-0', 'verbal', 'S1', 3),
+      ...Array.from({ length: 10 }, (_, i) => q(`s2-${i}`, 'verbal', 'S2', 3))
+    ];
+    const result = composePaper({
+      config: {
+        mode: 'module_balance',
+        moduleCounts: { verbal: 6 },
+        subModuleCounts: { verbal: { S1: 2, S2: 4 } },
+        seed: 42
+      },
+      pool,
+      recentlyUsedIds: []
+    });
+    expect(result.questionIds).toHaveLength(6);
+    const s1 = result.questionIds.filter((id) => id.startsWith('s1-')).length;
+    const s2 = result.questionIds.filter((id) => id.startsWith('s2-')).length;
+    expect({ s1, s2 }).toEqual({ s1: 1, s2: 5 });
+    expect(result.meta.warnings.some((w) => w.includes('子模块「S1」题量不足'))).toBe(true);
+    expect(result.meta.warnings.some((w) => w.includes('已用模块级抽题补齐 1 题'))).toBe(true);
+  });
+
+  it('宽口径映射与源 JSON 组卷一致（DB 里的细粒度知识点名也能命中选词填空/片段阅读目标）', () => {
+    const pool = [
+      ...Array.from({ length: 3 }, (_, i) => q(`c-${i}`, 'verbal', '实词填空', 3)),
+      ...Array.from({ length: 3 }, (_, i) => q(`d-${i}`, 'verbal', '成语填空', 3)),
+      ...Array.from({ length: 4 }, (_, i) => q(`z-${i}`, 'verbal', '主旨概括', 3))
+    ];
+    const result = composePaper({
+      config: {
+        mode: 'module_balance',
+        moduleCounts: { verbal: 4 },
+        subModuleCounts: { verbal: { 选词填空: 2, 片段阅读: 2 } },
+        seed: 7
+      },
+      pool,
+      recentlyUsedIds: []
+    });
+    expect(result.questionIds).toHaveLength(4);
+    const xuanci = result.questionIds.filter((id) => id.startsWith('c-') || id.startsWith('d-')).length;
+    const pianduan = result.questionIds.filter((id) => id.startsWith('z-')).length;
+    expect({ xuanci, pianduan }).toEqual({ xuanci: 2, pianduan: 2 });
+  });
+
+  it('子模块目标之和大于模块题量时不超过模块目标题量', () => {
+    const pool = [
+      ...Array.from({ length: 5 }, (_, i) => q(`s1-${i}`, 'verbal', 'S1', 3)),
+      ...Array.from({ length: 5 }, (_, i) => q(`s2-${i}`, 'verbal', 'S2', 3))
+    ];
+    const result = composePaper({
+      config: {
+        mode: 'module_balance',
+        moduleCounts: { verbal: 4 },
+        subModuleCounts: { verbal: { S1: 3, S2: 3 } },
+        seed: 1
+      },
+      pool,
+      recentlyUsedIds: []
+    });
+    expect(result.questionIds).toHaveLength(4);
+    expect(result.questionIds.filter((id) => id.startsWith('s1-')).length).toBe(3);
+  });
+});

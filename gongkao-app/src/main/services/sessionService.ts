@@ -137,11 +137,8 @@ export function startSession(
   }
 
   const now = Date.now();
-  // 背题模式已于 schema v14 移除（见 db/client.ts 的迁移）：入参 studyMode 仅为兼容旧客户端保留，
-  // 一律按普通做题落库。显式告警而不是静默丢弃，避免调用方以为「传了 true 就是背题」。
-  if (req.studyMode === true) {
-    console.warn('[session] 背题模式已移除，studyMode 入参被忽略（按普通做题处理）');
-  }
+  // P2-54：背题模式已于 schema v14 移除，studyMode 入参也已从 IPC 契约/校验层删除，
+  // 会话一律按普通做题落库（旧客户端多传的字段会被 Zod strip）。
   // 不再静默把 1 分钟改成 2 分钟：界面显示与实际倒计时必须一致，非法输入明确报错。
   if (req.durationSeconds !== undefined && req.durationSeconds < MIN_COUNTDOWN_SECONDS) {
     throw new Error(`倒计时最少 ${Math.floor(MIN_COUNTDOWN_SECONDS / 60)} 分钟`);
@@ -712,8 +709,9 @@ export function getSessionSummary(
   const counts = countSessionAnswers(ctx, id);
   return {
     sessionId: session.id,
-    answeredCount: session.answeredCount,
-    correctCount: session.correctCount,
+    // P2-2：以 answer_records 实时计数为准，不再返回缓存的 answered_count/correct_count 列
+    answeredCount: counts.answered,
+    correctCount: counts.correct,
     judgedCount: counts.judged,
     totalQuestions: session.totalQuestions,
     finishedAt: session.finishedAt ?? null
@@ -869,6 +867,7 @@ export function deleteSessions(ctx: DbContext, ids: readonly string[]): { delete
 
 /**
  * 错题池：最近一次「已作答」仍错误的题目（未掌握），逐题 kept/removed 覆盖生效。
+ * 申论走固定 5 题入口，不进入行测错题变式池（首页 wrongCount 同口径排除申论，见 P2-1）。
  *
  * 口径与错题本列表 / 知识树**完全一致**：直接复用 analytics 的 wrongBookScopeSql
  * （`((最近一次仍错) OR kept) AND NOT removed`）。历史 bug：本函数曾只写 `qlo.is_correct = 0`，
@@ -906,7 +905,6 @@ export function startSessionFromIds(
   questionIds: string[],
   paperConfig: ComposeConfig | undefined,
   durationSeconds: number | undefined,
-  studyMode = false,
   gradingMode: 'immediate' | 'deferred' = 'immediate',
   collectionKind?: SessionStartReq['collectionKind']
 ): { sessionId: string; startedAt: number } {
@@ -916,7 +914,6 @@ export function startSessionFromIds(
     questionIds,
     paperConfig,
     durationSeconds,
-    studyMode,
     gradingMode,
     collectionKind
   });

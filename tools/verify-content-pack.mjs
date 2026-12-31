@@ -106,18 +106,60 @@ for (const dir of packDirs) {
     }
     total += rows.length;
     for (const [index, row] of rows.entries()) {
-      if (
-        typeof row !== 'object' ||
-        row === null ||
-        typeof row.stem !== 'string' ||
-        row.stem.trim() === '' ||
-        !TYPES.has(row.type) ||
-        !MODULES.has(row.module) ||
-        row.correctAnswer === undefined ||
-        row.correctAnswer === null
-      ) {
+      const rowErrors = [];
+      if (typeof row !== 'object' || row === null) {
+        rowErrors.push('不是对象');
+      } else {
+        if (typeof row.stem !== 'string' || row.stem.trim() === '') rowErrors.push('stem 为空');
+        if (!TYPES.has(row.type)) rowErrors.push('type 非法');
+        if (!MODULES.has(row.module)) rowErrors.push('module 非法');
+        if (typeof row.explanation !== 'string' || row.explanation.trim() === '') {
+          rowErrors.push('explanation 为空');
+        }
+        const answer = row.correctAnswer;
+        const emptyAnswer =
+          answer === undefined ||
+          answer === null ||
+          (typeof answer === 'string' && answer.trim() === '') ||
+          (Array.isArray(answer) && answer.length === 0);
+        if (emptyAnswer) {
+          rowErrors.push('correctAnswer 为空');
+        } else {
+          // 与 contentPackService.validatePackDto 同口径：选择题答案必须是选项范围内的字母
+          const answers = Array.isArray(answer) ? answer : [answer];
+          if (answers.some((item) => typeof item !== 'string' || item.trim() === '')) {
+            rowErrors.push('correctAnswer 含空项/非字符串');
+          }
+          if (row.type === 'single_choice' && answers.length !== 1) {
+            rowErrors.push('单选题答案数量必须为 1');
+          }
+          if (
+            row.type === 'true_false' &&
+            (typeof answer !== 'string' || !['true', 'false', '正确', '错误', '对', '错'].includes(answer))
+          ) {
+            rowErrors.push('判断题答案非法');
+          }
+          if (row.type === 'single_choice' || row.type === 'multiple_choice') {
+            const options =
+              typeof row.options === 'object' && row.options !== null && !Array.isArray(row.options)
+                ? row.options
+                : null;
+            if (options === null || Object.keys(options).length < 2) {
+              rowErrors.push('选择题选项不足 2 个');
+            } else {
+              const letters = new Set(Object.keys(options));
+              for (const item of answers) {
+                if (typeof item === 'string' && !letters.has(item.toUpperCase())) {
+                  rowErrors.push(`答案 ${item} 不在选项范围内`);
+                }
+              }
+            }
+          }
+        }
+      }
+      if (rowErrors.length > 0) {
         if (errors < 20) {
-          console.log(`  FAIL  [${label}] ${file} #${index + 1} 缺少 stem/type/module/correctAnswer`);
+          console.log(`  FAIL  [${label}] ${file} #${index + 1}：${rowErrors.join('；')}`);
         }
         errors += 1;
       } else {
@@ -134,7 +176,6 @@ for (const dir of packDirs) {
         fingerprints.set(key, (fingerprints.get(key) ?? 0) + 1);
       }
     }
-    if (errors >= 20) break;
   }
   const duplicates = [...fingerprints.entries()].filter(([, count]) => count > 1);
   check(

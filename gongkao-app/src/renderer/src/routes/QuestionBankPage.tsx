@@ -27,8 +27,9 @@ import { SourceMissingNotice } from '@renderer/components/common/SourceMissingNo
 import { isMissingSourceAnswer, isMissingSourceExplanation } from '@renderer/lib/sourceContent';
 import { confirmDialog } from '@renderer/components/common/confirm';
 import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
+import { useFocusTrap } from '@renderer/lib/focusTrap';
 import { describeTrueFalseAnswer } from '@shared/text';
-import { FilePen, Pencil, Plus, Search, Trash2, TriangleAlert } from 'lucide-react';
+import { FilePen, Pencil, Play, Plus, Search, Trash2, TriangleAlert } from 'lucide-react';
 
 interface Filters {
   /** 题库管理只负责专项练习：始终排除历年试卷题 */
@@ -37,6 +38,9 @@ interface Filters {
   subModule: string;
   type: string;
   difficulty: string;
+  /** F-19：年份（精确匹配）/ 是否有图（后端 questionService 已支持） */
+  year: string;
+  hasImages: '' | 'yes' | 'no';
   keyword: string;
   tagId: string;
   favoriteOnly: boolean;
@@ -66,6 +70,8 @@ const EMPTY_FILTERS: Filters = {
   subModule: '',
   type: '',
   difficulty: '',
+  year: '',
+  hasImages: '',
   keyword: '',
   tagId: '',
   favoriteOnly: false,
@@ -83,6 +89,7 @@ function toListFilters(filters: Filters): ListQuestionsReq['filters'] {
   // 只传 Min 会变成「难度 ≥ 所选」，用户选「中等」却得到中等+较难+很难。
   const difficulty =
     filters.difficulty !== '' ? Number.parseInt(filters.difficulty, 10) : undefined;
+  const year = /^\d{4}$/.test(filters.year.trim()) ? Number(filters.year.trim()) : undefined;
   return {
     scope: 'topic',
     modules: filters.module !== '' ? [filters.module] : undefined,
@@ -90,6 +97,8 @@ function toListFilters(filters: Filters): ListQuestionsReq['filters'] {
     types: filters.type !== '' ? [filters.type] : undefined,
     difficultyMin: difficulty,
     difficultyMax: difficulty,
+    year,
+    hasImages: filters.hasImages === '' ? undefined : filters.hasImages === 'yes',
     keyword: filters.keyword !== '' ? filters.keyword : undefined,
     tagIds: filters.tagId !== '' ? [filters.tagId] : undefined,
     favoriteOnly: filters.favoriteOnly || undefined,
@@ -123,12 +132,17 @@ export function QuestionBankPage({ embedded = false }: { embedded?: boolean } = 
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
   const [dedupeGroups, setDedupeGroups] = useState<DedupeGroup[] | null>(null);
+  const detailDrawerRef = useRef<HTMLDivElement>(null);
+  const dedupeDialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(detail !== null, detailDrawerRef);
+  useFocusTrap(dedupeGroups !== null, dedupeDialogRef);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   // 批量选择：跨无限滚动页保留；重置加载 / 筛选变化 / 删除成功后清空
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [batchDeleting, setBatchDeleting] = useState(false);
+  const [starting, setStarting] = useState(false);
 
   /** append=false 重置列表（筛选变化/删除后刷新）；true=无限加载追加下一页 */
   const load = useCallback(
@@ -286,6 +300,30 @@ export function QuestionBankPage({ embedded = false }: { embedded?: boolean } = 
     });
   }, []);
 
+  /** F-1：session:start 原先无渲染层调用 —— 用选中题直接开练（不写 paper_questions，不污染卷面关联） */
+  const startSelected = async (): Promise<void> => {
+    if (starting || batchDeleting || selectedIds.size === 0) return;
+    const ids = [...selectedIds];
+    if (ids.length > 500) {
+      setError(`单次最多开始 500 题（当前已选 ${ids.length} 题），请分批选择。`);
+      return;
+    }
+    setStarting(true);
+    setError(null);
+    try {
+      const res = await invoke('session:start', {
+        mode: 'random',
+        title: `题库练习（${ids.length} 题）`,
+        questionIds: ids
+      });
+      navigate(`/practice/${res.sessionId}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStarting(false);
+    }
+  };
+
   /** 批量删除：一次 IPC 调用；成功后清空选择并从第 1 页重置重载 */
   const deleteSelected = async (): Promise<void> => {
     if (batchDeleting || selectedIds.size === 0) return;
@@ -332,6 +370,8 @@ export function QuestionBankPage({ embedded = false }: { embedded?: boolean } = 
     filters.subModule !== '' ||
     filters.type !== '' ||
     filters.difficulty !== '' ||
+    filters.year !== '' ||
+    filters.hasImages !== '' ||
     filters.keyword !== '' ||
     filters.tagId !== '' ||
     filters.favoriteOnly ||
@@ -428,6 +468,37 @@ export function QuestionBankPage({ embedded = false }: { embedded?: boolean } = 
                 onChange={(e) => setFilters((f) => ({ ...f, keyword: e.target.value }))}
               />
             </div>
+            <input
+              className="input w-40"
+              placeholder="考点（如 主旨概括）"
+              aria-label="按考点筛选"
+              maxLength={100}
+              value={filters.subModule}
+              onChange={(e) => setFilters((f) => ({ ...f, subModule: e.target.value }))}
+            />
+            <input
+              className="input w-24"
+              placeholder="年份"
+              aria-label="按年份筛选"
+              inputMode="numeric"
+              maxLength={4}
+              value={filters.year}
+              onChange={(e) =>
+                setFilters((f) => ({ ...f, year: e.target.value.replace(/\D/g, '') }))
+              }
+            />
+            <select
+              className="input w-28"
+              aria-label="按是否有图筛选"
+              value={filters.hasImages}
+              onChange={(e) =>
+                setFilters((f) => ({ ...f, hasImages: e.target.value as Filters['hasImages'] }))
+              }
+            >
+              <option value="">图片不限</option>
+              <option value="yes">只看有图</option>
+              <option value="no">只看无图</option>
+            </select>
             <select
               className="input w-28"
               value={filters.type}
@@ -562,8 +633,16 @@ export function QuestionBankPage({ embedded = false }: { embedded?: boolean } = 
             </span>
             <button
               type="button"
+              className="btn-primary"
+              disabled={batchDeleting || starting}
+              onClick={() => void startSelected()}
+            >
+              <Play size={14} /> {starting ? '创建中…' : '开始练习选中题'}
+            </button>
+            <button
+              type="button"
               className="btn bg-red-600 text-white hover:bg-red-700"
-              disabled={batchDeleting}
+              disabled={batchDeleting || starting}
               onClick={() => void deleteSelected()}
             >
               <Trash2 size={14} /> {batchDeleting ? '删除中…' : '批量删除'}
@@ -648,6 +727,10 @@ export function QuestionBankPage({ embedded = false }: { embedded?: boolean } = 
       {detail !== null && (
         <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onClick={() => setDetail(null)}>
           <div
+            ref={detailDrawerRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="题目详情"
             className="h-full w-[560px] max-w-full overflow-auto bg-white p-5 dark:bg-slate-800"
             onClick={(e) => e.stopPropagation()}
           >
@@ -853,6 +936,10 @@ export function QuestionBankPage({ embedded = false }: { embedded?: boolean } = 
       {dedupeGroups !== null && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-6" onClick={() => setDedupeGroups(null)}>
           <div
+            ref={dedupeDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="全库查重结果"
             className="card max-h-[70vh] w-[640px] max-w-full overflow-auto p-5"
             onClick={(e) => e.stopPropagation()}
           >

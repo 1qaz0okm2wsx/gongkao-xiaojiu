@@ -105,8 +105,42 @@ export function suggestMapping(headers: readonly string[]): Record<string, strin
   return mapping;
 }
 
-/** 解析单条 CSV 行文本（处理引号内逗号/换行/双引号转义） */
-export function parseCsv(text: string): string[][] {
+/** 公式注入风险：去掉前导单引号后，首个非空白字符为 = + - @，或首字符为 Tab/CR。 */
+function hasCsvFormulaRisk(rest: string): boolean {
+  return /^[\t\r]/.test(rest) || /^\s*[=+\-@]/.test(rest);
+}
+
+/**
+ * 导出端：对可能被 Excel/WPS 当公式执行的单元格前加 '（保留原有前导 ' 并多补一个，保证往返可逆）。
+ * S-5：CSV 导出未中和公式前缀 → Excel 打开时公式注入。=1+1 / +cmd / -2+3 / @SUM(...) 加前缀。
+ */
+export function neutralizeCsvFormula(value: string): string {
+  let i = 0;
+  while (i < value.length && value[i] === "'") i += 1;
+  return hasCsvFormulaRisk(value.slice(i)) ? `'${value}` : value;
+}
+
+/** 导入端：撤销 neutralizeCsvFormula 加上的前缀（仅当剩余内容确有公式风险时才剥，普通 ' 开头文本不动）。 */
+export function stripCsvFormulaPrefix(value: string): string {
+  let i = 0;
+  while (i < value.length && value[i] === "'") i += 1;
+  return i > 0 && hasCsvFormulaRisk(value.slice(i)) ? value.slice(1) : value;
+}
+
+/** CSV 行数超过上限（S-10：解析过程中即中止，不把超大文件全部展开成数组后才发现） */
+export class CsvRowLimitError extends Error {
+  readonly maxRows: number;
+
+  constructor(maxRows: number) {
+    super(`CSV 行数超过上限（${maxRows} 行）`);
+    this.name = 'CsvRowLimitError';
+    this.maxRows = maxRows;
+  }
+}
+
+/** 解析单条 CSV 行文本（处理引号内逗号/换行/双引号转义）；可传 maxRows 在超限时立即抛错 */
+export function parseCsv(text: string, options?: { maxRows?: number }): string[][] {
+  const maxRows = options?.maxRows;
   // 剥离 UTF-8 BOM：Windows 记事本保存的 CSV 首列会被 \uFEFF 污染，导致列映射失配
   const normalized = text.startsWith('\uFEFF') ? text.slice(1) : text;
   const rows: string[][] = [];
@@ -123,6 +157,8 @@ export function parseCsv(text: string): string[][] {
     // 跳过完全空行
     if (!(row.length === 1 && row[0] !== undefined && row[0].trim() === '')) {
       rows.push(row);
+      // S-10：超过上限立刻中止解析，避免超大 CSV（如 a\n 重复几千万次）撑爆内存
+      if (maxRows !== undefined && rows.length > maxRows) throw new CsvRowLimitError(maxRows);
     }
     row = [];
   };
@@ -287,7 +323,8 @@ export function csvRowsToDtos(
       if (header === undefined) continue;
       const field = mapping[header];
       if (field === undefined) continue;
-      record[field] = cell;
+      // S-5：撤销导出端为防 Excel 公式注入加上的前导 '，保证「导出 → 导入」往返一致。
+      record[field] = stripCsvFormulaPrefix(cell);
     }
     try {
       const dto = recordToDto(record);

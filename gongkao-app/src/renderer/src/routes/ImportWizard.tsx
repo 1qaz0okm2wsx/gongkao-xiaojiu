@@ -2,8 +2,9 @@
  * routes/ImportWizard.tsx — 导入向导（提示词 3）：
  * 选择文件 → 预览前 5 条 → CSV 列映射 → 查重策略 → 分批入库（进度事件推送）。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { invoke, onEvent } from '@renderer/lib/ipc';
+import { useFocusTrap } from '@renderer/lib/focusTrap';
 import type { ImportBatchView, ImportParseResult, ImportProgress, ImportSummary } from '@shared/types';
 import type { StandardField } from '@main/services/csv';
 import type { ImportStrategy } from '@shared/types';
@@ -50,6 +51,8 @@ export function ImportWizard({ onClose, onDone }: { onClose: () => void; onDone:
   const [summary, setSummary] = useState<ImportSummary | null>(null);
   const [lastBatch, setLastBatch] = useState<ImportBatchView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(true, dialogRef);
 
   // 导入进度事件（StrictMode 下 useEffect 卸载时清理监听，防泄漏）
   useEffect(() => {
@@ -171,6 +174,10 @@ export function ImportWizard({ onClose, onDone }: { onClose: () => void; onDone:
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={requestClose}>
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="导入题目"
         className="card flex max-h-[92vh] w-[760px] max-w-full flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >

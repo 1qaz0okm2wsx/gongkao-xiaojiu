@@ -2,9 +2,10 @@
  * common/QuestionPreviewDialog.tsx — 笔记 [[question:id]] 链接点击后的题目预览弹窗：
  * 题干（Markdown+KaTeX）、选项、正确答案、解析与元信息，不打断当前笔记浏览。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@renderer/lib/ipc';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
+import { useFocusTrap } from '@renderer/lib/focusTrap';
 import { EXAM_MODULE_LABELS } from '@shared/constants';
 import { describeTrueFalseAnswer } from '@shared/text';
 import type { Question } from '@shared/types';
@@ -19,6 +20,8 @@ export function QuestionPreviewDialog({
 }): JSX.Element {
   const [question, setQuestion] = useState<Question | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(true, dialogRef);
 
   useEffect(() => {
     let cancelled = false;
@@ -54,6 +57,11 @@ export function QuestionPreviewDialog({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="题目预览"
         className="max-h-[85vh] w-full max-w-2xl overflow-auto rounded-lg bg-white p-5 shadow-xl dark:bg-slate-800"
         onClick={(e) => e.stopPropagation()}
       >

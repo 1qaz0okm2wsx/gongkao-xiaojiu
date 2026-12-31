@@ -22,7 +22,7 @@ vi.mock('electron', () => ({
   shell: { openPath: vi.fn(async () => '') }
 }));
 
-import { closeDb, getDb, openSqlite, type DbContext } from '@main/db/client';
+import { closeDb, getDb, openSqlite, SCHEMA_VERSION, type DbContext } from '@main/db/client';
 import { restoreDatabaseFromFile } from '@main/services/dbRestore';
 import { settingsHandlers } from '@main/ipc/handlers/settingsHandlers';
 
@@ -74,7 +74,7 @@ function count(ctx: DbContext, table: 'questions' | 'practice_sessions' | 'answe
 }
 
 describe('restoreDatabaseFromFile 成功恢复', () => {
-  it('还原备份时的题目 / 会话 / 作答，覆盖备份后新增的数据，并清理安全副本', async () => {
+  it('还原备份时的题目 / 会话 / 作答，覆盖备份后新增的数据，并保留恢复前安全副本', async () => {
     const ctx = getDb();
     insertQuestion(ctx, 'q1', '备份时的题目');
     insertSession(ctx, 's1', '备份时的会话');
@@ -112,8 +112,20 @@ describe('restoreDatabaseFromFile 成功恢复', () => {
       .get('r1') as { user_answer: string; is_correct: number } | undefined;
     expect(record).toEqual({ user_answer: '"A"', is_correct: 1 });
 
-    // 成功后不保留临时安全副本
-    expect(readdirSync(tmpDir).filter((name) => name.includes('.before-restore-'))).toEqual([]);
+    // S-7：成功后保留恢复前安全副本（.before-restore-<ts>），由下次启动对账 / 冲突解除时清理；
+    // 副本是恢复前库的一致快照（含备份后新增的 q2）。
+    const safetyCopies = readdirSync(tmpDir).filter((name) => name.includes('.before-restore-'));
+    expect(safetyCopies).toHaveLength(1);
+    const safetyPath = path.join(tmpDir, safetyCopies[0] as string);
+    const safety = openSqlite(safetyPath);
+    try {
+      const before = safety.prepare('SELECT stem FROM questions WHERE id = ?').get('q2') as
+        | { stem: string }
+        | undefined;
+      expect(before?.stem).toBe('备份后新增的题目');
+    } finally {
+      safety.close();
+    }
   });
 });
 
@@ -243,7 +255,7 @@ describe('旧版本备份恢复后自动迁移', () => {
     expect(result.restored).toBe(true);
 
     const reopened = getDb();
-    expect(reopened.raw.pragma('user_version', { simple: true })).toBe(14);
+    expect(reopened.raw.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
 
     // 列迁移：study_mode 补列且默认 0
     const sessionCols = reopened.raw.pragma('table_info(practice_sessions)') as Array<{

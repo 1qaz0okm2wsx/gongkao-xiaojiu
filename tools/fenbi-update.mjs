@@ -53,6 +53,8 @@ const DIAGNOSE = has('diagnose');
 const VERBOSE = has('verbose');
 /** --fast：跳过本地 JSON 内容校验（文件极多时加速；默认会校验，损坏文件自动重抓） */
 const FAST = has('fast');
+/** V-7：记录被 --limit 截断的科目 —— 只更新了一部分不能当作「更新完成」 */
+const truncatedSubjects = new Set();
 
 class UpdaterError extends Error {
   constructor(code, message, remedy) {
@@ -308,7 +310,12 @@ function findPending(enumerated, subject) {
     warn(`${subject} 有 ${invalid} 个本地文件损坏/题量不符，已重新加入待下载队列`);
   }
   pending.sort((a, b) => a.paperId - b.paperId);
-  return LIMIT > 0 ? pending.slice(0, LIMIT) : pending;
+  if (LIMIT > 0 && pending.length > LIMIT) {
+    truncatedSubjects.add(subject);
+    warn(`${subject} 待下载 ${pending.length} 套，受 --limit ${LIMIT} 限制本次只处理前 ${LIMIT} 套（剩余 ${pending.length - LIMIT} 套未处理）`);
+    return pending.slice(0, LIMIT);
+  }
+  return pending;
 }
 
 async function crawlSubject(subject, pending) {
@@ -817,6 +824,10 @@ try {
       runNode('verify-content', join(REPO, 'tools', 'verify-content-pack.mjs'), [], { timeoutMs: 20 * 60_000 });
     }
 
+    if (NO_VERIFY || NO_PACK) {
+      log('INFO', '跳过内容包校验（--no-verify / --no-pack / --no-pdf）');
+    }
+    if (FAST) warn('使用了 --fast：跳过本地 JSON 内容校验，仅检查文件存在与大小');
     log('INFO', '更新完成');
     writeReport();
     console.log('\n更新完成');
@@ -825,7 +836,12 @@ try {
     console.log(`日志：${LOG_FILE}`);
     console.log(`报告：${REPORT_FILE}`);
     const failedCount = Object.values(report.crawl).reduce((s, c) => s + (c.failed?.length ?? 0), 0);
-    process.exit(failedCount > 0 ? 2 : 0);
+    if (truncatedSubjects.size > 0) {
+      console.error(
+        `更新不完整：--limit 截断了 ${[...truncatedSubjects].join('、')}，仍有剩余待下载；去掉 --limit 重跑可全部更新`
+      );
+    }
+    process.exit(failedCount > 0 ? 2 : truncatedSubjects.size > 0 ? 3 : 0);
   }
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);

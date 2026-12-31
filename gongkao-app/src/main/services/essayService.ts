@@ -2,12 +2,12 @@
  * services/essayService.ts — 申论草稿 / 作答 / 版本快照（提示词 8）。
  * 每次保存生成一个快照行（essay_drafts），支持版本列表与恢复。
  */
-import { randomUUID } from 'node:crypto';
-import { eq, inArray } from 'drizzle-orm';
+import { createHash, randomUUID } from 'node:crypto';
+import { desc, eq, inArray } from 'drizzle-orm';
 import type { EssayDraft, EssayDraftMeta } from '@shared/types';
 import type { DbContext } from '@main/db/client';
 import { appKv, essayDrafts, questions, type EssayDraftRow } from '@main/db/schema';
-import { KV_KEY_HIGHLIGHT_PREFIX } from '@shared/constants';
+import { ESSAY_DRAFT_LIST_LIMIT, ESSAY_DRAFT_VERSION_LIMIT, KV_KEY_HIGHLIGHT_PREFIX } from '@shared/constants';
 import { queryAll, queryOne } from '@main/db/sql';
 import type { MaterialHighlightRange } from '@shared/types';
 import { evaluateEssay } from './aiService';
@@ -24,6 +24,18 @@ function rowToDraft(row: EssayDraftRow): EssayDraft {
   };
 }
 
+/** F19-3：每道题只保留最近 N 个版本，超出删除最旧快照（避免自动保存无限增长） */
+function pruneDraftVersions(ctx: DbContext, questionId: string): void {
+  ctx.raw
+    .prepare(
+      `DELETE FROM essay_drafts WHERE question_id = ? AND id NOT IN (
+         SELECT id FROM essay_drafts WHERE question_id = ?
+         ORDER BY created_at DESC, rowid DESC LIMIT ?
+       )`
+    )
+    .run(questionId, questionId, ESSAY_DRAFT_VERSION_LIMIT);
+}
+
 /** 保存快照：每次调用插入新行（版本历史） */
 export function saveDraft(
   ctx: DbContext,
@@ -38,6 +50,26 @@ export function saveDraft(
     .all();
   if (exists.length === 0) throw new Error(`申论题目不存在: ${questionId}`);
 
+  // P2-60：自动保存不丢反馈关联 ——
+  // 1) 内容与评分都和最新版本相同：不插入重复行，直接复用最新版本（保留其 ai_feedback）；
+  // 2) 内容变化：新版本继承上一条反馈（与界面在重新评估前仍显示上一条反馈的行为一致），
+  //    下一次 AI 评估会更新它，旧反馈在重新评估时另存快照。
+  const latest = ctx.orm
+    .select()
+    .from(essayDrafts)
+    .where(eq(essayDrafts.questionId, questionId))
+    .orderBy(desc(essayDrafts.createdAt))
+    .limit(1)
+    .all()[0];
+  const score = selfAssessmentScore ?? null;
+  if (
+    latest !== undefined &&
+    latest.draftContent === draftContent &&
+    (latest.selfAssessmentScore ?? null) === score
+  ) {
+    return latest.id;
+  }
+
   const id = randomUUID();
   ctx.orm
     .insert(essayDrafts)
@@ -45,10 +77,12 @@ export function saveDraft(
       id,
       questionId,
       draftContent,
-      selfAssessmentScore: selfAssessmentScore ?? null,
+      aiFeedback: latest?.aiFeedback ?? null,
+      selfAssessmentScore: score,
       createdAt: Date.now()
     })
     .run();
+  pruneDraftVersions(ctx, questionId);
   return id;
 }
 
@@ -57,6 +91,7 @@ export function listDraftMetas(ctx: DbContext, questionId: string): EssayDraftMe
     .select()
     .from(essayDrafts)
     .where(eq(essayDrafts.questionId, questionId))
+    .limit(ESSAY_DRAFT_LIST_LIMIT)
     .all();
   return rows
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -117,6 +152,35 @@ export async function evaluateDraft(ctx: DbContext, draftId: string): Promise<Ai
   );
 
   if (result.ok) {
+    const previousFeedback = draft.aiFeedback ?? null;
+    if (
+      previousFeedback !== null &&
+      previousFeedback !== '' &&
+      previousFeedback !== result.markdown
+    ) {
+      // P2-60：重新评估不直接覆盖旧反馈 —— 先把「同一版内容 + 旧反馈」另存为历史版本，
+      // 旧 AI 反馈仍可在版本列表/恢复中查看，当前草稿行再写入最新反馈。
+      // 若同一反馈文本已在本题其它版本存在（如自动保存继承来的上一条反馈），不重复另存。
+      const alreadyArchived = queryOne<{ c: number }>(
+        ctx.raw,
+        `SELECT COUNT(*) AS c FROM essay_drafts WHERE question_id = ? AND id != ? AND ai_feedback = ?`,
+        [draft.questionId, draftId, previousFeedback]
+      );
+      if ((alreadyArchived?.c ?? 0) === 0) {
+        ctx.orm
+          .insert(essayDrafts)
+          .values({
+            id: randomUUID(),
+            questionId: draft.questionId,
+            draftContent: draft.draftContent,
+            aiFeedback: previousFeedback,
+            selfAssessmentScore: draft.selfAssessmentScore ?? null,
+            createdAt: draft.createdAt
+          })
+          .run();
+        pruneDraftVersions(ctx, draft.questionId);
+      }
+    }
     ctx.orm
       .update(essayDrafts)
       .set({ aiFeedback: result.markdown })
@@ -130,6 +194,24 @@ export async function evaluateDraft(ctx: DbContext, draftId: string): Promise<Ai
 
 interface HighlightStore {
   highlights: MaterialHighlightRange[];
+  /** P2-61：保存高亮时的材料快照 hash；材料变更后旧高亮不再可见（避免字符偏移静默错位） */
+  materialHash?: string;
+}
+
+/** P2-61：材料内容 hash（null=题目无材料） */
+function materialHashOf(material: string | null | undefined): string | null {
+  if (material === null || material === undefined) return null;
+  return createHash('sha1').update(material, 'utf8').digest('hex');
+}
+
+function materialHashForQuestion(ctx: DbContext, questionId: string): string | null {
+  const row = queryOne<{ material: string | null }>(
+    ctx.raw,
+    'SELECT material FROM questions WHERE id = ?',
+    [questionId]
+  );
+  if (row === undefined) return null;
+  return materialHashOf(row.material);
 }
 
 function isHighlightArray(value: unknown): value is MaterialHighlightRange[] {
@@ -167,32 +249,44 @@ function highlightKeyFor(ctx: DbContext, questionId: string): string {
 export function getHighlights(ctx: DbContext, questionId: string): MaterialHighlightRange[] {
   const primaryKey = highlightKeyFor(ctx, questionId);
   const primary = readHighlightsByKey(ctx, primaryKey);
-  if (primary !== null) return primary;
-
-  // 兼容题组归一化之前的旧键 essay:highlights:{questionId}：
-  // 读到旧数据后顺手迁移到 group 键并删除旧键，避免升级后已划线内容「消失」。
+  // P2-61：getter 保持只读 —— 旧键兼容读取不再顺手写库/删键（迁移发生在下一次 saveHighlights）。
   const legacyKey = `${KV_KEY_HIGHLIGHT_PREFIX}${questionId}`;
-  if (legacyKey === primaryKey) return [];
-  const legacy = readHighlightsByKey(ctx, legacyKey);
-  if (legacy === null) return [];
-  saveHighlights(ctx, questionId, legacy);
-  ctx.orm.delete(appKv).where(eq(appKv.key, legacyKey)).run();
-  return legacy;
+  const meta =
+    primary ?? (legacyKey === primaryKey ? null : readHighlightsByKey(ctx, legacyKey));
+  if (meta === null) return [];
+  // 材料已变更（hash 不一致）时旧高亮偏移可能全部错位：不返回错位范围
+  if (meta.materialHash !== undefined) {
+    const current = materialHashForQuestion(ctx, questionId);
+    if (current !== null && meta.materialHash !== current) {
+      console.warn(`[essay] 题目 ${questionId} 的材料已变化，旧高亮偏移已失效，返回空高亮`);
+      return [];
+    }
+  }
+  return meta.highlights;
 }
 
-/** 读取并解析某个 key 的高亮；null = 键不存在或内容无法解析，[] = 存在且为空（用户主动清空） */
-function readHighlightsByKey(ctx: DbContext, key: string): MaterialHighlightRange[] | null {
+/** 读取并解析某个 key 的高亮；null = 键不存在或内容无法解析 */
+function readHighlightsByKey(
+  ctx: DbContext,
+  key: string
+): { highlights: MaterialHighlightRange[]; materialHash?: string | undefined } | null {
   const rows = ctx.orm.select().from(appKv).where(eq(appKv.key, key)).all();
   const row = rows[0];
   if (row === undefined) return null;
   try {
     const parsed: unknown = JSON.parse(row.value);
-    // 存储形态是 { highlights: [...] }。早期实现误按「裸数组」校验，
+    // 存储形态是 { highlights: [...], materialHash? }。早期实现误按「裸数组」校验，
     // 导致高亮保存后永远读不出来（材料标注功能实际从未生效）——此处两种形态都接受。
-    if (isHighlightArray(parsed)) return parsed;
+    if (isHighlightArray(parsed)) return { highlights: parsed };
     if (typeof parsed === 'object' && parsed !== null) {
       const inner = (parsed as Record<string, unknown>)['highlights'];
-      if (isHighlightArray(inner)) return inner;
+      if (isHighlightArray(inner)) {
+        const hash = (parsed as Record<string, unknown>)['materialHash'];
+        return {
+          highlights: inner,
+          ...(typeof hash === 'string' ? { materialHash: hash } : {})
+        };
+      }
     }
   } catch (error) {
     console.warn('[essay] highlights parse failed:', error);
@@ -201,7 +295,11 @@ function readHighlightsByKey(ctx: DbContext, key: string): MaterialHighlightRang
 }
 
 export function saveHighlights(ctx: DbContext, questionId: string, highlights: MaterialHighlightRange[]): void {
-  const store: HighlightStore = { highlights };
+  const materialHash = materialHashForQuestion(ctx, questionId);
+  const store: HighlightStore = {
+    highlights,
+    ...(materialHash === null ? {} : { materialHash })
+  };
   const key = highlightKeyFor(ctx, questionId);
   const value = JSON.stringify(store);
   ctx.orm
@@ -209,6 +307,11 @@ export function saveHighlights(ctx: DbContext, questionId: string, highlights: M
     .values({ key, value, updatedAt: Date.now() })
     .onConflictDoUpdate({ set: { value, updatedAt: Date.now() }, target: appKv.key })
     .run();
+  // 写入新键后顺手清掉旧的按 questionId 存储的兼容键（迁移副作用放在写路径）
+  const legacyKey = `${KV_KEY_HIGHLIGHT_PREFIX}${questionId}`;
+  if (legacyKey !== key) {
+    ctx.orm.delete(appKv).where(eq(appKv.key, legacyKey)).run();
+  }
 }
 
 /**
@@ -254,4 +357,10 @@ export function deleteHighlightsForQuestions(ctx: DbContext, questionIds: readon
       ctx.orm.delete(appKv).where(eq(appKv.key, `${KV_KEY_HIGHLIGHT_PREFIX}group:${gid}`)).run();
     }
   }
+
+  // 3) 兼容旧键：被删题各自的 essay:highlights:<questionId> 也不能残留
+  ctx.orm
+    .delete(appKv)
+    .where(inArray(appKv.key, questionIds.map((qid) => `${KV_KEY_HIGHLIGHT_PREFIX}${qid}`)))
+    .run();
 }

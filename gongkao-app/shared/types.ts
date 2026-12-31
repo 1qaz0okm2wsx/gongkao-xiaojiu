@@ -75,13 +75,8 @@ export const COGNITIVE_LEVELS = ['remember', 'understand', 'apply', 'analyze'] a
 export type CognitiveLevel = (typeof COGNITIVE_LEVELS)[number];
 
 /** 练习模式 */
-export const SESSION_MODES = [
-  'sequential',
-  'random',
-  'adaptive',
-  'paper',
-  'special_drill'
-] as const;
+// F19-8：移除从未实现的自适应模式枚举（组卷引擎无此模式，UI 也不提供），避免文档/类型宣称实际不存在的功能
+export const SESSION_MODES = ['sequential', 'random', 'paper', 'special_drill'] as const;
 export type SessionMode = (typeof SESSION_MODES)[number];
 
 /** 组卷模式 */
@@ -183,7 +178,6 @@ export const COGNITIVE_LEVEL_LABELS: Readonly<Record<CognitiveLevel, string>> = 
 export const SESSION_MODE_LABELS: Readonly<Record<SessionMode, string>> = {
   sequential: '顺序练习',
   random: '随机练习',
-  adaptive: '自适应练习',
   paper: '试卷练习',
   special_drill: '专题练习'
 };
@@ -676,6 +670,14 @@ export interface SubModuleHeatRow {
   cells: SubModuleHeatCell[];
 }
 
+/** F19-9：标签热力（按题目标签聚合作答数 / 正确率） */
+export interface TagHeatRow {
+  tag: string;
+  answered: number;
+  correct: number;
+  accuracy: number;
+}
+
 /** 考点掌握状态（对标粉笔考点闯关的四种状态色） */
 export type SubModuleStatus = 'unpracticed' | 'weak' | 'watch' | 'good';
 
@@ -762,7 +764,8 @@ export type SessionScoreMethod =
   | 'paper_chapters'
   | 'declared_points'
   | 'shenlun_fixed'
-  | 'module_weights';
+  | 'module_weights'
+  | 'mixed';
 
 /**
  * 成绩计算明细：
@@ -773,11 +776,13 @@ export type SessionScoreMethod =
 export interface SessionScoreResult {
   sessionId: string;
   method: SessionScoreMethod;
-  /** 百分制成绩（仅以客观题满分为分母；主观题不计入），无客观判分题为 null */
+  /** 百分制成绩（仅以客观题满分为分母；主观题不计入），无客观判分题 / 无已判分作答 / 存在未判分作答（延期判分未交卷）时为 null */
   percent: number | null;
-  /** 卷面原始得分 / 满分（申论可能 150 分制；练习为权重和） */
+  /** 归一化到 100 分制后的卷面得分 / 满分（无题时为 0） */
   rawEarned: number;
   rawMax: number;
+  /** P2-4：未归一化的原始分值合计（练习为模块权重和；用于提示原始规模） */
+  rawTotal: number;
   /** 客观题满分（百分制分母） */
   objectiveMax: number;
   totalQuestions: number;
@@ -827,7 +832,7 @@ export interface PaperChapter {
 
 /** 真题卷摘要 —— 对标粉笔「历年试卷」列表行 */
 export interface PaperSourceSummary {
-  /** 稳定试卷 id；旧库回退聚合时为空字符串 */
+  /** 稳定试卷 id；不在 papers 表、按 source 聚合的合成条目为 `source:<source>` */
   id: string;
   /** 清洗后的展示名：年份 + 地区 + 卷别，例如「2026 国考 行政执法卷」 */
   source: string;
@@ -1225,7 +1230,8 @@ export interface SourceImportFailure {
 
 /** 地区源卷导入的实时进度（主进程 -> 渲染进程 source:progress） */
 export interface SourceImportProgress {
-  stage: 'start' | 'import' | 'done' | 'error';
+  /** P2-19：导入可取消；取消后以 'cancelled' 阶段收尾（不再假装 'done'） */
+  stage: 'start' | 'import' | 'cancelled' | 'done' | 'error';
   /** 当前第几套 / 共几套（从 1 开始；done 时等于 total） */
   paperIndex: number;
   paperTotal: number;
@@ -1247,8 +1253,12 @@ export interface SourceImportResult {
   skippedPapers: number;
   failedPapers: number;
   failures: SourceImportFailure[];
+  /** 非致命提示（如 P0-4 跳过空题干/空解析题） */
+  warnings: string[];
   /** 全部成功时为空 */
   message: string;
+  /** P2-19：用户通过 source:cancelImport 取消，已完成的套卷保留 */
+  cancelled: boolean;
 }
 
 export interface QuestionRepairInfo {
@@ -1298,7 +1308,7 @@ export interface PaperDetail {
 }
 
 /** 内容包导入进度（主 -> 渲染事件 content:progress） */
-export const CONTENT_PROGRESS_STAGES = ['verify', 'download', 'import', 'done', 'error'] as const;
+export const CONTENT_PROGRESS_STAGES = ['verify', 'download', 'import', 'cancelled', 'done', 'error'] as const;
 export type ContentProgressStage = (typeof CONTENT_PROGRESS_STAGES)[number];
 
 export interface ContentProgress {
@@ -1367,4 +1377,30 @@ export interface RecoveryStatus {
   bundledPacksNeedImport?: boolean | undefined;
   repoConfigured: boolean;
   lastPack: ContentPackState | null;
+}
+
+/** 个人数据冲突的原因：恢复备份 / 内容包隔离重建 / 启动时版本号不一致兜底。 */
+export type UserDataConflictReason =
+  | 'db-restore'
+  | 'recovery-restore'
+  | 'content-rebuild'
+  | 'revision-mismatch';
+
+/**
+ * 恢复/重建后的「冲突待确认」状态（存 SQLite data_meta['userdata.conflict']）。
+ * 存在期间禁止任何自动导出，必须由用户显式选择以 JSON 还是当前库为准。
+ */
+export interface UserDataConflictState {
+  reason: UserDataConflictReason;
+  at: number;
+  detail?: string | undefined;
+}
+
+export interface UserDataConflictStatus {
+  conflict: UserDataConflictState | null;
+  manifestCounts: Record<string, number>;
+  dbCounts: { sessions: number; answers: number; notes: number; flags: number };
+  dbRev: number;
+  manifestUpdatedAt: number | null;
+  userDataRoot: string;
 }

@@ -29,10 +29,12 @@ import { deleteQuestions as deleteQuestionsService } from '@main/services/questi
 import { stageCsvContent, stageJsonRows, peekStaged, takeStagedCsv, takeStagedJson } from '@main/services/importStaging';
 import { consumeFileToken } from '@main/services/fileAccessToken';
 import {
+  CsvRowLimitError,
   csvRowsToDtos,
   jsonValueToDto,
   parseCsv
 } from '@main/services/csv';
+import { countJsonTopLevelItems } from '@main/services/importTextScan';
 import { getDb } from '@main/db/client';
 import { latestRepairLogs, repairQuestionIfNeeded } from '@main/services/sourceLibraryService';
 import { IMPORT_PREVIEW_LIMIT } from '@shared/constants';
@@ -44,10 +46,33 @@ type Handler<K extends keyof IpcContract> = (
   event: IpcMainInvokeEvent
 ) => Promise<IpcContract[K]['res']> | IpcContract[K]['res'];
 
-/** 手动导入文件大小上限：再大请使用内容包（分片 + 惰性加载，避免主进程内存翻倍） */
-const MAX_IMPORT_FILE_BYTES = 256 * 1024 * 1024;
-/** 单次手动导入行数上限：JSON.parse 后整棵对象树都在主进程内存里 */
-const MAX_IMPORT_ROWS = 500_000;
+/**
+ * 手动导入文件大小上限（S-10：原 256MB 经 readFileSync + JSON.parse 可膨胀到 1–2GB 堆导致
+ * 主进程 OOM）。再大请使用内容包（分片 + 惰性加载 + 逐片校验）。
+ */
+export const MAX_IMPORT_FILE_BYTES = 64 * 1024 * 1024;
+/** 单次手动导入行数上限：JSON.parse 后整棵对象树都在主进程内存里（解析前预检 + 解析后兜底） */
+export const MAX_IMPORT_ROWS = 500_000;
+
+export interface ImportLimits {
+  maxFileBytes: number;
+  maxRows: number;
+}
+
+export const DEFAULT_IMPORT_LIMITS: ImportLimits = {
+  maxFileBytes: MAX_IMPORT_FILE_BYTES,
+  maxRows: MAX_IMPORT_ROWS
+};
+
+/** 解析前字节上限检查（纯函数，可单测） */
+export function assertImportFileSize(size: number, limit: number = MAX_IMPORT_FILE_BYTES): void {
+  if (size > limit) {
+    throw new Error(
+      `文件过大（${(size / 1024 / 1024).toFixed(1)} MB > ${limit / 1024 / 1024} MB 上限）。` +
+        '请先拆分文件，或把题库制作成内容包后从「内容包」导入（分片校验，内存占用可控）。'
+    );
+  }
+}
 
 /** 导出文件名时间戳：YYYYMMDD-HHmm（本地时区，用户看到的时间） */
 function exportTimestamp(date: Date = new Date()): string {
@@ -89,6 +114,121 @@ function resolveE2eFixturePath(candidate: string): string {
     throw new Error(`E2E 模式下只允许读取 fixture 目录内的文件：${candidate}`);
   }
   return resolved;
+}
+
+type ParseFileReq = IpcContract['import:parseFile']['req'];
+type ParseFileRes = IpcContract['import:parseFile']['res'];
+
+/**
+ * 手动导入解析（S-10）：文件大小上限在 readFileSync 之前生效；JSON 行数在 JSON.parse
+ * 之前用零解析扫描预检；CSV 行数在解析过程中超限即抛错。导出供测试注入更小的 limits。
+ */
+export function parseImportFile(
+  payload: ParseFileReq,
+  senderId: number,
+  limits: ImportLimits = DEFAULT_IMPORT_LIMITS
+): ParseFileRes {
+  // E2E 脚本无法操作原生文件对话框，显式测试模式下才允许固定 fixture token；
+  // 生产运行（未设置 GONGKAO_E2E）必须走主进程 dialog 签发的单次凭证。
+  // e2e 分支同时受 fixture 目录白名单约束（见 resolveE2eFixturePath），
+  // 不再等于「跳过校验即可读任意路径」。
+  const e2eFixtureToken =
+    process.env['GONGKAO_E2E'] === '1' && payload.fileToken === 'e2e-fixture';
+  if (e2eFixtureToken) {
+    resolveE2eFixturePath(payload.path);
+  } else {
+    // 只允许读取主进程 dialog 刚签发凭证的那个文件，渲染层不能自行指定任意路径。
+    consumeFileToken(payload.fileToken, payload.path, senderId);
+  }
+  if (!existsSync(payload.path)) {
+    throw new Error(`文件不存在: ${payload.path}`);
+  }
+  const fileStat = statSync(payload.path);
+  if (!fileStat.isFile()) {
+    throw new Error(`不是普通文件: ${payload.path}`);
+  }
+  assertImportFileSize(fileStat.size, limits.maxFileBytes);
+  // 剥离 UTF-8 BOM：Windows 记事本保存的 JSON 会因 BOM 解析失败、CSV 首列表头会被污染
+  const content = readFileSync(payload.path, 'utf-8').replace(/^\uFEFF/, '');
+  // TOCTOU 复核：stat 之后文件被替换/增长时，按实际读到的字节数再判一次
+  assertImportFileSize(Buffer.byteLength(content, 'utf8'), limits.maxFileBytes);
+  const fileName = payload.path.split(/[\\/]/).pop() ?? payload.path;
+  const lower = payload.path.toLowerCase();
+  if (lower.endsWith('.json')) {
+    // S-10：解析前先统计顶层数组元素个数（O(1) 内存），超限不进入 JSON.parse
+    const preCount = countJsonTopLevelItems(content, limits.maxRows);
+    if (preCount > limits.maxRows) {
+      throw new Error(`题目数量过多（超过 ${limits.maxRows} 条上限），请拆分文件后分批导入`);
+    }
+    // JSON 导入：解析为 DTO 列表，逐条收集错误；完整 rows 留在主进程暂存区
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(content);
+    } catch (error) {
+      throw new Error(`JSON 解析失败: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    if (list.length > limits.maxRows) {
+      throw new Error(
+        `题目数量过多（${list.length} 条 > ${limits.maxRows} 条上限），请拆分文件后分批导入`
+      );
+    }
+    const rows: QuestionImportDto[] = [];
+    const parseErrors: Array<{ index: number; reason: string }> = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i];
+      try {
+        rows.push(jsonValueToDto(item, i));
+      } catch (error) {
+        parseErrors.push({
+          index: i,
+          reason: error instanceof Error ? error.message : String(error)
+        });
+      }
+    }
+    const token = stageJsonRows(rows, fileName, fileStat.size, parseErrors);
+    return {
+      format: 'json',
+      rows: rows.slice(0, IMPORT_PREVIEW_LIMIT),
+      totalCount: rows.length,
+      stagingToken: token,
+      csvColumns: [],
+      suggestedMapping: null,
+      parseErrors
+    };
+  }
+
+  // CSV 导入：解析 -> 建议列映射；原文进暂存区（重映射时现场重解析，不存双份 rows）。
+  // S-10：解析过程中超过行数上限立即抛错，不把超大 CSV 全部展开成二维数组。
+  let rowsRaw: string[][];
+  try {
+    rowsRaw = parseCsv(content, { maxRows: limits.maxRows + 1 });
+  } catch (error) {
+    if (error instanceof CsvRowLimitError) {
+      throw new Error(`CSV 行数过多（超过 ${limits.maxRows} 行上限），请拆分文件后分批导入`);
+    }
+    throw error;
+  }
+  if (rowsRaw.length > limits.maxRows + 1) {
+    throw new Error(
+      `CSV 行数过多（${rowsRaw.length - 1} 行 > ${limits.maxRows} 行上限），请拆分文件后分批导入`
+    );
+  }
+  const headers = rowsRaw[0] ?? [];
+  // 除常见别名外，额外识别本应用导出 CSV 使用的 camelCase 表头（correctAnswer 等），
+  // 保证「导出 -> 重新导入」无需手工调整列映射。
+  const mapping = suggestExportCsvMapping(headers);
+  const mapped = csvRowsToDtos(rowsRaw, mapping);
+  const token = stageCsvContent(content, fileName, fileStat.size);
+  return {
+    format: 'csv',
+    rows: mapped.rows.slice(0, IMPORT_PREVIEW_LIMIT),
+    totalCount: mapped.rows.length,
+    stagingToken: token,
+    csvColumns: headers,
+    suggestedMapping: mapping,
+    parseErrors: mapped.errors
+  };
 }
 
 /**
@@ -239,98 +379,7 @@ export const questionHandlers: Partial<{
     return result;
   },
 
-  'import:parseFile': (payload, event) => {
-    // E2E 脚本无法操作原生文件对话框，显式测试模式下才允许固定 fixture token；
-    // 生产运行（未设置 GONGKAO_E2E）必须走主进程 dialog 签发的单次凭证。
-    // e2e 分支同时受 fixture 目录白名单约束（见 resolveE2eFixturePath），
-    // 不再等于「跳过校验即可读任意路径」。
-    const e2eFixtureToken =
-      process.env['GONGKAO_E2E'] === '1' && payload.fileToken === 'e2e-fixture';
-    if (e2eFixtureToken) {
-      resolveE2eFixturePath(payload.path);
-    } else {
-      // 只允许读取主进程 dialog 刚签发凭证的那个文件，渲染层不能自行指定任意路径。
-      consumeFileToken(payload.fileToken, payload.path, event.sender.id);
-    }
-    if (!existsSync(payload.path)) {
-      throw new Error(`文件不存在: ${payload.path}`);
-    }
-    const fileStat = statSync(payload.path);
-    if (!fileStat.isFile()) {
-      throw new Error(`不是普通文件: ${payload.path}`);
-    }
-    if (fileStat.size > MAX_IMPORT_FILE_BYTES) {
-      throw new Error(
-        `文件过大（${(fileStat.size / 1024 / 1024).toFixed(1)} MB > ${MAX_IMPORT_FILE_BYTES / 1024 / 1024} MB 上限）。` +
-          '请先拆分文件，或把题库制作成内容包后从「内容包」导入（分片校验，内存占用可控）。'
-      );
-    }
-    // 剥离 UTF-8 BOM：Windows 记事本保存的 JSON 会因 BOM 解析失败、CSV 首列表头会被污染
-    const content = readFileSync(payload.path, 'utf-8').replace(/^\uFEFF/, '');
-    const fileName = payload.path.split(/[\\/]/).pop() ?? payload.path;
-    const lower = payload.path.toLowerCase();
-    if (lower.endsWith('.json')) {
-      // JSON 导入：解析为 DTO 列表，逐条收集错误；完整 rows 留在主进程暂存区
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(content);
-      } catch (error) {
-        throw new Error(`JSON 解析失败: ${error instanceof Error ? error.message : String(error)}`);
-      }
-      const list = Array.isArray(parsed) ? parsed : [parsed];
-      if (list.length > MAX_IMPORT_ROWS) {
-        throw new Error(
-          `题目数量过多（${list.length} 条 > ${MAX_IMPORT_ROWS} 条上限），请拆分文件后分批导入`
-        );
-      }
-      const rows: QuestionImportDto[] = [];
-      const parseErrors: Array<{ index: number; reason: string }> = [];
-      for (let i = 0; i < list.length; i += 1) {
-        const item = list[i];
-        try {
-          rows.push(jsonValueToDto(item, i));
-        } catch (error) {
-          parseErrors.push({
-            index: i,
-            reason: error instanceof Error ? error.message : String(error)
-          });
-        }
-      }
-      const token = stageJsonRows(rows, fileName, fileStat.size, parseErrors);
-      return {
-        format: 'json',
-        rows: rows.slice(0, IMPORT_PREVIEW_LIMIT),
-        totalCount: rows.length,
-        stagingToken: token,
-        csvColumns: [],
-        suggestedMapping: null,
-        parseErrors
-      };
-    }
-
-    // CSV 导入：解析 -> 建议列映射；原文进暂存区（重映射时现场重解析，不存双份 rows）
-    const rowsRaw = parseCsv(content);
-    if (rowsRaw.length > MAX_IMPORT_ROWS + 1) {
-      throw new Error(
-        `CSV 行数过多（${rowsRaw.length - 1} 行 > ${MAX_IMPORT_ROWS} 行上限），请拆分文件后分批导入`
-      );
-    }
-    const headers = rowsRaw[0] ?? [];
-    // 除常见别名外，额外识别本应用导出 CSV 使用的 camelCase 表头（correctAnswer 等），
-    // 保证「导出 -> 重新导入」无需手工调整列映射。
-    const mapping = suggestExportCsvMapping(headers);
-    const mapped = csvRowsToDtos(rowsRaw, mapping);
-    const token = stageCsvContent(content, fileName, fileStat.size);
-    return {
-      format: 'csv',
-      rows: mapped.rows.slice(0, IMPORT_PREVIEW_LIMIT),
-      totalCount: mapped.rows.length,
-      stagingToken: token,
-      csvColumns: headers,
-      suggestedMapping: mapping,
-      parseErrors: mapped.errors
-    };
-  },
+  'import:parseFile': (payload, event) => parseImportFile(payload, event.sender.id),
 
   'import:remapCsv': (payload) => {
     // 用户在向导中调整列映射后，按最终映射在主进程侧重新解析（只回传预览）
@@ -338,7 +387,7 @@ export const questionHandlers: Partial<{
     if (staged === null || staged.kind !== 'csv') {
       throw new Error('暂存的 CSV 数据不存在或已过期，请重新选择文件');
     }
-    const rowsRaw = parseCsv(staged.content);
+    const rowsRaw = parseCsv(staged.content, { maxRows: MAX_IMPORT_ROWS + 1 });
     const headers = rowsRaw[0] ?? [];
     const mapped = csvRowsToDtos(rowsRaw, payload.mapping);
     return {
@@ -381,7 +430,10 @@ export const questionHandlers: Partial<{
       if (content === null) {
         throw new Error('导入暂存数据不存在或已过期，请重新选择文件');
       }
-      const mapped = csvRowsToDtos(parseCsv(content), payload.mapping);
+      const mapped = csvRowsToDtos(
+        parseCsv(content, { maxRows: MAX_IMPORT_ROWS + 1 }),
+        payload.mapping
+      );
       dtos = mapped.rows;
       // CSV 映射/解析失败的行不能静默消失：在创建批次前就并入总量与失败统计，
       // import_batches.total_rows / failed_count 才与源文件一致。

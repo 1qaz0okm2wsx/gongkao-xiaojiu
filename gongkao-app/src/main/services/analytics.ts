@@ -23,6 +23,7 @@ import type {
   SubModuleCatalogRow,
   SubModuleHeatRow,
   SubModuleStatus,
+  TagHeatRow,
   WeakPriority
 } from '@shared/types';
 import { EXAM_MODULE_LABELS, EXAM_MODULES } from '@shared/types';
@@ -153,42 +154,131 @@ function cutoffFor(days: number | undefined): number {
   return days !== undefined && days > 0 ? Date.now() - days * DAY_MS : 0;
 }
 
-/** 模块摘要（正确率 / 平均用时 / 用时标准差 / 趋势 / 优先级） */
+  // 模块摘要（正确率 / 平均用时 / 用时标准差 / 趋势 / 优先级）
+  // P2-27：本表是「已判分记录」的正确率统计（is_correct IS NOT NULL），与答题卡的
+  // answeredCount（RAW_ATTEMPTED_SQL，含未判分的主观题/延期判分真题）口径有意不同：
+  // 未判分记录没有对错，计入会把正确率算错；界面按 answered 区分「未作答」与 0%。
+function localDayKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function moduleSummary(ctx: DbContext, days: number | undefined): ModuleSummary[] {
   const cutoff = cutoffFor(days);
-  // 聚合全部下推到 SQL：把 5 万行 time_spent_seconds 拉进 JS 再算方差是内存/耗时双热点
-  // （旧实现 perf 测试在 5 万作答时逼近 200ms 阈值）。用总体方差公式 E[x²]-E[x]² 一次算出。
-  const aggRows = queryAll<{
-    module: string;
-    answered: number;
-    correct: number | null;
-    avg_time: number | null;
-    time_std: number | null;
-  }>(
-    ctx.raw,
-    `SELECT q.module AS module,
-            COUNT(*) AS answered,
-            SUM(ar.is_correct) AS correct,
-            AVG(ar.time_spent_seconds) AS avg_time,
-            SQRT(MAX(0, AVG(ar.time_spent_seconds * ar.time_spent_seconds)
-                        - AVG(ar.time_spent_seconds) * AVG(ar.time_spent_seconds))) AS time_std
-     FROM answer_records ar JOIN questions q ON q.id = ar.question_id
-     WHERE ar.answered_at >= ? AND ar.is_correct IS NOT NULL
-     GROUP BY q.module`,
-    [cutoff]
-  );
+  const useRollup = cutoff === 0;
+  // Q-4：按「本地自然日 + 模块」日粒度汇总表 module_daily_stats 聚合（触发器维护），
+  // 不再每次扫描全量 answer_records JOIN questions；均值/总体标准差由和式精确还原：
+  // avg = sum_time/time_count，var = sum_sq/time_count - avg²。
+  // days 筛选保留精确边界：cutoff 所在日走原始记录（>= cutoff 且 < 次日 0 点），之后整日走汇总表。
+  const aggRows = useRollup
+    ? queryAll<{
+        module: string;
+        answered: number;
+        correct: number | null;
+        avg_time: number | null;
+        time_std: number | null;
+      }>(
+        ctx.raw,
+        `SELECT module,
+                SUM(answered) AS answered,
+                SUM(correct) AS correct,
+                CASE WHEN SUM(time_count) > 0 THEN SUM(sum_time) / SUM(time_count) ELSE 0 END AS avg_time,
+                SQRT(MAX(0, CASE WHEN SUM(time_count) > 0
+                  THEN SUM(sum_sq) / SUM(time_count)
+                       - (SUM(sum_time) / SUM(time_count)) * (SUM(sum_time) / SUM(time_count))
+                  ELSE 0 END)) AS time_std
+         FROM module_daily_stats
+         GROUP BY module
+         HAVING SUM(answered) > 0`,
+        []
+      )
+    : (() => {
+        const cutoffDate = new Date(cutoff);
+        const cutoffDay = localDayKey(cutoffDate);
+        const nextDayStart = new Date(
+          cutoffDate.getFullYear(),
+          cutoffDate.getMonth(),
+          cutoffDate.getDate() + 1
+        ).getTime();
+        return queryAll<{
+          module: string;
+          answered: number;
+          correct: number | null;
+          avg_time: number | null;
+          time_std: number | null;
+        }>(
+          ctx.raw,
+          `SELECT module,
+                  SUM(answered) AS answered,
+                  SUM(correct) AS correct,
+                  CASE WHEN SUM(time_count) > 0 THEN SUM(sum_time) / SUM(time_count) ELSE 0 END AS avg_time,
+                  SQRT(MAX(0, CASE WHEN SUM(time_count) > 0
+                    THEN SUM(sum_sq) / SUM(time_count)
+                         - (SUM(sum_time) / SUM(time_count)) * (SUM(sum_time) / SUM(time_count))
+                    ELSE 0 END)) AS time_std
+           FROM (
+             SELECT module, answered, correct, time_count, sum_time, sum_sq
+             FROM module_daily_stats WHERE day > ?
+             UNION ALL
+             SELECT q.module AS module,
+                    COUNT(*) AS answered,
+                    SUM(ar.is_correct) AS correct,
+                    SUM(CASE WHEN ar.time_spent_seconds IS NOT NULL THEN 1 ELSE 0 END) AS time_count,
+                    COALESCE(SUM(ar.time_spent_seconds), 0) AS sum_time,
+                    COALESCE(SUM(ar.time_spent_seconds * ar.time_spent_seconds), 0) AS sum_sq
+             FROM answer_records ar JOIN questions q ON q.id = ar.question_id
+             WHERE ar.answered_at >= ? AND ar.answered_at < ? AND ar.is_correct IS NOT NULL
+             GROUP BY q.module
+           )
+           GROUP BY module
+           HAVING SUM(answered) > 0`,
+          [cutoffDay, cutoff, nextDayStart]
+        );
+      })();
 
   // 趋势按周聚合（同一周合并为 1 点，长期使用不再无限增长；点数仍设上限双保险）
-  const trendRows = queryAll<TrendAggRow>(
-    ctx.raw,
-    `SELECT q.module AS module,
-            date(ar.answered_at / 1000, 'unixepoch', 'localtime', 'weekday 0', '-6 days') AS week,
-            COUNT(*) AS answered, SUM(ar.is_correct) AS correct
-     FROM answer_records ar JOIN questions q ON q.id = ar.question_id
-     WHERE ar.answered_at >= ? AND ar.is_correct IS NOT NULL
-     GROUP BY module, week ORDER BY week ASC`,
-    [cutoff]
-  );
+  const trendRows = useRollup
+    ? queryAll<TrendAggRow>(
+        ctx.raw,
+        `SELECT module,
+                date(day, 'weekday 0', '-6 days') AS week,
+                SUM(answered) AS answered,
+                SUM(correct) AS correct
+         FROM module_daily_stats
+         WHERE answered > 0
+         GROUP BY module, week ORDER BY week ASC`,
+        []
+      )
+    : (() => {
+        const cutoffDate = new Date(cutoff);
+        const cutoffDay = localDayKey(cutoffDate);
+        const nextDayStart = new Date(
+          cutoffDate.getFullYear(),
+          cutoffDate.getMonth(),
+          cutoffDate.getDate() + 1
+        ).getTime();
+        return queryAll<TrendAggRow>(
+          ctx.raw,
+          `SELECT module,
+                  date(day, 'weekday 0', '-6 days') AS week,
+                  SUM(answered) AS answered,
+                  SUM(correct) AS correct
+           FROM (
+             SELECT day, module, answered, correct
+             FROM module_daily_stats
+             WHERE day > ? AND answered > 0
+             UNION ALL
+             SELECT strftime('%Y-%m-%d', ar.answered_at / 1000, 'unixepoch', 'localtime') AS day,
+                    q.module AS module, 1 AS answered, ar.is_correct AS correct
+             FROM answer_records ar JOIN questions q ON q.id = ar.question_id
+             WHERE ar.answered_at >= ? AND ar.answered_at < ? AND ar.is_correct IS NOT NULL
+           )
+           GROUP BY module, week ORDER BY week ASC`,
+          [cutoffDay, cutoff, nextDayStart]
+        );
+      })();
 
   // 按模块聚合（此时只有一行/模块，不再持有时间数组）
   const byModule = new Map<
@@ -350,6 +440,32 @@ export function subModuleHeatmap(ctx: DbContext, days: number | undefined): SubM
   return rows;
 }
 
+/**
+ * F19-9：标签热力 —— 规格要求「知识点热力：sub_module / tags 聚合」。
+ * 按题目标签（question_tags → tags）聚合作答记录；未作答的标签也返回（answered=0），便于前端提示。
+ */
+export function tagHeatmap(ctx: DbContext, days: number | undefined): TagHeatRow[] {
+  const cutoff = cutoffFor(days);
+  const rows = queryAll<{ tag: string; answered: number; correct: number }>(
+    ctx.raw,
+    `SELECT t.name AS tag, COUNT(ar.id) AS answered,
+            COALESCE(SUM(ar.is_correct), 0) AS correct
+     FROM tags t
+     LEFT JOIN question_tags qt ON qt.tag_id = t.id
+     LEFT JOIN answer_records ar ON ar.question_id = qt.question_id
+       AND ar.answered_at >= ? AND ar.is_correct IS NOT NULL
+     GROUP BY t.id, t.name
+     ORDER BY answered DESC, tag ASC`,
+    [cutoff]
+  );
+  return rows.map((r) => ({
+    tag: r.tag,
+    answered: r.answered,
+    correct: r.correct,
+    accuracy: r.answered > 0 ? r.correct / r.answered : 0
+  }));
+}
+
 /* ============================== 专题题库口径 ============================== */
 
 /**
@@ -403,9 +519,11 @@ export function overviewStats(ctx: DbContext): OverviewStats {
   // 错题数：与错题本列表 / 知识树 / 组卷池**同一口径**（复用 wrongBookScopeSql）。
   // 历史 bug：这里曾只写 `qlo.is_correct = 0`，导致「答对后选择保留」的题在错题本里
   // 看得见、首页计数却少一个；「选择移出」的题已不在错题本，首页却仍然计入。
+  // P2-1：错题变式池（wrongQuestionPool）只抽行测题（申论走固定 5 题入口），首页计数必须同口径
+  // 排除申论，否则会出现「首页显示 N 道、错题变式只能抽到子集」。
   const wrong = queryOne<CountRow>(
     ctx.raw,
-    `SELECT COUNT(*) AS c FROM questions q WHERE ${wrongBookScopeSql('q')}`
+    `SELECT COUNT(*) AS c FROM questions q WHERE ${wrongBookScopeSql('q')} AND q.module NOT LIKE 'shenlun_%'`
   );
   const notes = queryOne<CountRow>(ctx.raw, 'SELECT COUNT(*) AS c FROM notes');
 
@@ -640,7 +758,9 @@ export function paperSources(ctx: DbContext): PaperSourceSummary[] {
     if (knownSources.has(row.source)) continue;
     const difficulty = row.avg_difficulty !== null ? Math.round(row.avg_difficulty * 10) / 10 : 0;
     paperSummaries.push({
-      id: '',
+      // P2-65：旧实现所有合成条目共用 id=''，按 id 查详情会落进幽灵空卷面。
+      // 给按 source 聚合的条目一个稳定且不会与真实 papers.id 冲突的合成 id。
+      id: `source:${row.source}`,
       source: row.source,
       year: row.year,
       region: row.region ?? '',

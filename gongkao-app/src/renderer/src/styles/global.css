@@ -17,6 +17,19 @@
       system-ui,
       sans-serif;
   }
+  /* Q-2 无障碍：所有可交互元素在键盘聚焦时有清晰可见的焦点环 */
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid #4775fe;
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
 }
 
 @layer components {

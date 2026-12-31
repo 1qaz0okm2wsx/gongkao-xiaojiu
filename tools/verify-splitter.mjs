@@ -2,7 +2,7 @@
  * tools/verify-splitter.mjs — 验证做题页「材料/题目」可拖拽分隔条真的生效。
  *
  * 复用 preview-ui.mjs 的静态服务 + mock 注入思路，但只聚焦一件事：
- * 拖动分隔条后，材料面板宽度必须变化；双击必须复位到 42%。
+ * 拖动分隔条后，材料面板宽度必须变化；双击必须复位到 52%。
  */
 import http from 'node:http';
 import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs';
@@ -133,9 +133,9 @@ const reset = await materialWidthPct();
 console.log(`[splitter] after dblclick reset = ${reset?.toFixed(1)}%`);
 
 const dragOk = initial !== null && dragged !== null && dragged > initial + 3;
-const resetOk = reset !== null && Math.abs(reset - 42) < 1.5;
+const resetOk = reset !== null && Math.abs(reset - 52) < 1.5;
 console.log(`[splitter] drag widened = ${dragOk}`);
-console.log(`[splitter] dblclick reset to 42% = ${resetOk}`);
+console.log(`[splitter] dblclick reset to 52% = ${resetOk}`);
 if (errors.length > 0) console.log(`[splitter] page errors: ${errors.join(' | ')}`);
 
 await browser.close();

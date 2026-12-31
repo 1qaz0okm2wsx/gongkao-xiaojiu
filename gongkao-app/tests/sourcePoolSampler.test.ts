@@ -137,3 +137,33 @@ describe('sampleSourceSegments', () => {
     );
   });
 });
+describe('P2-64 兜底扫描按权重优先', () => {
+  it('拒绝重试耗尽后的兜底也优先高权重区间（不再均匀随机起点）', () => {
+    const segs: SourcePoolSegment[] = [
+      { paperId: 1, module: 'verbal', start: 0, count: 1, year: 2020, difficulty: 3, region: '国考', timePer: 60 },
+      { paperId: 2, module: 'verbal', start: 0, count: 1, year: 2020, difficulty: 3, region: '国考', timePer: 60 },
+      { paperId: 3, module: 'verbal', start: 0, count: 1, year: 2026, difficulty: 3, region: '国考', timePer: 60 }
+    ];
+    const papers = new Map([
+      [1, { paperId: 1, questionIds: [101] }],
+      [2, { paperId: 2, questionIds: [201] }],
+      [3, { paperId: 3, questionIds: [301] }]
+    ]);
+    const weights = new Map([
+      [1, 1],
+      [2, 1],
+      [3, 10]
+    ]);
+    // rng 恒为 0：主循环每次都命中第一个区间（已被 used 占住）→ 2000 次后进入兜底
+    const result = sampleSourceSegments(
+      segs,
+      papers,
+      2,
+      new Set(['101']),
+      null,
+      () => 0,
+      (segment) => weights.get(segment.paperId) ?? 1
+    );
+    expect(result.picked.map((item) => item.externalId)).toEqual(['301', '201']);
+  });
+});

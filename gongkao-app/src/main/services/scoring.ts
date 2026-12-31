@@ -50,17 +50,20 @@ export type SessionScoreMethod =
   | 'paper_chapters'
   | 'declared_points'
   | 'shenlun_fixed'
-  | 'module_weights';
+  | 'module_weights'
+  | 'mixed';
 
 export interface SessionScoreResult {
   sessionId: string;
   method: SessionScoreMethod;
-  /** 百分制成绩：按全部客观题满分归一（未答按 0 分）；无客观判分题为 null */
+  /** 百分制成绩：按全部客观题满分归一（未答按 0 分）；无客观判分题、全部未作答、或存在已作答未判分（延期判分未交卷）时为 null */
   percent: number | null;
   /** 卷面原始得分（统一折算为 100 分制） */
   rawEarned: number;
-  /** 卷面满分（行测 / 申论统一 100） */
+  /** 归一化后的卷面满分（统一 100） */
   rawMax: number;
+  /** P2-4：未归一化的原始分值合计（练习为模块权重和；申论为题干声明分之和） */
+  rawTotal: number;
   /** 客观题满分（折算到 100 分制；申论主观题不计入百分制分母） */
   objectiveMax: number;
   totalQuestions: number;
@@ -105,7 +108,11 @@ function parseChapters(raw: string | null): PaperChapter[] {
   if (raw === null || raw.trim() === '') return [];
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) {
+      // P2-68：损坏/非数组的 chapters 不再静默降级为模块权重计分
+      console.warn('[scoring] papers.chapters 不是数组，章节分值信息不可用，回退模块权重计分');
+      return [];
+    }
     return parsed
       .filter(
         (item): item is Record<string, unknown> =>
@@ -117,7 +124,11 @@ function parseChapters(raw: string | null): PaperChapter[] {
         presetScore: typeof item['presetScore'] === 'number' ? item['presetScore'] : undefined
       }))
       .filter((chapter) => chapter.name !== '' && chapter.questionCount > 0);
-  } catch {
+  } catch (error) {
+    // P2-68：chapters JSON 损坏时明确告警，再按无章节分值回退 module_weights
+    console.warn(
+      `[scoring] papers.chapters JSON 解析失败，回退模块权重计分：${error instanceof Error ? error.message : String(error)}`
+    );
     return [];
   }
 }
@@ -340,12 +351,28 @@ export function scoreSession(ctx: DbContext, sessionId: string): SessionScoreRes
   let currentChapterStart = 0;
   const chapterRemaining = new Map<number, number>();
   chapters.forEach((chapter, index) => chapterRemaining.set(index, chapter.questionCount));
+  // P2-68：已被 paper_questions 精确定位的题先占用对应章节名额，兜底游标只消耗真正空缺的题位
+  // （旧实现不扣减已定位名额，缺失关联的题会重复占用同一章节的题位）。
+  if (chaptersHaveScores) {
+    const linkedBySection = new Map<number, number>();
+    for (const qid of questionIds) {
+      const sectionIndex = sectionByQuestion.get(qid);
+      if (sectionIndex === undefined) continue;
+      linkedBySection.set(sectionIndex, (linkedBySection.get(sectionIndex) ?? 0) + 1);
+    }
+    for (const [sectionIndex, linked] of linkedBySection) {
+      const remaining = chapterRemaining.get(sectionIndex);
+      if (remaining !== undefined) chapterRemaining.set(sectionIndex, Math.max(0, remaining - linked));
+    }
+  }
 
   const moduleMap = new Map<ExamModule, SessionScoreModule>();
   let rawEarned = 0;
   let rawMax = 0;
   let objectiveEarned = 0;
   let objectiveMax = 0;
+  let objectiveGradedCount = 0;
+  let objectivePendingCount = 0;
   let answeredQuestions = 0;
   let gradedQuestions = 0;
   let subjectiveQuestions = 0;
@@ -417,6 +444,10 @@ export function scoreSession(ctx: DbContext, sessionId: string): SessionScoreRes
     if (!isSubjective) {
       objectiveMax += maxScore;
       if (correct) objectiveEarned += maxScore;
+      // F-9：区分「已作答但尚未判分」（延期判分未交卷，is_correct 为 NULL）与「未作答」。
+      // 未作答仍按 0 分计入分母（已交卷口径不变）；存在未判分作答时不能把 0 当成真实得分。
+      if (graded) objectiveGradedCount += 1;
+      else if (answered) objectivePendingCount += 1;
     }
 
     const module = moduleMap.get(question.module) ?? {
@@ -440,23 +471,31 @@ export function scoreSession(ctx: DbContext, sessionId: string): SessionScoreRes
   const rawScale = rawMax > 0 ? 100 / rawMax : 0;
   const round = (value: number): number => Math.round(value * 10) / 10;
   const percent =
-    objectiveMax > 0 ? round((objectiveEarned / objectiveMax) * 100) : null;
-  const method: SessionScoreMethod = methods.has('shenlun_fixed')
-    ? 'shenlun_fixed'
-    : methods.has('paper_chapters')
-      ? 'paper_chapters'
-      : methods.has('declared_points')
-        ? 'declared_points'
-        : 'module_weights';
+    objectiveMax > 0 && objectiveGradedCount > 0 && objectivePendingCount === 0
+      ? round((objectiveEarned / objectiveMax) * 100)
+      : null;
+  // P2-3：混合计分口径的场次（例如真题卷章节分值 + 无章节题回退模块权重）不能只贴其中一个标签
+  const method: SessionScoreMethod =
+    methods.size > 1
+      ? 'mixed'
+      : methods.has('shenlun_fixed')
+        ? 'shenlun_fixed'
+        : methods.has('paper_chapters')
+          ? 'paper_chapters'
+          : methods.has('declared_points')
+            ? 'declared_points'
+            : 'module_weights';
 
   const explanation =
-    method === 'shenlun_fixed'
-      ? '申论固定 5 题结构：10 / 中间按字数 10-15·15-20·20-25 / 35，合计 100 分'
-      : method === 'paper_chapters'
-        ? '按试卷章节预设分值逐题分摊（卷面 100 分制）'
-        : method === 'declared_points'
-          ? '按题干声明分值折算为 100 分制'
-          : '按模块权重折算为 100 分制';
+    method === 'mixed'
+      ? `混合计分口径（${[...methods].join(' + ')}），各题按实际分值计算后统一折算 100 分制`
+      : method === 'shenlun_fixed'
+        ? '申论固定 5 题结构：10 / 中间按字数 10-15·15-20·20-25 / 35，合计 100 分'
+        : method === 'paper_chapters'
+          ? '按试卷章节预设分值逐题分摊（卷面 100 分制）'
+          : method === 'declared_points'
+            ? '按题干声明分值折算为 100 分制'
+            : '按模块权重折算为 100 分制';
 
   return {
     sessionId,
@@ -464,6 +503,7 @@ export function scoreSession(ctx: DbContext, sessionId: string): SessionScoreRes
     percent,
     rawEarned: round(rawEarned * rawScale),
     rawMax: rawMax > 0 ? 100 : 0,
+    rawTotal: round(rawMax),
     objectiveMax: round(objectiveMax * rawScale),
     totalQuestions: questionIds.length,
     answeredQuestions,

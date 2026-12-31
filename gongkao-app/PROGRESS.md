@@ -1,6 +1,6 @@
 # PROGRESS — 公考小究开发进度
 
-> **📦 当前交付物**：`release/公考小究-0.7.3-x64-setup.exe`（590,757,108 字节，2026-12-19 23:24 按 v0.7.3 源码重建，SHA-256 `ac8df177622a98b7641034afc93186a2a878c0151d8297e679449e87c9f0d5e1`）+ 完整 `release/win-unpacked`（免安装版）；`verify:package` 12/12、`verify:packaged-main` 21/21；前次全量验证：`verify:live` 44/44、`verify:recovery` 11/11、`verify:all-buttons` 全页通过。
+> **📦 当前交付物**：`release/公考小究-0.7.4-x64-setup.exe`（**590,920,664 字节**，2026-12-31 20:50 按当前源码重建，SHA-256 `5558c8a5c75e1ca7a6fec63481cd4305952c84d808f0c33ac149dae2a5772dcd`；Release 资产名 `gongkao-xiaojiu-0.7.4-x64-setup.exe`）+ 完整 `release/win-unpacked`（免安装版）；`verify:ci` 全绿（679 passed / 98 文件），`verify:package` 13/13、`verify:packaged-main` 22/22、`verify:live:packaged` **42/44 passed 2 skipped 0 failed（window=visible，app:info 0.7.4）**；已包含可见界面真实点击手测发现并修复的 3 个 bug（答题卡展开 / Enter 下一题 / 复盘解析布局）
 > 打包输出目录已固定为 `release`，**不再新建 release-v2/v3/… 历史目录**；历史重复目录已清理，
 > 仅 `release/win-unpacked` 里残留一个被系统锁定的旧 asar（不影响安装包，重启后可删，见 `CLEANUP-RELEASES.md`）。
 > **安装包必须从纯英文父目录启动**（本机实测中文父目录会让 NSIS 直接 exit 2）：用 `release/install-from-ascii-path.cmd`。
@@ -12,6 +12,88 @@
 > **铁律：绝不关闭 / 重启 / 新开用户的 Edge，也不复制其浏览器配置；只能在用户已打开的同一个 Edge 窗口里用 UIA 操作。**
 > 锁协议：开始前在项目根创建 `.agent-lock`（内容=时间戳）；若已存在且 mtime < 15 分钟则本次跳过；结束时删除。
 
+
+## 2026-12-31 发布 v0.7.4（完整记忆文件 + 修复全部入库 + 安装包/题库资产上传）
+
+- **版本**：`gongkao-app/package.json` / `package-lock.json` 升至 **0.7.4**；`app:info` 实测返回 `0.7.4`（设置页「版本：0.7.4」、顶栏 `v0.7.4`）。
+- **最终四关**：`npm run verify:ci` → typecheck 0 / lint 0 / `npm test` **679 passed / 95 passed files（3 skipped files，5 skipped tests；共 98 文件 684 用例）**；`rm -rf out && npm run build` 通过。
+- **最终打包与真实打包验证**：`npm run package` 产出 `release/公考小究-0.7.4-x64-setup.exe` **590,920,664 字节**（SHA-256 `5558c8a5c75e1ca7a6fec63481cd4305952c84d808f0c33ac149dae2a5772dcd`）+ `release/win-unpacked`；`verify:package` **13/13 ALL PASS**（含解包 exe 无头真实启动）、`verify:packaged-main` **22/22 ALL PASS**、`verify:live:packaged` **42/44 passed 2 skipped 0 failed（window=visible）**、`verify:ui` **42/44 passed 2 skipped 0 failed（window=visible）**；`app:info.version=0.7.4` 校验通过。
+- **此前全部修复与验证保留**：审计 P0/S/F/P2/V/Q-1~Q-4/§7 + 可见界面真实点击手测 3 个 bug（答题卡展开 / Enter 下一题 / 复盘解析布局）+ UserDataConflictBanner、verify-recovery、verify-all-buttons 等；`verify:source`/`verify:content`/`verify:images` ALL PASS、`verify:mock-ui` 25/25、`verify:all-buttons` MOCK ALL PASS（15 页 / 1049 次点击 / 0 pageerror / 0 未声明 IPC）、`verify:recovery` 12/12、`verify:highlight`/`verify:splitter` PASS（最终源码未变，均为本轮已验证状态）。
+- **记忆文件完整上传**：`docs/memory/` 全部 **60 个文件**（`USER-REQUIREMENTS.md`、`MEMORY.md`、`README.md`、`claude-code-memory/` 12 篇记忆+索引、`claude-code/` 3 个会话整理稿与压缩摘要、`github-workbuddy/` 原始记忆与历史版本、同步脚本）+ 项目根 `CLAUDE.md`、`PROGRESS.md`、`PITFALLS.md`、`IMPROVEMENTS.md`、`待完善.md`、`问题追踪.md`、`项目现状总览.md`、`项目待完善核验报告.md` + `.workbuddy/memory/` 5 个原始记忆文件全部纳入 Git；上传前已运行 `node docs/memory/sync-to-claude-code-memory.mjs`（Claude Code 记忆目录 13 个 md + `docs-memory` 全量镜像 60 个文件同步）。
+- **GitHub 发布**：`main` 推送 + tag `v0.7.4`；Release `https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.4`，资产 `gongkao-xiaojiu-0.7.4-x64-setup.exe` 与 `gongkao-xiaojiu-question-bank-v0.7.4.7z`（题库包 257,333,197 字节，SHA-256 `5f83d4ab4dba2ae6305848313e1f426adae8ccdb278fe90bb49e4812e0345ec7`，`tools/question-bank-manifest.json` 已更新为 0.7.4/v0.7.4）。上传后核对远端分支/标签/Release 资产大小与 SHA-256，结果见发布收尾记录。
+- **应用保持打开**：新打包 v0.7.4 应用可执行文件在测试后保持可见窗口运行（按用户要求）。
+
+## 2026-12-31 可见界面真实点击手测 + 修复 + 最终重打包（用户新要求）
+
+- **用户要求（2026-12-31 中途消息）**：真实测试必须打包并在项目文件夹中运行打包应用测试；前端能看到运行界面；模拟真人做题检查问题；每步后台截屏检查是否正常（不需要每步把应用最前置）；真实点击应用内按钮，不能用测试文件/代码点击代替。已写入 `docs/memory/claude-code-memory/feedback-visible-real-person-testing.md`、`USER-REQUIREMENTS.md`、`CLAUDE.md`、`MEMORY.md` 并 `node docs/memory/sync-to-claude-code-memory.mjs` 同步（13 个记忆文件 + 60 个镜像文件）。
+- **可见窗口真实点击测试**：启动最终打包 exe（不带 `GONGKAO_HEADLESS`，窗口 2480×1424 可见），隔离数据 `.cache/gui-verify/student3-20261231.db` 等；用 `.cache/manual-student/ui-driver.ps1` 的 Win32 真实鼠标/键盘（`SetCursorPos/mouse_event/SendKeys`，输入前 `AttachThreadInput` 强制本应用前台并校验，避免误触用户 Edge）完成：首页 → 历年试卷 → 读取并练习（2010 国考行测 140 题）→ 点选 A → Enter → 收起答题卡 → 点左侧条重新展开 → 交卷确认 → 结果页（0.7/100，1 对 0 错 139 未答）→ 逐题解析复盘 → 题区滚动看选项 → 收起/展开解析 → 设置大字号 + 夜间 → 展开解析；每步 `PrintWindow` 后台截屏并逐张 Read 检查。截图证据：旧构建 `tools/shots/real-student/`（00–48），最终构建 `tools/shots/real-student-fixes/`（10–31）。测试完成后应用界面保持打开（PID 15844）。
+- **真实手测发现并修复 3 个产品 bug**：
+  1. 答题卡「收起」后没有任何重新展开入口（`AnswerSheet` 在 `!open` 返回 null 且无 `setSheetOpen(true)`）→ PracticePage 左侧新增竖向「答题卡」按钮（`aria-label="展开答题卡"`），点击重新展开；截图 16→18 验证。
+  2. 点击选项后焦点仍在选项按钮，按 Enter 被「按钮 Enter 触发自身」守卫拦截、且延期判分已提交时 `submitCurrent` 返回 true 旧逻辑不推进 → `shortcuts.ts` 新增 `resolveSubmitKeyAction`，选项按钮加 `data-question-option` 让 Enter 走全局「已提交则下一题」；截图 14→15 验证 Q1→Q2。
+  3. 复盘/展开解析时 `ExplanationPanel`（旧 `max-h-[52vh]` + 按钮卷进 grid）把题目区挤到几乎不可见 → 改 `max-h-[46%]` flex 列独立滚动、信息条按钮移到右侧、题头 `shrink-0`；截图 23/24/25/30/31 验证题干、选项滚动、收起解析、夜间大字号信息条数值均正常。
+- **附带修复**：`UserDataConflictBanner` 对异常空响应（`{}`）读 `conflict.reason` 崩整页 → 改 `status.conflict == null` + 字段兜底；`tools/preview-ui.mjs` MOCK 补 `userdata:conflictStatus`，`verify:mock-ui` 从 3/23 恢复 **25/25**；`tools/verify-recovery.mjs` 跟进 F19-27 行内 notice（原等 `window.alert` 120s 超时）→ **12/12 ALL PASS**；`tools/verify-all-buttons.mjs` 修复 `browser.close()` 后仍 `page.evaluate` 读 `unknownIpc` 的崩溃（此前会丢汇总/ALL PASS），并给其独立 MOCK 补 `userdata:conflictStatus`（否则 `未声明 IPC 通道: 1` 判失败）→ 最终 **MOCK ALL PASS**。
+- **回归测试**：`tests/renderer/shortcuts.test.ts` 8 例（新增 `resolveSubmitKeyAction`），`tests/renderer/f19Wiring.test.ts` 22 例（新增手测回归断言）；最终 `npm run verify:ci`：typecheck 0 / lint 0 / `npm test` **679 passed / 95 passed files（3 skipped files，5 skipped tests；共 98 文件 684 用例）**。
+- **最终安装包与验证（2026-12-31 18:46 重建）**：`release/公考小究-0.7.3-x64-setup.exe` **590,920,673 字节**（SHA-256 `8056c7f2b9b0e14a4032d2181759d47f5e1447f1be41a3ef5138f1f138d87f86`）；`verify:package` **13/13**、`verify:packaged-main` **22/22**、`verify:live:packaged` **42/44 passed 2 skipped 0 failed（`window=visible`）**；`verify:source`/`verify:content`/`verify:images` ALL PASS；`verify:highlight`/`verify:splitter` PASS；`verify:mock-ui` **25/25**；`verify:recovery` **12/12**（无头隐藏窗口下 2 条截图 WARN 仅诊断）；`verify:all-buttons` **MOCK ALL PASS**（15 页 / 1049 次点击 / 0 pageerror / 0 console.error / 0 未声明 IPC）；`verify:ui` **42/44 passed 2 skipped 0 failed（window=visible）**。
+- **已知非失败提示**：`verify:live:packaged` 2 条 SKIP（首次导入期间 UI 可操作、导入向导预览→执行成功分支不可达）为脚本如实标记的未验证项；`verify:recovery` 的 2 条无头截图 WARN 不影响断言；应用源码在最终打包后未再改动（之后只改验证脚本与文档）。
+
+## 2026-12-31 审计修复收尾（P2 第二/三批 + V-1~V-8 + §7 + 最终验收）
+
+- **P2 第二/三批**：`待完善.md` §6 的 P2 条目除已说明口径（P2-5/11/23/26/27/28/31/37/59）与 7 条证伪（15/16/17/29/38/56/72）外全部修复并补测试：
+  - 第二批（P2-8/14/20/21/22/36/39/48/49/50/51/52/53/57/58/61/62/65/66/67）：难度线性归一化、subModule 两路径共用、增量导出失败回退全量、敏感键正则统一、原子写 rename 重试、生涯分片恢复、已有会话更新与作答 id 冲突、跳过计数告警、paper_questions 章节还原、safeName 消歧与陈旧 staging 清理、笔记+FTS 事务/自愈/统一 YAML 导出、材料高亮哈希与纯读、htmlToMarkdown 去 script/style/注释、合成试卷 `source:<source>` 与真实详情；新增 `tests/p2Batch2.test.ts` 16 例。
+  - 第三批（P2-10/12/13/19/24/30/32/33/34/35/54/55/60/64/68/69/71）：`.build/shenlun-assets` 缓存兼容、索引异步刷新、资产索引懒校验、源卷导入取消 IPC/按钮、删除无调用方函数、专题候选池 SQL 下推、移除废弃 studyMode 入参、内容包 cancelled 阶段与校验期取消、申论草稿反馈复用/继承/历史保留、组卷子模块分布与兜底加权、评分章节损坏告警与题位扣减、未知申论模块排序、备份版本号下限校验；新增 `tests/p2Batch3.test.ts`、`tests/essayFeedbackHistory.test.ts`。
+- **V-1~V-8 验证体系加固**：`verify:ui` 改为真实 Electron 套件（`verify-live-app.mjs`），原假 IPC 行为断言改名 `verify:mock-ui` 并明确标 MOCK；`verify-all-buttons` 点击失败/预算耗尽/未知 IPC/console.error 均计入失败并遍历全部 `<select>` 选项；`verify-live-app` 未验证项诚实记 SKIP；新增 `tests/backupRestoreHandler.test.ts` 真实备份→改库→恢复；`verify-package` 新增解包 exe 真实无头启动检查；`verify-packaged-main` 取消静默回退、`verify-recovery` 去写死 true 并断言取消场景无 pageerror；`verify-source-library` 解析空缺改 fail、`verify-content-pack` 对齐 `validatePackDto` 去早停、`verify-images` 缺失分片/WebP/未知 data:image 严格校验；硬编码总数/版本号全部动态读取；`verify-splitter` 复位 52%、`verify:highlight`/`verify:splitter` 接入 `verify:all`；fenbi 5 个数据脚本截断/跳过退出非零；新增 `.github/workflows/ci.yml`；`native-setup.mjs` 已登记预编译二进制 SHA-256 校验；`build-content-pack.mjs` 支持 `--created-at`/`SOURCE_DATE_EPOCH` 确定性构建；`启动公考小究.cmd` 旧 0.6.0 提示改 `*-setup.exe`。
+- **§7 工程与仓库卫生**：`App.tsx` 路由改 `React.lazy` + `Suspense`，`electron.vite.config.ts` 用 `manualChunks` 拆 vendor（react/charts/katex/editor/virtuoso/markdown），构建主入口 188.83 kB；§7.4 文档数字刷新；§7.5 `问题追踪.md` 新增「三、未解决 / 待办队列」Q-1~Q-9 回填三处待办并删除「无未解决问题」；§7.6 `IMPROVEMENTS.md` 错题本/考点目录/stats_snapshots 状态更正；`doFinish` 有界重试与倒计时判定抽成 `lib/autoFinish.ts` + `tests/renderer/autoFinish.test.ts` 5 例；其余自定义弹层（导入向导/题目编辑/考点专项设置/历史详情/试卷详情与预览/题库详情与查重/交卷确认）全部接入 `useFocusTrap`，`focusTrap.ts` 增加嵌套陷阱栈；分析页「正常」优先级改「低优先级」+ 阈值说明。§7.1 重复目录已删除、§7.2 git index 已清理（20,806 文件；ignored tracked 0；索引备份未提交）。
+- **Q-1~Q-4 + §7.1/§7.2（2026-12-31 续）**：
+  - Q-1 快捷键配置化：`renderer/src/lib/shortcuts.ts`（默认配置/sanitize/冲突检测/事件匹配/选项键模式）、SettingsPage「做题快捷键」、PracticePage 按配置分发 + `e.isComposing` 提示；`tests/renderer/shortcuts.test.ts` 7 例。
+  - Q-2 无障碍收尾：`global.css` `:focus-visible` + `prefers-reduced-motion`、skip link + `<main id="main-content">`、答题卡 `aria-label`/`aria-current`、选项/分段 `aria-pressed`、图标按钮 `aria-label`/`aria-expanded`、题组 tablist ←/→/Home/End roving 导航；全部弹层 `useFocusTrap` + 嵌套陷阱栈。
+  - Q-3 i18n：`renderer/src/lib/i18n.tsx`（zh-CN / en-US 词典、`translate`、`I18nProvider`、`ui.locale`、`<html lang>`）、`main.tsx` 包裹、App 外壳 / SettingsPage 语言切换；`tests/renderer/i18n.test.ts` 3 例。
+  - Q-4 `moduleSummary` 10 万+ 性能：schema **v16** `module_daily_stats` 日粒度汇总表 + answer_records/questions 触发器维护 + v16 迁移回填；`moduleSummary` 与周趋势读汇总表（days 筛选 cutoff 当日回退原始记录保证精确边界）；`tests/moduleDailyStats.test.ts` 3 例；perf 5 万作答 200ms 级 → **1ms**。
+  - §7.1：SHA-256 全量确认 `题库答案及解析/` 9,583 文件与 `题库/` 逐字节相同后删除（2.1GB），`.gitignore` 整目录忽略。§7.2：备份 `.git/index` 到 `.cache/git-index-before-cleanup-20261231.bin`，`git rm -r --cached` 取消跟踪 20,806 个文件（`.cache` 9,273 / `.workbuddy` 5 / `.zwork` 12 / `题库/申论` 1,933 / `题库答案及解析` 9,583），ignored tracked 13,155 → **0**，跟踪文件 29,007 → 8,201（暂存未提交）。`verify:source` 新增 `verify-source-known-gaps.json` 基线（申论 496 条源缺口），实跑 **PASS（0 警告）**。
+- **最终验证（2026-12-31）**：`npm run typecheck` 0；`npm test` **677 passed / 95 passed files（3 skipped files，5 skipped tests；共 98 文件 682 用例）**；`npm run lint` 0；`rm -rf out && npm run build` 通过（index-BEFdc1-_.js 193.21 kB + vendor chunks）。
+- **用户新要求（2026-12-31 中途消息）**：真实测试必须打包并在项目文件夹中运行打包后的应用测试，不能只跑单个测试文件；已写入 `docs/memory/claude-code-memory/feedback-real-testing-packaged-app.md`、`USER-REQUIREMENTS.md`、`MEMORY.md` 并 `node docs/memory/sync-to-claude-code-memory.mjs` 同步（12 记忆文件 + 59 镜像文件）。
+- **打包与打包应用真实测试（2026-12-31）**：
+  - 从源数据重建内容包：`tools/fenbi-papers-import.mjs`（39 套 / 3,491 题 / 5,386 图）与 `tools/fenbi-shenlun-import.mjs`（1,652 套 / 5,943 题 / 5,733 图，导语母题 25 条按设计跳过并 exit 0），`build-content-pack.mjs` 生成 `fenbi-real-papers`（4 片）与 `fenbi-shenlun`（60 片），version `2026.12.31`，createdAt 固定可复现。
+  - 打包：`npm run package`（经 `ELECTRON_BUILDER_BINARIES_MIRROR=https://gh-proxy.com/...` 下载 NSIS，复用已解压 winCodeSign-2.6.0 规避 darwin 符号链接权限）成功产出 `release/公考小究-0.7.3-x64-setup.exe`（590,920,241 字节，563.5MB）与 `release/win-unpacked`（含 2 个内容包 100M + 684M）。
+  - 实跑：`verify:source` PASS；`verify:content` ALL PASS（2 包 9434 题）；`verify:images` ALL PASS（11,149 张图）；`verify:package` **13/13 ALL PASS**（含解包 exe 真实无头启动）；`verify:packaged-main` **22/22 ALL PASS**（来源为安装包内 app.asar）；`verify:live:packaged`（真实打包 `release/win-unpacked/公考小究.exe`）**42/44 passed，2 skipped，0 failed**（跳过为「首次导入期间 UI 可操作」「导入向导预览→执行成功分支」；contextBridge 冻结 window.api；截图超时仅 WARN）；`verify:ui`（dev 真实 Electron）同为 42/44 passed、2 skipped、0 failed。
+  - 修正：`verify:live:packaged` 参数由 `--exe <path>` 改为 `--exe=<path>`（脚本只认 `--exe=`）；`verify-package` / `verify-packaged-main` 兼容新版 NSIS 直接解出 `resources/app.asar` 的布局并自动使用 `node_modules/7zip-bin/win/x64/7za.exe`。
+  - 打包真实测试暴露并修复：F19-22 错题「是否移出错题本」弹窗只删掉 `autoCloseSeconds: 20` 后仍落回 `confirmDialog` 默认 12 秒自动取消（Playwright 点击时元素被 detached）；已显式 `autoCloseSeconds: 0` + `f19Wiring.test.ts` 断言，重新打包并重跑 `verify:package` 13/13、`verify:packaged-main` 22/22、`verify:live:packaged`。
+  - 打包真实测试再次暴露并修复（图片题 41/44 的 1 failed）：地区卷/mock 卷的 `.bmp` 图片被源站返回 `Content-Type: image/jpeg`，旧 `sniffMime` 不识别字节时信任响应头，把 BMP 字节写进 `data:image/jpeg;base64,Qk...`，浏览器按 JPEG 解码失败 30 秒超时；修复：`sniffImageMime` 按 magic 识别 BMP（`BM` + 合法 DIB 头 → `image/bmp`），`AssetStore.dataUri()` 读文件时按字节复核自愈旧缓存，`MarkdownView` 放行 `image/bmp` 并把旧错标 `data:image/{jpeg,png,webp,gif};base64,Qk[0-3]` 归一化为 `image/bmp`；新增 `tests/sourceLibrary.test.ts` 2 例 + `tests/renderer/markdownView.test.ts` 2 例（共 4 例，测试 673→677）；`verify-live-app.mjs` 图片题优先挑 BMP 内嵌题确认真实解码。重新打包为 590,920,241 字节（SHA-256 `76301a2d…`），复跑 `verify:package` 13/13、`verify:packaged-main` 22/22、`verify:live:packaged` **42/44 passed，2 skipped，0 failed**（图片题 500×395 BMP data URI 解码成功），`verify:ui` 同轮复跑 42/44 passed 2 skipped 0 failed。
+- **剩余说明**：`问题追踪.md` 已无未完成代码/测试待办，仅余 Q-6（构建 TEMP 环境说明）与 Q-9（客观数据/外部限制：2027 申论源缺失、PDF 不保留、NSIS 中文路径、Ollama 实机未验证）。**用户 2026-12-31 新要求已在记忆文件生效：真实测试必须打包并在项目文件夹运行打包应用测试。**
+
+## 2026-12-30 审计修复轮（进行中：P0 + 安全 S 批 + 功能 F 批 + P2 第一批已完成；剩 P2 其余 / V / §7 / §8）
+
+- **依据**：`待完善.md`（2026-12-20 审计报告 182 条逐条核验：136 确认 / 37 部分属实 / 7 证伪 / 2 无法验证）；用户 `/goal` 要求把未完成项全部真实完成、真实测试；分工：子代理做改前核查与测试设计，主智能体实现并跑改后测试。
+- **P0 数据保护**：
+  - P0-3 `mergeDuplicates` 删题前 `rememberDeletedQuestions` 写软墓碑（合并掉的重复题不再被重新导入复活），并把错题本逐题覆盖 `wrong_book_overrides` 迁到保留题；回归 `tests/p0Regression.test.ts`。
+  - P0-5 `importAllUserData` 导入 `wrong-book-overrides.json` 时先 `mappedQuestion`：库内不存在的题跳过并计数（不再外键违例导致整库恢复回滚）。
+  - P0-1 + P0-2 `source_question_index` 新增 `subject` 列（schema v15）：行测/申论索引命名空间分开（`shenlun-` 前缀 + 申论根相对路径），`repairQuestion` 按 subject 路由到行测根/申论根与各自 DTO 转换；`resolveShenlunRoot` 在显式配置源根时不再回退 cwd；v15 迁移清空旧索引触发重建；回归 `tests/sourceIndexSubject.test.ts`（含撞车 id 23911 两题并存、申论回源修复、v15 老库迁移）。
+  - P0-4（降级为静态隐患的防御性加固）：`buildPaperDtos` 空题干/空解析改为跳过单题 + 警告，`paperAfterSkipping` 同步收缩章节题量/题量/题位（Σchapters === questionCount === paper_questions），`statusOf`/`importOnePaper` 按入库有效题量判「已导入」，全坏卷明确失败不建空卷，`SourceImportResult.warnings` + 地区题库页渲染；回归 `tests/p0QuestionSkip.test.ts`（3）。
+- **安全 S 项**：
+  - S-1 `isLocalServiceHost` 严格回环（仅 localhost / 127.0.0.0/8 / ::1），HTTP 不再放行 `10.*`/`192.168.*`/`fc*` 前缀与 `0.0.0.0`/`169.254.*`。
+  - S-3 内容包 `packId` 白名单（`isValidContentPackId`，verify/import/repo 解析共用）+ `persistPackPdfs` realpath/符号链接纵深防御。
+  - S-4 `isPrivateIpv6` 重写（IPv6 组展开，覆盖 `::ffff:` 十六进制/点分、`::/96`、NAT64、6to4、ULA/link-local/multicast）；残余 DNS rebinding TOCTOU 已改 `downloadImage` 为 `node:http/https` + `createPinnedLookup`（连接只用已校验地址，每跳重定向重校验重固定，8MB 超限/超时不重试）。
+  - S-5 CSV 导出公式前缀中和 + 导入剥前缀（`neutralizeCsvFormula`/`stripCsvFormulaPrefix`），往返一致。
+  - S-6 恢复冲突状态：`data_meta['userdata.conflict']`（`userDataConflict.ts`），`db:restore`/`recovery:restoreBackup`/内容包隔离重建写冲突，`exportAllUserData`/`exportDirtyUserData`/`flushScheduledUserDataExport`/`verifyUserDataCounts` 冲突即拒绝导出，启动 `rev≠manifest.updatedAt` 兜底落盘 `revision-mismatch`；新增 `userdata:conflictStatus` / `userdata:resolveConflict` IPC 与渲染层 `UserDataConflictBanner.tsx`（json/db 两种解决方式，db 需二次确认）。
+  - S-7 `dbRestore.ts` 重写：关闭前 `VACUUM INTO` 生成一致性安全副本（回退 raw 含 -wal/-shm），`closeDb` 入 try，staging fsync + `renameWithRetry` 原子替换，失败 tmp+fsync+rename 回滚；启动 `reconcileRestoreArtifacts`（清理 staging/rollback、无冲突清旧副本、有冲突保留最新、库缺失/损坏自动恢复），`discardRestoreSafetyCopies` 解决冲突后清理。
+  - S-8 `setSourceRoot` 校验目录/坏 catalog 不覆盖旧配置；读源 JSON 统一 `assertSourceFileWithinRoot`/`resolveIndexedJsonPath`/`readSourceBundleAt`（词法+realpath 包含性复检）；被篡改 `json_path` 回源修复记为 unresolved。同批 PDF/申论 realpath 加固：`pathSafety.ts`（`isLexicallyWithin`/`resolveRealFileWithin`/`withinReal`），`resolvePaperPdf`/overview/`upsertPaper`/`persistPackPdfs` 用 realpath 包含判定；`catalogPaperFor` 不解析申论卷（`SHENLUN_PAPER_ID`），申论专走 `shenlunCatalogPaperFor`，`resolveShenlunRoot` 用 `isValidSourceRoot`。
+  - S-9 资产索引 `entry.file` 仅允许资产目录内单段文件名（`isSafeAssetFileName`/`resolveAssetFile`，含 realpath/符号链接检查），`loadIndex`/`ensure`/`dataUri` 三处校验。
+  - S-10 导入/内容包/仓库下载资源上限：`contentPackLimits.ts`、`importTextScan.ts`；`MAX_IMPORT_FILE_BYTES` 256MB→64MB，读前/读后字节校验 + JSON 顶层计数预检 + CSV `parseCsv({maxRows})`；内容包 manifest/分片/PDF 字节与题量/分片/试卷上限；`contentRepoService.requestRaw(url, token, options, maxBytes)` 流式限额（超限不重试）、`parseManifest` 校验 questionCount 等于分片之和。
+  - S-11 `debugPort.ts`：`parseDebugPort` + `resolveDebugPort(env, isPackaged)`，打包态默认忽略 `GONGKAO_DEBUG_PORT`，需显式 `GONGKAO_DEBUG_ALLOW_PACKAGED=1`；`tools/launch-app.ps1`、`launch-packaged.ps1`、`verify-live-app.mjs` 同步设置。被跟踪的 217 个 `.log` 与 `.cache` 入库清理已于 2026-12-31 执行（`git rm -r --cached` 20,806 文件，ignored tracked 0，索引备份 `.cache/git-index-before-cleanup-20261231.bin`，未提交）。
+- **功能 F 批**（F-1~F-19，按 2026-12-02 口径不恢复已移除导航入口）：
+  - F-1/F-2：11 个零入口通道全部接线（notes 导出、错题本知识树开练、题库开始练习选中题、新建标签、`/drills` 专题选题整块）；删除死组件 BankTabs 与假自动导入开关/`KV_KEY_AUTO_IMPORT_BUNDLED`；ContentPackPanel(recovery)/ContentRepoPanel 仅挂恢复页；PracticePage 申论题加入口到 `/essay/:questionId`；隐藏路由保留。
+  - F-3：TipTap 富文本双模式真正落地（`lib/richText.ts` + `RichTextNoteEditor.tsx`，两个笔记编辑器写 `contentJson` 并同步 Markdown；`notesService` 空串清空为 NULL）。
+  - F-4~F-13：分析页时间筛选（后端+IPC+前端）、组卷 `subModuleCounts`、AI 专题候选池与薄弱子模块、目标分/考试日期/自评三字段、moduleGoalGaps 仅行测、延期判分 null、派生 JSON 剥离 base64、内容包试卷 savepoint、导入异步化、申论组卷地区/难度/近 N 天筛选。
+  - F-14~F-18：DrillsPage 重写（专题选题 + 空态区分）、笔记模块/时间筛选、笔记 FTS 相关度分页、AI max_tokens/usage/响应缓存/`ai:cancel`/剪贴板失败如实提示、AI 重试分类 + 退避 + Retry-After。
+  - F-19（除 F19-10 快捷键配置化 / F19-12 i18n / F19-11 其余自定义弹窗）：草稿纸与作答分离（app_kv `essay:scratch:*`）、材料段落折叠、草稿版本上限 50、移除地区安慰剂与 adaptive 幽灵模式、标签热力、焦点陷阱 hook 接入主要弹窗、考点目录树行版式、自定义刷题保存失败反馈、错题弹窗不自动关闭、笔记保存中关闭提示、DraftPad 监听只挂一次、QuestionNoteInline 按题快照 flush、`window.alert` 清零。
+  - **测试**：新增 `tests/p0QuestionSkip.test.ts`(3)、`tests/drillAi.test.ts`(4)、`tests/scoringDeferred.test.ts`(3)、`tests/personalDataImageStrip.test.ts`(2)、`tests/shenlunComposeFilters.test.ts`(4)、`tests/notesFilter.test.ts`(5)、`tests/aiCost.test.ts`(6)、`tests/aiRetry.test.ts`(6)、`tests/importAsync.test.ts`(3)、`tests/essayDraftLimit.test.ts`(3)、`tests/analyticsTags.test.ts`(3)、`tests/renderer/goalProgress.test.ts`、`tests/renderer/richText.test.ts`(5)、`tests/renderer/f19Wiring.test.ts`(18)、`tests/ipcRendererWiring.test.ts`、`tests/handlersWiring.test.ts`；并在 `tests/contentPack.test.ts` +1（F-11）、`tests/urlSafety.test.ts` +3、`tests/imageDownload.test.ts`(12)、`tests/goals.test.ts` +F-4/F-8、`tests/paperComposer.test.ts` +4（F-5）。
+  - **全量**：`npm test` **613 passed / 86 passed files（3 skipped files，5 skipped tests；共 89 文件 618 用例）**；`typecheck` 0、`lint` 0、`rm -rf out && npm run build` 通过（renderer index-BDKdF6jD.js 3,587.61 kB，TipTap 引入后增大）。
+- **测试（P0/S 批时点）**：新增 `tests/p0Regression.test.ts`（3）、`tests/sourceIndexSubject.test.ts`（4）、`tests/securityRegression.test.ts`（7）、`tests/securityHardening.test.ts`（19）、`tests/imageDownload.test.ts`（12）、`tests/userDataConflict.test.ts`（9）、`tests/dbRestoreAtomic.test.ts`（6）、`tests/importLimits.test.ts`（11）、`tests/contentPackLimits.test.ts`（7）、`tests/debugPort.test.ts`（4）；`tests/urlSafety.test.ts` +3、`tests/contentRepo.test.ts` +5（S-10）；`tests/migration.test.ts`、`tests/dbRestore.test.ts` 版本/安全副本断言同步更新。当时全量 `npm test` **518 passed / 70 passed files（3 skipped files，5 skipped tests）**（F 批后为 613）。
+- **P2 第一批**（用户中途指示「先将这部分完成后就先停止，剩下的后面再继续」）：
+  - 判分/计分：P2-3 `mixed` 计分口径、P2-4 `rawTotal`（未归一原始合计，结果页标注折算）、P2-6 true_false 无法归一化返回 null、P2-7 选择题答案去重。
+  - 口径/摘要：P2-1 首页 wrongCount 排除申论与错题变式池同口径、P2-2 `getSessionSummary` 实时计数。
+  - 导入链路：P2-18 导入抛错也收尾批次行、P2-25 `missingHandlerChannels` 运行期全通道核对、P2-40/63 暂存区字节估算与淘汰/夹取、P2-41 标签批级缓存、P2-42 墓碑每次导入只解析一次、P2-43 查重游标+hash 键、P2-44 keep 变体指纹缓存、P2-45 dedupeKey 形态校验、P2-46 墓碑双键、P2-47 损坏墓碑告警。
+  - 测试：新增 `tests/p2Fixes.test.ts` 6 例；`tests/grade.test.ts` 更新；全量 `npm test` **619 passed / 87 passed files（3 skipped files，5 skipped；共 90 文件 624 用例）**，typecheck 0、lint 0、`rm -rf out && npm run build` 通过（renderer index-BN991hWp.js 3,587.85 kB）。
+- **记录**：`待完善.md` 已在 P0-1/P0-2、P0-3、P0-4、P0-5、S-1、S-3、S-4、S-5、S-6、S-7、S-8、S-9、S-10、S-11、F-1~F-19、§6 P2 第一批 插入「🔧 修复记录（2026-12-30）」。**下一步（续）**：P2 其余条目、V-1~V-8、§7 工程与仓库卫生、§8 文档刷新。
 
 ## 2026-12-19 发布 v0.7.3（补齐未入库内容 + 重建安装包与题库资产 + 上传后仓库转私有）
 
@@ -618,3 +700,13 @@ verify:package 11/11 / verify:packaged-main 20/20 / verify:recovery 11/11）
 - **专项目录展开状态记忆**：模块/考点目录的展开收起状态写入 localStorage，返回首页或重启应用后保持上次状态；首次进入默认展开，之后完全按用户最后一次操作恢复。
 - **题目笔记**：解析下方直接输入，停止输入 3 秒、失焦或离开页面自动保存；主进程同步更新桌面 `gongkao-xiaojiu` 内的试卷 JSON，并新增 `笔记/行测.json`、`笔记/申论.json` 集合文件。
 - 校验：`typecheck` / `lint` 0 错误；`npm test` 300 通过；`verify:ui` 26/26；`verify:all-buttons` ALL PASS。
+
+## 2026-12-30 待完善.md 修复 · P2 第二批（真实修复 + 回归测试）
+
+- 修复：P2-8 难度线性归一化；P2-14 `resolveSubModuleName` 两条构造路径统一；P2-20 增量导出失败回退全量重建；P2-21 `isSensitiveKvKey` 唯一来源；P2-22 两处原子写 rename 重试（修复 personalData 重试后误 unlink）；P2-36 申论组卷难度分布/时长真实统计；P2-39 索引未完整不写 builtAt；P2-48/66 已存在会话更新、作答 id 冲突换 UUID、跳过计数告警；P2-49 goals/overrides 分片恢复；P2-50 既有数据全集合检测；P2-51 paper_questions 章节还原；P2-52/53 清理死选项/死联合成员；P2-57 笔记+FTS 同事务/重建/启动对账自愈；P2-58 YAML 安全 front-matter 且单篇/批量同格式；P2-61 材料高亮哈希校验 + getter 纯读；P2-62 htmlToMarkdown 移除 script/style/注释；P2-65 合成试卷稳定 id `source:<source>` 且详情可读；P2-67 safeName 消歧 + 陈旧 staging 清理。
+- 验证：新增 `tests/p2Batch2.test.ts` 16 例，`tests/sourceLibrary.test.ts` +1，`tests/shenlunCompose.integration.test.ts` 增补（慢测）；全量 `npm test` 637 passed / 88 passed files（3 skipped 文件、5 skipped）；typecheck 0；lint 0；build 通过（renderer 3,587.78 kB）。
+
+## 2026-12-30 待完善.md 修复 · P2 第三批（真实修复 + 回归测试）
+
+- 修复：P2-10 兼容 `.build/shenlun-assets` 图片缓存；P2-12 `refreshSourceIndexAsync` 分片让出事件循环（IPC/ensureSourceIndex 使用）；P2-13 AssetStore 构造期不再逐条 `existsSync`；P2-19 新增 `source:cancelImport` IPC + 导入取消（每套边界）与 UI 取消按钮；P2-24/30/32 删除死函数（含「内客包」错字）；P2-33/34 专题候选池 SQL 下推（`NOT EXISTS`/`EXISTS`）；P2-35 排序注释；P2-54 契约/校验层移除废弃 `studyMode` 入参；P2-55 内容包取消阶段 `cancelled` + 校验期取消；P2-60 草稿自动保存复用/继承反馈、重新评估保留旧反馈历史；P2-64 子模块始终解析 + 兜底加权扫描；P2-68 chapters 损坏告警 + 兜底题位扣减；P2-69 未知申论模块排最后；P2-71 备份 `user_version` 非负整数校验。口径类 P2-5/11/23/26/27/28/31/37/59 已在 待完善.md 写明取舍。
+- 验证：新增 `tests/p2Batch3.test.ts`（2）、`tests/essayFeedbackHistory.test.ts`（3），增补 sourceLibrary（+3）、scoring（+2）、sourcePoolSampler（+1）、contentPack（+2）、ipcSchemas/sessionLifecycle 更新；全量 `npm test` **650 passed / 90 passed files（3 skipped 文件、5 skipped 用例）**；typecheck 0；lint 0；build 通过（renderer 3,588.68 kB）。

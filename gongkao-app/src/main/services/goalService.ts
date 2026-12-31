@@ -11,15 +11,20 @@ import type {
   ModuleGoalGap,
   SaveStudyGoalReq,
   ScoreTrendPoint,
-  StatsSnapshot,
   StudyGoal
 } from '@shared/types';
-import { DEFAULT_MODULE_TARGETS, EXAM_MODULES } from '@shared/types';
+import { DEFAULT_MODULE_TARGETS, XINGCE_MODULES } from '@shared/types';
 import type { DbContext } from '@main/db/client';
 import { statsSnapshots, studyGoals } from '@main/db/schema';
 import { queryAll, queryOne } from '@main/db/sql';
 
 const GOAL_ROW_ID = 'default';
+const DAY_MS = 86_400_000;
+
+/** F-4：与 analytics.ts 的 cutoffFor 同口径（days 缺省/<=0 = 全量） */
+function cutoffFor(days: number | undefined): number {
+  return days !== undefined && days > 0 ? Date.now() - days * DAY_MS : 0;
+}
 
 /** 读取学习目标；从未设置时返回默认值（粉笔观察值） */
 export function getStudyGoal(ctx: DbContext): StudyGoal {
@@ -87,15 +92,18 @@ interface ModuleBankRow {
  * 我的 vs 目标 达成分析（粉笔用户报告页右侧知识树的数据源）：
  * 逐模块给出目标正确率、我的正确率、差距、已做/总题量。
  */
-export function moduleGoalGaps(ctx: DbContext): ModuleGoalGap[] {
+export function moduleGoalGaps(ctx: DbContext, days?: number): ModuleGoalGap[] {
   const goal = getStudyGoal(ctx);
 
+  // F-4：days 时间窗作用于 answered_at（与 moduleSummary / heatmap 等分析通道同口径）；
+  // totalInBank 是题库静态总量，不随窗口变化。
   const accRows = queryAll<ModuleAccRow>(
     ctx.raw,
     `SELECT q.module AS module, COUNT(*) AS answered, SUM(ar.is_correct) AS correct
      FROM answer_records ar JOIN questions q ON q.id = ar.question_id
-     WHERE ar.is_correct IS NOT NULL
-     GROUP BY q.module`
+     WHERE ar.is_correct IS NOT NULL AND ar.answered_at >= ?
+     GROUP BY q.module`,
+    [cutoffFor(days)]
   );
   const bankRows = queryAll<ModuleBankRow>(
     ctx.raw,
@@ -104,7 +112,9 @@ export function moduleGoalGaps(ctx: DbContext): ModuleGoalGap[] {
   const accByModule = new Map(accRows.map((r) => [r.module, r] as const));
   const bankByModule = new Map(bankRows.map((r) => [r.module, r.total] as const));
 
-  return EXAM_MODULES.map((module) => {
+  // F-8：只返回 6 个行测模块。申论为主观题、不自动判分也无 DEFAULT_MODULE_TARGETS，
+  // 旧实现用 0.65 兜底给 5 个申论模块伪造「目标 65% / 我的 0% / 差距 65%」假数据。
+  return XINGCE_MODULES.map((module) => {
     const acc = accByModule.get(module);
     const answered = acc?.answered ?? 0;
     const correct = acc?.correct ?? 0;
@@ -133,19 +143,6 @@ interface SnapshotRowRaw {
   session_id: string | null;
   session_score: number | null;
   captured_at: number;
-}
-
-function rawToSnapshot(r: SnapshotRowRaw): StatsSnapshot {
-  return {
-    id: r.id,
-    kind: r.kind,
-    scoreEstimate: r.score_estimate,
-    totalAnswers: r.total_answers,
-    totalCorrect: r.total_correct,
-    sessionId: r.session_id,
-    sessionScore: r.session_score,
-    capturedAt: r.captured_at
-  };
 }
 
 /**
@@ -200,17 +197,18 @@ export function captureSessionEndSnapshot(
     .run();
 }
 
-/** 预测分趋势（按时间升序；limit 默认最近 100 点） */
-export function scoreTrend(ctx: DbContext, limit = 100): ScoreTrendPoint[] {
+/** 预测分趋势（按时间升序；limit 默认最近 100 点；F-4：days = 最近 N 天内交卷的场次） */
+export function scoreTrend(ctx: DbContext, limit = 100, days?: number): ScoreTrendPoint[] {
   // 先按时间倒序取「最近 N 条」，再在外层升序输出为趋势曲线。
   // 旧实现是 ASC LIMIT N —— 超过 N 次交卷后永远只显示最早 N 场，最近的练习不再出现。
+  // F-4：快照表唯一时间轴是 captured_at（交卷时刻）；先按时间窗过滤再 LIMIT。
   const rows = queryAll<SnapshotRowRaw>(
     ctx.raw,
     `SELECT * FROM (
-       SELECT * FROM stats_snapshots WHERE kind = 'session_end'
+       SELECT * FROM stats_snapshots WHERE kind = 'session_end' AND captured_at >= ?
        ORDER BY captured_at DESC, id DESC LIMIT ?
      ) ORDER BY captured_at ASC`,
-    [Math.max(1, Math.min(1000, limit))]
+    [cutoffFor(days), Math.max(1, Math.min(1000, limit))]
   );
   return rows.map((r) => ({
     capturedAt: r.captured_at,
@@ -218,14 +216,4 @@ export function scoreTrend(ctx: DbContext, limit = 100): ScoreTrendPoint[] {
     totalAnswers: r.total_answers,
     sessionScore: r.session_score
   }));
-}
-
-/** 快照列表（调试/设置页用） */
-export function listSnapshots(ctx: DbContext, limit = 50): StatsSnapshot[] {
-  const rows = queryAll<SnapshotRowRaw>(
-    ctx.raw,
-    `SELECT * FROM stats_snapshots ORDER BY captured_at DESC LIMIT ?`,
-    [Math.max(1, Math.min(500, limit))]
-  );
-  return rows.map(rawToSnapshot);
 }

@@ -1,7 +1,7 @@
 /**
  * App.tsx — 路由与全局布局（提示词 2：routes/ 题库 / 练习 / 分析 / 笔记 / 设置）。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
   HashRouter,
@@ -26,25 +26,54 @@ import { ContentVersionContext } from '@renderer/lib/contentRefresh';
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary';
 import { ConfirmHost } from '@renderer/components/common/ConfirmHost';
 import { StartupStatus } from '@renderer/components/StartupStatus';
+import { UserDataConflictBanner } from '@renderer/components/UserDataConflictBanner';
+import { useI18n } from '@renderer/lib/i18n';
 import {
   BackgroundImportStatus,
   type BackgroundImportState
 } from '@renderer/components/content/BackgroundImportStatus';
 import { RecoveryPage } from '@renderer/routes/RecoveryPage';
 import { HomePage } from '@renderer/routes/HomePage';
-import { QuestionBankPage } from '@renderer/routes/QuestionBankPage';
-import { CatalogPage } from '@renderer/routes/CatalogPage';
-import { PapersPage } from '@renderer/routes/PapersPage';
-import { SourceLibraryPage } from '@renderer/routes/SourceLibraryPage';
-import { HistoryPage } from '@renderer/routes/HistoryPage';
-import { WrongBookPage } from '@renderer/routes/WrongBookPage';
-import { PracticePage } from '@renderer/routes/PracticePage';
-import { ComposePage } from '@renderer/routes/ComposePage';
-import { AnalysisPage } from '@renderer/routes/AnalysisPage';
-import { NotesPage } from '@renderer/routes/NotesPage';
-import { EssayPage } from '@renderer/routes/EssayPage';
-import { DrillsPage } from '@renderer/routes/DrillsPage';
-import { SettingsPage } from '@renderer/routes/SettingsPage';
+// §7.3：重页面按路由懒加载（recharts / katex / tiptap / react-virtuoso 等不再进首屏包）
+const QuestionBankPage = lazy(() =>
+  import('@renderer/routes/QuestionBankPage').then((m) => ({ default: m.QuestionBankPage }))
+);
+const CatalogPage = lazy(() =>
+  import('@renderer/routes/CatalogPage').then((m) => ({ default: m.CatalogPage }))
+);
+const PapersPage = lazy(() =>
+  import('@renderer/routes/PapersPage').then((m) => ({ default: m.PapersPage }))
+);
+const SourceLibraryPage = lazy(() =>
+  import('@renderer/routes/SourceLibraryPage').then((m) => ({ default: m.SourceLibraryPage }))
+);
+const HistoryPage = lazy(() =>
+  import('@renderer/routes/HistoryPage').then((m) => ({ default: m.HistoryPage }))
+);
+const WrongBookPage = lazy(() =>
+  import('@renderer/routes/WrongBookPage').then((m) => ({ default: m.WrongBookPage }))
+);
+const PracticePage = lazy(() =>
+  import('@renderer/routes/PracticePage').then((m) => ({ default: m.PracticePage }))
+);
+const ComposePage = lazy(() =>
+  import('@renderer/routes/ComposePage').then((m) => ({ default: m.ComposePage }))
+);
+const AnalysisPage = lazy(() =>
+  import('@renderer/routes/AnalysisPage').then((m) => ({ default: m.AnalysisPage }))
+);
+const NotesPage = lazy(() =>
+  import('@renderer/routes/NotesPage').then((m) => ({ default: m.NotesPage }))
+);
+const EssayPage = lazy(() =>
+  import('@renderer/routes/EssayPage').then((m) => ({ default: m.EssayPage }))
+);
+const DrillsPage = lazy(() =>
+  import('@renderer/routes/DrillsPage').then((m) => ({ default: m.DrillsPage }))
+);
+const SettingsPage = lazy(() =>
+  import('@renderer/routes/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
 import type { RecoveryStatus } from '@shared/types';
 
 /**
@@ -135,10 +164,20 @@ function BootShell({
  * - 练习历史 / 错题 / 笔记 / 收藏 → 学习报告的五个页签。
  * 顶栏只保留跨页面的「首页」与「学习报告」。
  */
-const NAV_ITEMS: ReadonlyArray<{ to: string; label: string; icon: JSX.Element }> = [
-  { to: '/home', label: '首页', icon: <Home size={16} /> },
-  { to: '/analysis', label: '学习报告', icon: <BarChart3 size={16} /> }
+const NAV_ITEMS: ReadonlyArray<{
+  to: string;
+  labelKey: 'nav.home' | 'nav.analysis';
+  icon: JSX.Element;
+}> = [
+  { to: '/home', labelKey: 'nav.home', icon: <Home size={16} /> },
+  { to: '/analysis', labelKey: 'nav.analysis', icon: <BarChart3 size={16} /> }
 ];
+
+/** 路由懒加载 fallback（使用 i18n） */
+function RouteFallback(): JSX.Element {
+  const { t } = useI18n();
+  return <div className="p-10 text-center text-sm text-slate-500">{t('loading.page')}</div>;
+}
 
 /** 顶部导航「当前页」判定：学习报告包含练习历史 / 错题 / 笔记等子页 */
 function isNavActive(to: string, pathname: string): boolean {
@@ -150,12 +189,13 @@ function isNavActive(to: string, pathname: string): boolean {
 
 function Layout(): JSX.Element {
   const load = useSettingsStore((s) => s.load);
+  const { t } = useI18n();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const mainRef = useRef<HTMLElement>(null);
   // 版本号必须来自主进程 app.getVersion()，避免像之前那样在界面里硬编码后忘记随 package.json 更新
   const [version, setVersion] = useState('');
-  // 顶栏全局试题搜索：提交后直达题库页并预填关键字
+  // 顶栏按试卷名称搜索：提交后直达历年试卷页并按名称过滤（不搜题干，placeholder 已如实写明）
   const [searchKw, setSearchKw] = useState('');
 
   useEffect(() => {
@@ -189,6 +229,13 @@ function Layout(): JSX.Element {
 
   return (
     <div className="flex h-full flex-col">
+      {/* Q-2 无障碍：键盘用户可一键跳过顶栏直达主内容；焦点可见样式见 global.css */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-2 focus:z-[100] focus:rounded-md focus:bg-white focus:px-3 focus:py-1.5 focus:text-sm focus:text-blue-700 focus:shadow-lg dark:focus:bg-slate-800 dark:focus:text-blue-300"
+      >
+        {t('skipToContent')}
+      </a>
       <header className="flex h-14 shrink-0 items-center gap-4 border-b border-slate-200 bg-white px-5 dark:border-slate-700 dark:bg-slate-800">
         <button
           type="button"
@@ -206,7 +253,7 @@ function Layout(): JSX.Element {
           />
           <span className="whitespace-nowrap text-[15px] font-semibold">公考小究</span>
         </button>
-        <nav aria-label="主导航" className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
+        <nav aria-label={t('nav.aria')} className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
           {NAV_ITEMS.map((item) => {
             const active = isNavActive(item.to, pathname);
             return (
@@ -221,21 +268,22 @@ function Layout(): JSX.Element {
                 }`}
               >
                 {item.icon}
-                <span>{item.label}</span>
+                <span>{t(item.labelKey)}</span>
               </Link>
             );
           })}
         </nav>
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          <form onSubmit={submitSearch} className="relative hidden sm:block">
+          {/* F-19：窄窗口下也要能搜索（此前 hidden sm:block 会把搜索框整个藏掉） */}
+          <form onSubmit={submitSearch} className="relative block">
             <Search
               size={14}
               className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
             />
             <input
-              className="input h-9 w-56 pl-8"
-              placeholder="搜索试卷名称"
-              aria-label="搜索试卷名称"
+              className="input h-9 w-32 pl-8 sm:w-56"
+              placeholder={t('search.placeholder')}
+              aria-label={t('search.aria')}
               maxLength={200}
               value={searchKw}
               onChange={(e) => setSearchKw(e.target.value)}
@@ -258,7 +306,12 @@ function Layout(): JSX.Element {
           </span>
         </div>
       </header>
-      <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-auto">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        ref={mainRef}
+        className="min-h-0 min-w-0 flex-1 overflow-auto outline-none"
+      >
         {/* 页面级错误边界：单页崩溃只替换内容区，保留顶部导航以便用户离开。
             key=pathname 让切换路由时重置错误状态——否则类组件实例会一直停留在 fallback，
             用户点导航也无法真正离开错误页。
@@ -465,6 +518,7 @@ export function App(): JSX.Element {
 
   return (
     <HashRouter>
+      <UserDataConflictBanner />
       {closeSaveError !== null && (
         <div
           role="alert"
@@ -497,6 +551,7 @@ export function App(): JSX.Element {
         </div>
       )}
       <ContentVersionContext.Provider value={contentVersion}>
+        <Suspense fallback={<RouteFallback />}>
         <Routes>
           <Route element={<Layout />}>
             <Route path="/" element={<Navigate to="/home" replace />} />
@@ -527,6 +582,7 @@ export function App(): JSX.Element {
             }
           />
         </Routes>
+        </Suspense>
         <StartupStatus
           state={startup.state}
           detail={startup.detail}

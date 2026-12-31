@@ -12,7 +12,8 @@ import {
   overviewStats,
   scoreDistribution,
   subModuleCatalog,
-  subModuleHeatmap
+  subModuleHeatmap,
+  tagHeatmap
 } from '@main/services/analytics';
 import {
   deleteDrill,
@@ -48,7 +49,8 @@ export const analyticsHandlers: Partial<{
   },
 
   'analytics:subModuleHeatmap': (payload) => {
-    return { rows: subModuleHeatmap(getDb(), payload.days) };
+    const ctx = getDb();
+    return { rows: subModuleHeatmap(ctx, payload.days), tagRows: tagHeatmap(ctx, payload.days) };
   },
 
   'analytics:subModuleCatalog': () => {
@@ -91,12 +93,12 @@ export const analyticsHandlers: Partial<{
     return { stats: overviewStats(getDb()) };
   },
 
-  'analytics:moduleGaps': () => {
-    return { rows: moduleGoalGaps(getDb()) };
+  'analytics:moduleGaps': (payload) => {
+    return { rows: moduleGoalGaps(getDb(), payload.days) };
   },
 
   'analytics:scoreTrend': (payload) => {
-    return { points: scoreTrend(getDb(), payload.limit ?? 100) };
+    return { points: scoreTrend(getDb(), payload.limit ?? 100, payload.days) };
   },
 
   'goals:get': () => {
@@ -212,8 +214,7 @@ export const analyticsHandlers: Partial<{
       title: found.drill.title,
       questionIds: found.questionIds,
       paperConfig: undefined,
-      durationSeconds: undefined,
-      studyMode: payload.studyMode === true
+      durationSeconds: undefined
     });
     updateDrillStatus(ctx, payload.id, 'in_progress');
     // 开练会把 drills.status 写为 in_progress，与 drill:updateStatus 同属用户数据变更，

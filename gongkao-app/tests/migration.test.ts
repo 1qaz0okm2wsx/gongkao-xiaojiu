@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({}));
 
-import { closeDb, getDb, openSqlite } from '@main/db/client';
+import { closeDb, getDb, openSqlite, SCHEMA_VERSION } from '@main/db/client';
 
 let tmpDir: string | null = null;
 
@@ -85,9 +85,9 @@ describe('迁移框架：v3 老库升级到最新版本（真实 SQLite）', () 
     process.env['GONGKAO_DB_PATH'] = dbPath;
     const ctx = getDb();
 
-    // 版本推进到最新（当前 SCHEMA_VERSION = 14）
+    // 版本推进到最新（SCHEMA_VERSION，当前 16 = v15 源索引 subject + v16 模块日汇总表）
     const version = ctx.raw.pragma('user_version', { simple: true }) as number;
-    expect(version).toBe(14);
+    expect(version).toBe(SCHEMA_VERSION);
 
     // 老库补列：背题模式标记默认 0（做题模式）
     const sessionCols = ctx.raw.pragma('table_info(practice_sessions)') as Array<{ name: string }>;
@@ -141,7 +141,7 @@ describe('迁移框架：v3 老库升级到最新版本（真实 SQLite）', () 
     process.env['GONGKAO_DB_PATH'] = path.join(tmpDir, 'fresh.db');
 
     const ctx = getDb();
-    expect(ctx.raw.pragma('user_version', { simple: true })).toBe(14);
+    expect(ctx.raw.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
     const sessionCols = ctx.raw.pragma('table_info(practice_sessions)') as Array<{ name: string }>;
     expect(sessionCols.some((c) => c.name === 'study_mode')).toBe(true);
     const row = ctx.raw.prepare('SELECT COUNT(*) AS c FROM question_latest_outcome').get() as { c: number };

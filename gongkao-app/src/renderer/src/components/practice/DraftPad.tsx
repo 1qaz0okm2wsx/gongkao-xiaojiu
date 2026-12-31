@@ -326,6 +326,13 @@ export function DraftPad({ sessionId, onClose }: { sessionId: string; onClose: (
     commit([], strokes);
   };
 
+  // F19-24：键盘监听只在挂载时绑定一次 —— 通过 ref 调用最新的 undo/redo，
+  // 不再由于每次渲染重挂监听器（旧实现 useEffect 无依赖数组）。
+  const undoRef = useRef(undo);
+  const redoRef = useRef(redo);
+  undoRef.current = undo;
+  redoRef.current = redo;
+
   // Ctrl+Z / Ctrl+Y（或 Ctrl+Shift+Z）撤销重做
   useEffect(() => {
     const handler = (e: KeyboardEvent): void => {
@@ -333,15 +340,15 @@ export function DraftPad({ sessionId, onClose }: { sessionId: string; onClose: (
       const key = e.key.toLowerCase();
       if (key === 'z' && !e.shiftKey) {
         e.preventDefault();
-        undo();
+        undoRef.current();
       } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
         e.preventDefault();
-        redo();
+        redoRef.current();
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  });
+  }, []);
 
   const toNorm = (e: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number } => {
     const rect = e.currentTarget.getBoundingClientRect();

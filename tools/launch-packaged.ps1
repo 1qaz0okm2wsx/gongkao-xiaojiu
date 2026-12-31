@@ -24,6 +24,7 @@ foreach ($p in @($db, $personal, $userData, $tempDir)) {
   }
 }
 $env:GONGKAO_DEBUG_PORT = $Port
+$env:GONGKAO_DEBUG_ALLOW_PACKAGED = '1'
 $env:GONGKAO_DB_PATH = $db
 $env:GONGKAO_PERSONAL_DATA_DIR = $personal
 $env:GONGKAO_USER_DATA_DIR = $userData

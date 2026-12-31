@@ -24,11 +24,16 @@ vi.mock('@main/services/contentPackService', () => ({
 import { closeDb, getDb, type DbContext } from '@main/db/client';
 import {
   auditQuestions,
+  composeSourceQuestions,
   ensurePaperIntegrity,
   getSourceLibraryOverview,
   getSourceLibraryStats,
   importSourcePapers,
-  setSourceRoot
+  refreshSourceIndex,
+  refreshSourceIndexAsync,
+  requestSourceImportCancel,
+  setSourceRoot,
+  sniffImageMime
 } from '@main/services/sourceLibraryService';
 import { deleteQuestions, saveQuestion } from '@main/services/questionService';
 
@@ -478,6 +483,161 @@ describe('地区源题库', () => {
     const overview = getSourceLibraryOverview(ctx);
     expect(overview.available).toBe(false);
     expect(overview.papers).toEqual([]);
+  });
+
+  it('P2-39 单卷导入不写索引建立时间；refreshSourceIndex 完整建索引后才显示 indexBuiltAt', async () => {
+    const ctx = getDb();
+    setSourceRoot(ctx, sourceRoot);
+    const result = await importSourcePapers(ctx, [PAPER_ID]);
+    expect(result.failedPapers).toBe(0);
+    // 单卷增量索引只写入部分卷：complete 未置位，builtAt 必须为 null
+    const kvComplete = ctx.raw
+      .prepare('SELECT value FROM app_kv WHERE key = ?')
+      .get('source.index.complete') as { value: string } | undefined;
+    expect(kvComplete?.value).not.toBe('1');
+    expect(getSourceLibraryOverview(ctx).indexBuiltAt).toBeNull();
+
+    const refreshed = refreshSourceIndex(ctx);
+    expect(refreshed.errors).toEqual([]);
+    expect(refreshed.indexed).toBe(2);
+    const overview = getSourceLibraryOverview(ctx);
+    expect(typeof overview.indexBuiltAt).toBe('number');
+    expect(overview.indexBuiltAt ?? 0).toBeGreaterThan(0);
+    expect(overview.indexedQuestions).toBe(2);
+
+    // P2-12：异步刷新（分片让出事件循环）与同步版结果一致
+    const asyncRefreshed = await refreshSourceIndexAsync(ctx);
+    expect(asyncRefreshed).toEqual(refreshed);
+    expect(getSourceLibraryOverview(ctx).indexedQuestions).toBe(2);
+  });
+
+  it('P2-10 读取 .build/shenlun-assets 旧图片缓存，带图题无需联网即可导入', async () => {
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lzC1WQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    const imgUrl = 'https://img.example.test/formula.png';
+    const assetDir = path.join(sourceRoot, '.build', 'shenlun-assets');
+    mkdirSync(assetDir, { recursive: true });
+    writeFileSync(path.join(assetDir, 'cached.png'), png);
+    writeFileSync(
+      path.join(assetDir, 'index.json'),
+      JSON.stringify([
+        { url: imgUrl, file: 'cached.png', type: 'image/png', size: png.length, sha256: 'cached' }
+      ]),
+      'utf8'
+    );
+    const jsonFile = path.join(sourceRoot, '测试', '2026', '2026 测试 省考-900001.json');
+    const bundle = JSON.parse(readFileSync(jsonFile, 'utf8')) as {
+      solutions: { solutions: Array<{ content: string }> };
+    };
+    const first = bundle.solutions.solutions[0];
+    if (first === undefined) throw new Error('fixture 缺少题目');
+    first.content = `<p>看图<img src="${imgUrl}">并作答</p>`;
+    writeFileSync(jsonFile, JSON.stringify(bundle), 'utf8');
+
+    const ctx = getDb();
+    setSourceRoot(ctx, sourceRoot);
+    const result = await importSourcePapers(ctx, [PAPER_ID]);
+    expect(result.failedPapers).toBe(0);
+    const row = ctx.raw
+      .prepare('SELECT stem FROM questions WHERE external_id = ?')
+      .get(String(Q1)) as { stem: string } | undefined;
+    expect(row?.stem ?? '').toContain('data:image/png;base64,');
+  });
+
+  it('P2-10b 旧缓存把 BMP 错标为 image/jpeg 时，导入仍按 image/bmp 内嵌（真实源站 Content-Type 误标）', async () => {
+    const bmp = Buffer.alloc(54);
+    bmp.write('BM', 0, 'ascii');
+    bmp.writeUInt32LE(54, 2);
+    bmp.writeUInt32LE(40, 14); // BITMAPINFOHEADER
+    const imgUrl = 'https://img.example.test/diagram.bmp?width=700';
+    const assetDir = path.join(sourceRoot, '.build', 'assets');
+    mkdirSync(assetDir, { recursive: true });
+    writeFileSync(path.join(assetDir, 'cached.bmp'), bmp);
+    writeFileSync(
+      path.join(assetDir, 'index.json'),
+      JSON.stringify([
+        {
+          url: imgUrl,
+          file: 'cached.bmp',
+          type: 'image/jpeg', // 旧版 sniff 被响应头 image/jpeg 误导后落盘的错误类型
+          size: bmp.length,
+          sha256: 'cached-bmp'
+        }
+      ]),
+      'utf8'
+    );
+    const jsonFile = path.join(sourceRoot, '测试', '2026', '2026 测试 省考-900001.json');
+    const bundle = JSON.parse(readFileSync(jsonFile, 'utf8')) as {
+      solutions: { solutions: Array<{ content: string }> };
+    };
+    const first = bundle.solutions.solutions[0];
+    if (first === undefined) throw new Error('fixture 缺少题目');
+    first.content = `<p>看图<img src="${imgUrl}">并作答</p>`;
+    writeFileSync(jsonFile, JSON.stringify(bundle), 'utf8');
+
+    const ctx = getDb();
+    setSourceRoot(ctx, sourceRoot);
+    const result = await importSourcePapers(ctx, [PAPER_ID]);
+    expect(result.failedPapers).toBe(0);
+    const row = ctx.raw
+      .prepare('SELECT stem FROM questions WHERE external_id = ?')
+      .get(String(Q1)) as { stem: string } | undefined;
+    expect(row?.stem ?? '').toContain('data:image/bmp;base64,');
+    expect(row?.stem ?? '').not.toContain('data:image/jpeg;base64,');
+  });
+
+  it('sniffImageMime 优先按字节魔数识别（含 BMP），contentType 仅兜底', () => {
+    const bmp = Buffer.alloc(54);
+    bmp.write('BM', 0, 'ascii');
+    bmp.writeUInt32LE(40, 14);
+    expect(sniffImageMime(bmp, 'image/jpeg', 'https://x.test/a.bmp')).toBe('image/bmp');
+    expect(
+      sniffImageMime(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), 'image/jpeg', 'u')
+    ).toBe('image/png');
+    expect(sniffImageMime(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), 'image/png', 'u')).toBe('image/jpeg');
+    expect(sniffImageMime(Buffer.from('RIFF0000WEBP', 'ascii'), 'image/png', 'u')).toBe('image/webp');
+    expect(sniffImageMime(Buffer.from('GIF89a', 'ascii'), 'image/png', 'u')).toBe('image/gif');
+    // 未知字节且 content-type 未声明位图：抛错（不把坏数据当图片内嵌）
+    expect(() => sniffImageMime(Buffer.from('hello', 'ascii'), 'text/plain', 'u')).toThrow(
+      /无法识别图片类型/
+    );
+  });
+
+  it('P2-64 配置 subModuleCounts 时按真实宽口径子模块生成分布', async () => {
+    const ctx = getDb();
+    setSourceRoot(ctx, sourceRoot);
+    // fixture 只有言语题，Q1 keypoint=主旨概括、Q2 keypoint=矛盾观，宽口径都归「片段阅读」
+    const result = await composeSourceQuestions(
+      ctx,
+      {
+        mode: 'module_balance',
+        moduleCounts: { verbal: 1 },
+        subModuleCounts: { verbal: { 片段阅读: 1 } },
+        excludeRecentDays: 0,
+        seed: 7
+      },
+      false
+    );
+    expect(result.questionIds).toHaveLength(1);
+    expect(result.meta.subModuleDistribution).toEqual({ 片段阅读: 1 });
+  });
+
+  it('P2-19 源卷导入可取消：start 阶段请求取消后不再导入任何套卷', async () => {
+    const ctx = getDb();
+    setSourceRoot(ctx, sourceRoot);
+    const stages: string[] = [];
+    const result = await importSourcePapers(ctx, [PAPER_ID], (progress) => {
+      stages.push(progress.stage);
+      if (progress.stage === 'start') requestSourceImportCancel();
+    });
+    expect(result.cancelled).toBe(true);
+    expect(result.importedPapers).toBe(0);
+    expect(result.importedQuestions).toBe(0);
+    expect(linkedCount(ctx)).toBe(0);
+    expect(stages).toContain('cancelled');
+    expect(stages).not.toContain('done');
   });
 
 });

@@ -110,12 +110,14 @@ describe('旧 studyMode 字段（已移除）', () => {
     const ctx = getDb();
     const q = mustSave(saveQuestion(ctx, choiceReq('verbal', '旧背题字段题')));
 
-    const legacy = startSession(ctx, {
-      mode: 'paper',
+    // P2-54：studyMode 已从 IPC 契约移除；旧调用方/旧客户端在运行时多传该字段仍按普通做题处理
+    const legacyReq = {
+      mode: 'paper' as const,
       title: '旧背题字段',
       questionIds: [q],
       studyMode: true
-    });
+    } as unknown as Parameters<typeof startSession>[1];
+    const legacy = startSession(ctx, legacyReq);
     expect(getSession(ctx, legacy.sessionId)?.session.studyMode).toBe(false);
 
     const ans = saveAnswer(ctx, {

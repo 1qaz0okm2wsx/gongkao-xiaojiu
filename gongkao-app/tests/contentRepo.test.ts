@@ -47,6 +47,9 @@ vi.mock('@main/services/contentPackService', () => ({
   importOrRecoverFromPackDirectoryUnlocked: importMock,
   isContentCancelRequested: (): boolean => cancelRequestedRef.value,
   isContentLockHeld: (): boolean => false,
+  // S-3：contentRepoService.parseManifest 复用 packId 校验（真实实现：1-80 位字母/数字/._-，且非 . / .. / 尾部点）
+  isValidContentPackId: (packId: string): boolean =>
+    /^[A-Za-z0-9._-]{1,80}$/.test(packId) && packId !== '.' && packId !== '..' && !packId.endsWith('.'),
   withContentLock: async <T>(run: () => Promise<T>): Promise<T> => run(),
   requestContentCancel: vi.fn()
 }));
@@ -382,6 +385,80 @@ describe('content:repoImport handler', () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(importMock).not.toHaveBeenCalled();
+    expect(tempRepoDirs()).toEqual([]);
+  });
+});
+
+describe('S-10 仓库下载内容包规模上限', () => {
+  it('manifest 超过 maxManifestBytes → 拒绝并清理临时目录', async () => {
+    configure();
+    vi.stubGlobal('fetch', successFetch());
+    await expect(downloadRepoPack({ limits: { maxManifestBytes: 100 } })).rejects.toThrow(/过大/);
+    expect(tempRepoDirs()).toEqual([]);
+  });
+
+  it('分片数量超过 maxShards → 拒绝并清理临时目录', async () => {
+    configure();
+    const fetchMock = successFetch();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(downloadRepoPack({ limits: { maxShards: 0 } })).rejects.toThrow(/分片数量过多/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(tempRepoDirs()).toEqual([]);
+  });
+
+  it('questionCount 与分片合计不一致 → 拒绝', async () => {
+    configure();
+    const manifest = JSON.parse(starterManifestText) as Record<string, unknown>;
+    manifest['questionCount'] = (manifest['questionCount'] as number) - 1;
+    const fetchMock = vi.fn(async (input: unknown): Promise<Response> => {
+      const url = String(input);
+      return new Response(url.includes('manifest.json') ? JSON.stringify(manifest) : starterShardText, {
+        status: 200
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(downloadRepoPack({})).rejects.toThrow(/题量不一致/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(tempRepoDirs()).toEqual([]);
+  });
+
+  it('分片 Content-Length 超过 maxShardBytes → 在读取 body 前拒绝（不重试）', async () => {
+    configure();
+    const fetchMock = vi.fn(async (input: unknown): Promise<Response> => {
+      const url = String(input);
+      if (url.includes('manifest.json')) return new Response(starterManifestText, { status: 200 });
+      return new Response(starterShardText, {
+        status: 200,
+        headers: { 'content-length': '999999' }
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(
+      downloadRepoPack({ limits: { maxShardBytes: 1000 } })
+    ).rejects.toThrow(/过大/);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(tempRepoDirs()).toEqual([]);
+  });
+
+  it('分片无 Content-Length 时按流式累计字节数拒绝（不重试）', async () => {
+    configure();
+    const fetchMock = vi.fn(async (input: unknown): Promise<Response> => {
+      const url = String(input);
+      if (url.includes('manifest.json')) return new Response(starterManifestText, { status: 200 });
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(600));
+          controller.enqueue(new Uint8Array(600));
+          controller.close();
+        }
+      });
+      return new Response(stream, { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(
+      downloadRepoPack({ limits: { maxShardBytes: 1000 } })
+    ).rejects.toThrow(/过大/);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(tempRepoDirs()).toEqual([]);
   });
 });

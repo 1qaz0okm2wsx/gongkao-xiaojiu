@@ -9,6 +9,7 @@ import { cpSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { registerIpcHandlers, startUserDataInitialization } from './ipc/register';
 import { setCloseRecoveryActions } from './closeRecovery';
+import { resolveDebugPort } from './debugPort';
 import { closeDb, getDb, openSqlite } from './db/client';
 import {
   exportAllUserData,
@@ -74,12 +75,19 @@ if (process.platform === 'win32') {
  * 做自动化点击验证（CDP）：
  *   $env:GONGKAO_DEBUG_PORT = "9333"; & "公考小究.exe"
  * 必须在 app ready 之前调用 appendSwitch，否则 Chromium 已初始化、开关不生效。
+ *
+ * S-11：remote-allow-origins=* 会让任意本机进程 / 浏览器页面通过 CDP 接管渲染层（拥有全部
+ * IPC 权限）。打包态默认禁用，自动化验证脚本需同时设置 GONGKAO_DEBUG_ALLOW_PACKAGED=1。
  */
-const debugPort = process.env['GONGKAO_DEBUG_PORT'];
-if (debugPort !== undefined && /^\d+$/.test(debugPort)) {
-  app.commandLine.appendSwitch('remote-debugging-port', debugPort);
+const debugPort = resolveDebugPort(process.env, app.isPackaged);
+if (debugPort !== null) {
+  app.commandLine.appendSwitch('remote-debugging-port', String(debugPort));
   app.commandLine.appendSwitch('remote-allow-origins', '*');
   console.log(`[main] remote debugging enabled on port ${debugPort}`);
+} else if (app.isPackaged && process.env['GONGKAO_DEBUG_PORT'] !== undefined) {
+  console.warn(
+    '[main] 已忽略 GONGKAO_DEBUG_PORT：打包态默认禁用远程调试（自动化验证请同时设置 GONGKAO_DEBUG_ALLOW_PACKAGED=1）'
+  );
 }
 
 /**

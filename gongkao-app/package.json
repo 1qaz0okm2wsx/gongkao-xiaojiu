@@ -1,6 +1,6 @@
 {
   "name": "gongkao-xiaojiu",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "公考小究 — 本地离线优先的公考/行测/申论刷题工作台（Electron + React + TypeScript 严格模式）",
   "author": "公考小究 Contributors",
   "license": "MIT",
@@ -21,7 +21,7 @@
     "format": "prettier --write .",
     "test": "node scripts/native-setup.mjs --node && vitest run",
     "test:watch": "vitest",
-    "verify:ui": "node ../tools/verify-behaviors.mjs",
+    "verify:ui": "node ../tools/verify-live-app.mjs",
     "verify:all-buttons": "node ../tools/verify-all-buttons.mjs",
     "verify:live": "node ../tools/verify-live-app.mjs",
     "verify:live:keep": "node ../tools/verify-live-app.mjs --keep-open",
@@ -30,7 +30,7 @@
     "verify:images": "node ../tools/verify-images.mjs",
     "verify:package": "node ../tools/verify-package.mjs release",
     "verify:packaged-main": "node ../tools/verify-packaged-main.mjs release",
-    "verify:all": "npm run verify:source && npm run verify:content && npm run verify:images && npm run verify:ui && npm run verify:all-buttons && npm run verify:recovery && npm run verify:live && npm run verify:package && npm run verify:packaged-main",
+    "verify:all": "npm run verify:ci && npm run verify:source && npm run verify:content && npm run verify:images && npm run verify:ui && npm run verify:mock-ui && npm run verify:all-buttons && npm run verify:recovery && npm run verify:highlight && npm run verify:splitter && npm run verify:package && npm run verify:packaged-main && npm run verify:live:packaged",
     "icon:build": "node ../tools/svg-to-icon.mjs",
     "content:pack": "node scripts/build-content-pack.mjs",
     "verify:content": "node ../tools/verify-content-pack.mjs",
@@ -43,7 +43,13 @@
     "fenbi:diagnose": "node ../tools/fenbi-update.mjs --diagnose",
     "verify:source": "node ../tools/verify-source-library.mjs",
     "catalog:sync": "node ../tools/sync-source-catalog.mjs",
-    "catalog:sync:apply": "node ../tools/sync-source-catalog.mjs --apply"
+    "catalog:sync:apply": "node ../tools/sync-source-catalog.mjs --apply",
+    "verify:ci": "npm run typecheck && npm run lint && npm test",
+    "verify:highlight": "node ../tools/verify-highlight.mjs",
+    "verify:splitter": "node ../tools/verify-splitter.mjs",
+    "verify:answer-pdfs": "node ../tools/verify-answer-pdfs.mjs",
+    "verify:live:packaged": "node ../tools/verify-live-app.mjs --exe=release/win-unpacked/公考小究.exe",
+    "verify:mock-ui": "node ../tools/verify-behaviors.mjs"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.1",

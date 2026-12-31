@@ -32,10 +32,16 @@ import {
 } from '@main/services/contentPackService';
 import { importShenlunSourcePaper, listShenlunSourcePapers } from '@main/services/sourceLibraryService';
 import { probeDatabaseHealth } from '@main/services/recoveryService';
-import { diagnose, explainQuestion, getAiConfigView, saveAiConfig } from '@main/services/aiService';
+import {
+  cancelActiveAiRequests,
+  diagnose,
+  explainQuestion,
+  getAiConfigView,
+  saveAiConfig
+} from '@main/services/aiService';
 import { errorDistribution, moduleSummary } from '@main/services/analytics';
 import { listSessions } from '@main/services/sessionService';
-import { deleteNotes, getNote, listNotes, saveNote, buildNotesZipBuffer, listAllNotes } from '@main/services/notesService';
+import { deleteNotes, getNote, listNotes, noteToMarkdown, saveNote, buildNotesZipBuffer, listAllNotes } from '@main/services/notesService';
 import {
   evaluateDraft,
   getDraft,
@@ -49,7 +55,7 @@ import {
   schedulePersonalSync,
   syncPersonalPaper
 } from '@main/services/personalDataService';
-import { scheduleUserDataExport } from '@main/services/userDataService';
+import { resetUserDataRuntimeState, scheduleUserDataExport } from '@main/services/userDataService';
 
 type Handler<K extends keyof IpcContract> = (
   payload: IpcContract[K]['req'],
@@ -196,6 +202,11 @@ export const contentHandlers: Partial<{
     return result;
   },
 
+  'ai:cancel': () => {
+    cancelActiveAiRequests();
+    return { ok: true };
+  },
+
   'ai:explainQuestion': async (payload) => {
     const ctx = getDb();
     const detail = getQuestionDetail(ctx, payload.questionId);
@@ -295,7 +306,8 @@ export const contentHandlers: Partial<{
     if (result.canceled || filePath === undefined) {
       return { savedPath: null };
     }
-    writeFileSync(filePath, note.contentMarkdown, 'utf-8');
+    // P2-58：单篇导出与批量 zip 共用同一套 front-matter 格式
+    writeFileSync(filePath, noteToMarkdown(note), 'utf-8');
     return { savedPath: filePath };
   },
 
@@ -471,8 +483,14 @@ export const contentHandlers: Partial<{
       return { restored: false, dbPath: null };
     }
 
-    // 备份校验 / 安全副本 / 替换 / 重开与回滚都在 service 内完成，无需先 getDb
-    const restored = restoreDatabaseFromFile({ dbPath: resolveDatabasePath() }, backupPath);
+    // 备份校验 / 安全副本 / 原子替换 / 重开与回滚都在 service 内完成，无需先 getDb。
+    // S-6：恢复后进入「冲突待确认」状态（阻止自动导出覆盖桌面 user-data 真源）。
+    resetUserDataRuntimeState();
+    const restored = restoreDatabaseFromFile(
+      { dbPath: resolveDatabasePath() },
+      backupPath,
+      { conflictReason: 'recovery-restore' }
+    );
     return { restored: true, dbPath: restored.dbPath };
   }
 };

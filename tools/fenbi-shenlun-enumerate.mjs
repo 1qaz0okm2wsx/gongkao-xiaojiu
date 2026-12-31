@@ -27,6 +27,7 @@ const labelsUrl = 'https://tiku.fenbi.com/api/shenlun/comptroller/subLabels?t=' 
 const labels = await getJson(labelsUrl);
 console.log('labels', labels.length);
 const all = [];
+const incompleteLabels = [];
 for (const label of labels) {
   const labelId = label.id;
   const labelName = label.name;
@@ -34,7 +35,8 @@ for (const label of labels) {
   let total = Infinity;
   let got = 0;
   const guard = new Set();
-  while (got < total && page < 50) {
+  // V-7：硬上限 50 页改为按 total 动态计算（+5 页余量），避免超 5000 套标签被静默截断
+  while (got < total && page < Math.ceil((Number.isFinite(total) ? total : 500) / 100) + 5) {
     const url = `https://tiku.fenbi.com/api/shenlun/comptroller/papers?toPage=${page}&pageSize=100&labelId=${labelId}&t=${Date.now()}`;
     const res = await getJson(url);
     const list = Array.isArray(res.list) ? res.list : [];
@@ -65,6 +67,7 @@ for (const label of labels) {
     page += 1;
   }
   console.log(`${labelName}(${labelId}) ${got}/${total}`);
+  if (got < total) incompleteLabels.push({ labelName, labelId, got, total });
 }
 
 writeFileSync(resolve(REPO, '.cache', 'shenlun-papers-all.json'), JSON.stringify(all, null, 1), 'utf8');
@@ -78,3 +81,12 @@ for (const p of all) {
 console.log('years', JSON.stringify(years));
 console.log('2027 hits', all.filter((p) => /2027/.test(p.name)).length);
 for (const p of all.filter((p) => /2027/.test(p.name)).slice(0, 10)) console.log(' 2027:', p.paperId, p.name, p.labelName);
+// V-7：有标签没取全时不能 exit 0
+if (incompleteLabels.length > 0) {
+  console.error(
+    `[shenlun-enumerate] 枚举不完整：${incompleteLabels
+      .map((x) => `${x.labelName} ${x.got}/${x.total}`)
+      .join('；')}`
+  );
+  process.exit(5);
+}

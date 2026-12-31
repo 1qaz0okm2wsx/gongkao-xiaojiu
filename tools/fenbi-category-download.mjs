@@ -365,6 +365,7 @@ function mirrorAndReport(queue, papers, labels, counts) {
 async function main() {
   mkdirSync(CACHE, { recursive: true });
   const { queue, papers, labels, counts } = buildQueue();
+  let remainingAfterCrawl = 0;
   if (!SKIP_CRAWL) {
     for (let round = 1; round <= MAX_ROUNDS; round += 1) {
       if (pendingCount(queue) === 0) break;
@@ -381,10 +382,15 @@ async function main() {
       console.log(`[crawl] 剩余 ${pendingCount(queue)} 套，20 秒后重试…`);
       await sleep(20_000);
     }
-    const remaining = pendingCount(queue);
-    if (remaining > 0) console.warn(`[crawl] 仍有 ${remaining} 套未下载，将在报告中列出`);
+    remainingAfterCrawl = pendingCount(queue);
+    if (remainingAfterCrawl > 0) console.warn(`[crawl] 仍有 ${remainingAfterCrawl} 套未下载，将在报告中列出`);
   }
   mirrorAndReport(queue, papers, labels, counts);
+  // V-7：没下完不能 exit 0（旧实现只 warn，被脚本链当成成功）
+  if (remainingAfterCrawl > 0) {
+    console.error(`[crawl] 下载不完整：仍有 ${remainingAfterCrawl} 套未下载（MAX_ROUNDS=${MAX_ROUNDS}）`);
+    process.exit(4);
+  }
 }
 
 main().catch((error) => {

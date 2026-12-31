@@ -15,7 +15,7 @@
  *
  * 用法：node tools/verify-packaged-main.mjs [release目录，默认 release]
  */
-import { existsSync, mkdtempSync, mkdirSync, rmSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -28,6 +28,7 @@ const TMP_BASE = join(APP, '.cache', 'tmp');
 mkdirSync(TMP_BASE, { recursive: true });
 const releaseDir = process.argv[2] ?? 'release';
 const releasePath = join(APP, releaseDir);
+const APP_VERSION = JSON.parse(readFileSync(join(APP, 'package.json'), 'utf8')).version;
 
 /**
  * 优先从**安装包内部**取出 app.asar（交付物权威来源）。
@@ -35,21 +36,26 @@ const releasePath = join(APP, releaseDir);
  */
 let setupAsarPath = '';
 let setupExtractRoot = '';
+let setupResourcesRoot = '';
 try {
   const setupNames = existsSync(releasePath)
     ? readdirSync(releasePath).filter((f) => f.endsWith('-setup.exe'))
     : [];
   const setupExe = setupNames.length > 0 ? join(releasePath, setupNames[0]) : '';
-  const sevenZip = existsSync(join(REPO, 'tools', '7zip', 'full', '7z.exe'))
-    ? join(REPO, 'tools', '7zip', 'full', '7z.exe')
-    : '7z';
+  const sevenZipCandidates = [
+    join(REPO, 'tools', '7zip', 'full', '7z.exe'),
+    join(APP, 'node_modules', '7zip-bin', 'win', 'x64', '7za.exe'),
+    join(APP, 'node_modules', '7zip-bin', 'win', 'ia32', '7za.exe')
+  ];
+  const sevenZip = sevenZipCandidates.find((candidate) => existsSync(candidate)) ?? '7z';
   if (setupExe !== '') {
     setupExtractRoot = mkdtempSync(join(TMP_BASE, 'pkg-setup-'));
     execFileSync(sevenZip, ['x', setupExe, `-o${join(setupExtractRoot, 'nsis')}`, '-y'], {
       timeout: 300000,
       stdio: 'ignore'
     });
-    const appArchive = join(setupExtractRoot, 'nsis', '$PLUGINSDIR', 'app-64.7z');
+    const nsisDir = join(setupExtractRoot, 'nsis');
+    const appArchive = join(nsisDir, '$PLUGINSDIR', 'app-64.7z');
     if (existsSync(appArchive)) {
       const appDir = join(setupExtractRoot, 'app');
       execFileSync(sevenZip, ['x', appArchive, `-o${appDir}`, '-y'], {
@@ -57,12 +63,29 @@ try {
         stdio: 'ignore'
       });
       const candidate = join(appDir, 'resources', 'app.asar');
-      if (existsSync(candidate)) setupAsarPath = candidate;
+      if (existsSync(candidate)) {
+        setupAsarPath = candidate;
+        setupResourcesRoot = join(appDir, 'resources');
+      }
+    } else {
+      // 新版 electron-builder NSIS 安装包可直接解出完整应用目录（无 $PLUGINSDIR/app-64.7z 中间层）
+      const candidate = join(nsisDir, 'resources', 'app.asar');
+      if (existsSync(candidate)) {
+        setupAsarPath = candidate;
+        setupResourcesRoot = join(nsisDir, 'resources');
+      }
     }
   }
 } catch (error) {
-  console.warn(`WARN 从安装包解出 app.asar 失败，回退 win-unpacked：${String(error).slice(0, 160)}`);
+  console.warn(`WARN 从安装包解出 app.asar 失败：${String(error).slice(0, 160)}`);
 }
+if (setupAsarPath === '') {
+  // V-5：不静默回退到可能陈旧的 win-unpacked —— 明确标记为失败项（仍继续跑诊断信息）
+  console.warn(
+    'WARN 未能从安装包提取 app.asar，下面将回退 win-unpacked 仅作诊断；本次验证不会 PASS'
+  );
+}
+const usedSetupPackage = setupAsarPath !== '';
 const asarPath =
   setupAsarPath !== ''
     ? setupAsarPath
@@ -71,7 +94,7 @@ const asarPath =
 // 内容包必须是安装包里 extraResources 带出来的那一份，而不是开发目录下的副本。
 const packagedResourcesRoot =
   setupAsarPath !== ''
-    ? join(setupExtractRoot, 'app', 'resources')
+    ? setupResourcesRoot
     : join(releasePath, 'win-unpacked', 'resources');
 const packagedContentPackRoot = join(packagedResourcesRoot, 'content-packs');
 const packagedRealManifest = join(
@@ -82,6 +105,23 @@ const packagedRealManifest = join(
 const packagedStarterManifest = join(packagedContentPackRoot, 'starter', 'manifest.json');
 const packagedPackPresent =
   existsSync(packagedRealManifest) || existsSync(packagedStarterManifest);
+// V-6f：题目总数从安装包内真实 manifest 读取，不再硬编码 3491/5943/9434
+const readManifestQuestionCount = (packId) => {
+  try {
+    const file = join(packagedContentPackRoot, packId, 'manifest.json');
+    if (!existsSync(file)) return null;
+    const parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    return typeof parsed.questionCount === 'number' ? parsed.questionCount : null;
+  } catch {
+    return null;
+  }
+};
+const expectedRealCount = readManifestQuestionCount('fenbi-real-papers');
+const expectedShenlunCount = readManifestQuestionCount('fenbi-shenlun');
+const expectedPackTotal =
+  expectedRealCount !== null && expectedShenlunCount !== null
+    ? expectedRealCount + expectedShenlunCount
+    : null;
 
 const results = [];
 function check(name, ok, detail = '') {
@@ -93,6 +133,12 @@ if (!existsSync(asarPath)) {
   console.error(`找不到 asar: ${asarPath}`);
   process.exit(1);
 }
+// V-5：记录验证来源是否为安装包（首选），回退 win-unpacked 时该检查项失败
+check(
+  '0. 验证来源为安装包内 app.asar（非回退 win-unpacked）',
+  usedSetupPackage,
+  usedSetupPackage ? 'setup exe → app-64.7z → app.asar' : '回退 win-unpacked（可能陈旧）'
+);
 
 // 1. 解包 asar 到临时目录（Electron 的 Node 模式可以直接 require 解包后的文件）
 const work = mkdtempSync(join(TMP_BASE, 'pkg-main-'));
@@ -125,7 +171,7 @@ const readyPromise = new Promise((r) => { readyResolve = r; });
 
 const fakeApp = {
   setName() {}, getPath() { return process.env.GONGKAO_USERDATA || path.dirname(process.env.GONGKAO_DB_PATH); },
-  getVersion() { return '0.2.0'; },
+  getVersion() { return '${APP_VERSION}'; },
   setAppUserModelId() {},
   requestSingleInstanceLock() { return true; },
   quit() {},
@@ -424,20 +470,27 @@ if (e2e !== '') {
   check('14. 题库导出通道可用（取消时 savedPath=null）',
     payload.exportCanceled === true && payload.exportCount >= 1,
     `count=${payload.exportCount} canceled=${payload.exportCanceled}`);
-  const expectedPackTotal = payload.bundledPackTotal;
   check(
-    '16. 安装包内两个真实内容包可见（行测 39 套 3491 题 / 申论 1652 套 5943 题）',
+    `16. 安装包内两个真实内容包可见（行测 ${String(expectedRealCount)} 题 / 申论 ${String(expectedShenlunCount)} 题）`,
     packagedPackPresent &&
       payload.dbHealthy === true &&
+      expectedRealCount !== null &&
+      expectedShenlunCount !== null &&
       Array.isArray(payload.bundledPacks) &&
-      payload.bundledPacks.some((p) => p.packId === 'fenbi-real-papers' && p.questionCount === 3491) &&
-      payload.bundledPacks.some((p) => p.packId === 'fenbi-shenlun' && p.questionCount === 5943) &&
-      expectedPackTotal === 9434,
-    `present=${packagedPackPresent} packs=${JSON.stringify(payload.bundledPacks)} total=${expectedPackTotal}`
+      payload.bundledPacks.some(
+        (p) => p.packId === 'fenbi-real-papers' && p.questionCount === expectedRealCount
+      ) &&
+      payload.bundledPacks.some(
+        (p) => p.packId === 'fenbi-shenlun' && p.questionCount === expectedShenlunCount
+      ) &&
+      expectedPackTotal !== null &&
+      payload.bundledPackTotal === expectedPackTotal,
+    `present=${packagedPackPresent} packs=${JSON.stringify(payload.bundledPacks)} total=${String(payload.bundledPackTotal)} expected=${String(expectedPackTotal)}`
   );
   check(
-    '17. 首次导入 9434 题（两包）；重复 ensureBundled 幂等',
-    payload.ensureImported === expectedPackTotal &&
+    `17. 首次导入 ${String(expectedPackTotal)} 题（两包）；重复 ensureBundled 幂等`,
+    expectedPackTotal !== null &&
+      payload.ensureImported === expectedPackTotal &&
       payload.ensureTotal === expectedPackTotal &&
       payload.afterEnsureTotal === expectedPackTotal &&
       payload.ensureAgainImported === 0 &&
@@ -446,7 +499,8 @@ if (e2e !== '') {
   );
   check(
     '18. 内容包恢复 skip，不覆盖用户新增题目',
-    payload.restoreImported === 0 &&
+    expectedPackTotal !== null &&
+      payload.restoreImported === 0 &&
       payload.restoreSkipped === expectedPackTotal &&
       payload.restoreTotal === expectedPackTotal &&
       payload.afterRestoreTotal === expectedPackTotal + 1,

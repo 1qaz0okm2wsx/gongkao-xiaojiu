@@ -1,14 +1,14 @@
 {
   "format": "gongkao-question-bank",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "repo": "1qaz0okm2wsx/gongkao-xiaojiu",
-  "releaseTag": "v0.7.3",
-  "assetName": "gongkao-xiaojiu-question-bank-v0.7.3.7z",
+  "releaseTag": "v0.7.4",
+  "assetName": "gongkao-xiaojiu-question-bank-v0.7.4.7z",
   "size": 257333197,
   "sha256": "5f83d4ab4dba2ae6305848313e1f426adae8ccdb278fe90bb49e4812e0345ec7",
   "fileCount": 9590,
   "jsonFileCount": 9585,
   "uncompressedBytes": 2219293604,
   "contents": "行测/ + 申论/ + 题库说明文档（不含 PDF / 答案镜像；拉取脚本会自动建立答案镜像）",
-  "generatedAt": "2026-12-19T15:35:25.680Z"
+  "generatedAt": "2026-12-31T12:47:23.000Z"
 }

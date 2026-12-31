@@ -40,8 +40,8 @@
   题库自主可控、数据分析可定制；AI 是可选增强，未配置时核心功能全部可用。
 
 版本与交付物
-  版本：v0.4.0
-  安装包：gongkao-app/release/公考小究-0.4.0-x64-setup.exe（约 180.7 MB）
+  版本：v0.7.4（schema v16）
+  安装包：gongkao-app/release/公考小究-0.7.4-x64-setup.exe（590,920,664 字节，2026-12-31 按当前源码重新打包；verify:package 13/13、verify:packaged-main 22/22、verify:live:packaged 42/44 通过 2 跳过 0 失败；Release 资产名 gongkao-xiaojiu-0.7.4-x64-setup.exe）
   数据：%APPDATA%/公考小究/gongkao.db（升级/卸载不丢）
 
 技术栈（已锁定）
@@ -52,11 +52,11 @@
   electron-vite + electron-builder（Windows x64 NSIS）
 
 当前规模
-  渲染页面 17 个；IPC 通道 97 个；数据库业务表 19 张 + FTS5
-  Vitest 42 个测试文件 / 约 290 个用例
-  行测源数据：768 套 / 89,313 题位 / 768 份 PDF（2008–2027）
-  申论源数据：1,652 套 / 5,987 题位 / 5,968 去重题 / 1,652 份 PDF（2008–2026）
-  内置内容包：fenbi-real-papers（39 套 / 3,491 题）+ fenbi-shenlun（1,652 套 / 5,968 题）
+  渲染页面 14 个（17 个 Route）；IPC 通道 106 个 invoke + 5 个事件；数据库 22 张表（21 业务 + data_meta）+ FTS5
+  Vitest 98 个测试文件 / 677 用例通过（5 跳过，3 个慢速/手动文件跳过）
+  行测源数据：7,474 套 / 887,538 题位 / 908,687 题（7,652 个 JSON，2008–2027，当前无 PDF）
+  申论源数据：1,652 套 / 5,962 题位 / 5,943 去重题（1,933 个 JSON，2008–2026，当前无 PDF）
+  内置内容包：fenbi-real-papers（39 套 / 3,491 题）+ fenbi-shenlun（1,652 套 / 5,943 题）
 
 目录
   gongkao-app/src/main/       主进程：db / ipc / services

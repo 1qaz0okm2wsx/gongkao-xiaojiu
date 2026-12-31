@@ -11,7 +11,7 @@ if not defined APP (
 if not exist "%~dp0gongkao-app\release\win-unpacked\ffmpeg.dll" (
   echo [GongKao Xiaojiu] win-unpacked is incomplete: ffmpeg.dll is missing.
   echo This folder is a leftover from an interrupted package build.
-  echo Install the setup: gongkao-app\release\*-0.6.0-*-setup.exe
+  echo Install the setup: gongkao-app\release\*-setup.exe
   echo Or rebuild: cd gongkao-app ^&^& npm run package
   pause
   exit /b 1

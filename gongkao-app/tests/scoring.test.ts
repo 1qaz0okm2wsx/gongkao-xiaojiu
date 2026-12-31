@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { closeDb, getDb, type DbContext } from '@main/db/client';
 import {
@@ -332,5 +332,71 @@ describe('申论固定结构接入 scoreSession', () => {
     expect(score?.rawMax).toBe(100);
     expect(score?.subjectiveQuestions).toBe(5);
     expect(score?.percent).toBeNull();
+  });
+});
+
+describe('P2-68 章节 JSON 损坏告警与兜底题位扣减', () => {
+  it('chapters JSON 损坏：告警明确并回退 module_weights', () => {
+    const ctx = getDb();
+    insertPaper(ctx, 'paper-bad-chapters', [
+      { name: '言语理解与表达', questionCount: 1, presetScore: 100 }
+    ]);
+    ctx.raw
+      .prepare('UPDATE papers SET chapters = ? WHERE id = ?')
+      .run('{broken json', 'paper-bad-chapters');
+    insertQuestion(ctx, 'bad1', 'verbal');
+    ctx.raw
+      .prepare(
+        'INSERT INTO paper_questions (paper_id, question_id, section_index, question_number) VALUES (?, ?, 0, 1)'
+      )
+      .run('paper-bad-chapters', 'bad1');
+    insertSession(ctx, 'sess-bad', ['bad1'], 'paper-bad-chapters');
+    insertAnswer(ctx, 'sess-bad', 'bad1', 1);
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const score = scoreSession(ctx, 'sess-bad');
+      expect(score).not.toBeNull();
+      expect(score?.method).toBe('module_weights');
+      expect(
+        warnSpy.mock.calls.some((args) => String(args[0]).includes('chapters JSON 解析失败'))
+      ).toBe(true);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('缺 paper_questions 关联的题只消耗剩余章节名额（不重复占用已定位题的章节）', () => {
+    const ctx = getDb();
+    insertPaper(ctx, 'paper-fallback', [
+      { name: '数量关系', questionCount: 1, presetScore: 10 },
+      { name: '言语理解与表达', questionCount: 2, presetScore: 90 }
+    ]);
+    insertQuestion(ctx, 'fb1', 'quantitative');
+    insertQuestion(ctx, 'fb2', 'verbal');
+    insertQuestion(ctx, 'fb3', 'verbal');
+    // fb1 精确定位到章节 0；fb2 故意缺关联；fb3 精确定位到章节 1（题号 3）
+    ctx.raw
+      .prepare(
+        'INSERT INTO paper_questions (paper_id, question_id, section_index, question_number) VALUES (?, ?, 0, 1)'
+      )
+      .run('paper-fallback', 'fb1');
+    ctx.raw
+      .prepare(
+        'INSERT INTO paper_questions (paper_id, question_id, section_index, question_number) VALUES (?, ?, 1, 3)'
+      )
+      .run('paper-fallback', 'fb3');
+    insertSession(ctx, 'sess-fallback', ['fb1', 'fb2', 'fb3'], 'paper-fallback');
+    insertAnswer(ctx, 'sess-fallback', 'fb2', 1);
+
+    const score = scoreSession(ctx, 'sess-fallback');
+    expect(score).not.toBeNull();
+    expect(score?.method).toBe('paper_chapters');
+    expect(score?.rawMax).toBe(100);
+    // fb2 只能落到章节 1（90/2 = 45 分），不能再占章节 0 的 10 分名额
+    expect(score?.rawEarned).toBe(45);
+    const verbal = score?.modules.find((module) => module.module === 'verbal');
+    expect(verbal?.maxScore).toBe(90);
+    expect(verbal?.earnedScore).toBe(45);
   });
 });

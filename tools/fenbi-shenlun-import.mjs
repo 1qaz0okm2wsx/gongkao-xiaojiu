@@ -527,3 +527,17 @@ console.log(
 );
 console.log(`[shenlun-import] 输出 ${OUT_QUESTIONS_DIR}（${chunkIndex} 片） / ${OUT_PAPERS}`);
 if (skipped.length > 0) console.log(`[shenlun-import] 跳过 ${skipped.length} 条，详见 ${OUT_REPORT}`);
+// V-7：有缺失/损坏/空题位跳过时不能 exit 0（旧实现静默写报告后成功退出）
+// 例外：导语母题（指引子题、按设计不单独成题）是有意的正常跳过，不算缺失；
+// 其它跳过原因（缺源 JSON / 无 solutions / 解析失败 / 无题目等）仍然失败。
+const unexpectedSkipped = skipped.filter((entry) => !String(entry?.reason ?? '').includes('导语母题'));
+const intentionalSkipped = skipped.length - unexpectedSkipped.length;
+if (intentionalSkipped > 0) {
+  console.log(`[shenlun-import] 正常跳过导语母题 ${intentionalSkipped} 条（不单独成题）`);
+}
+if (unexpectedSkipped.length > 0 || papersWithoutQuestions > 0) {
+  console.error(
+    `[shenlun-import] 转换不完整：异常跳过 ${unexpectedSkipped.length} 套（总跳过 ${skipped.length}，其中导语母题 ${intentionalSkipped}），无题目 ${papersWithoutQuestions} 套；详见 ${OUT_REPORT}`
+  );
+  process.exit(4);
+}

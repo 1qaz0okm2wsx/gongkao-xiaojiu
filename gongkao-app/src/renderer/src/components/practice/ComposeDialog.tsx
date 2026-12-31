@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Minus, Plus } from 'lucide-react';
 import { invoke } from '@renderer/lib/ipc';
+import { useFocusTrap } from '@renderer/lib/focusTrap';
 import { confirmDialog } from '@renderer/components/common/confirm';
 import { EXAM_MODULE_LABELS, SHENLUN_MODULES } from '@shared/types';
 import type { ComposePoolScope } from '@shared/types';
@@ -76,6 +77,8 @@ export function ComposeDialog({
   onClose: () => void;
 }): JSX.Element | null {
   const navigate = useNavigate();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(open, dialogRef);
   const [year, setYear] = useState<ComposeYearRange>(initialRange);
   const [poolScope, setPoolScope] = useState<ComposePoolScope>('paper');
   const [poolCounts, setPoolCounts] = useState<{ topic: number; paper: number; paperUnit: string } | null>(
@@ -301,6 +304,8 @@ export function ComposeDialog({
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label="智能组卷设置"
@@ -310,7 +315,11 @@ export function ComposeDialog({
         <h2 className="text-base font-semibold text-slate-800 dark:text-slate-100">智能组卷</h2>
         <p className="mt-1 text-xs text-slate-400">
           {section === 'xingce'
-            ? '模块均衡组卷 · 默认从历年试卷全部 7,474 套 JSON 中随机抽题，无需先导入题库'
+            ? `模块均衡组卷 · 默认从历年试卷${
+                poolCounts !== null && poolCounts.paperUnit === '套' && poolCounts.paper > 0
+                  ? `全部 ${poolCounts.paper.toLocaleString('en-US')} 套`
+                  : '全部'
+              } JSON 中随机抽题，无需先导入题库`
             : '申论 · 5 个模块各 1 题，默认从已导入的申论历年试卷抽取'}
         </p>
 

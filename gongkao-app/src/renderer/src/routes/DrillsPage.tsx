@@ -21,12 +21,22 @@ import { invoke } from '@renderer/lib/ipc';
 import { confirmDialog } from '@renderer/components/common/confirm';
 import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
 import type {
+  DrillStatus,
   ExamModule,
   PaperSourceSummary,
   PracticeSessionSummary,
+  QuestionSummary,
+  SpecialDrill,
   SubModuleCatalogRow
 } from '@shared/types';
 import { EXAM_MODULE_LABELS, EXAM_MODULES } from '@shared/types';
+import { DRILL_MAX_QUESTIONS, DRILL_MIN_QUESTIONS } from '@shared/constants';
+
+const DRILL_STATUS_LABELS: Record<DrillStatus, string> = {
+  pending: '待开始',
+  in_progress: '进行中',
+  completed: '已完成'
+};
 
 const DIFFICULTY_LABELS: Record<number, string> = {
   1: '1 很易',
@@ -50,7 +60,6 @@ export function DrillsPage(): JSX.Element {
   const [sessions, setSessions] = useState<PracticeSessionSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const [module, setModule] = useState<ExamModule | 'all'>('all');
@@ -67,18 +76,33 @@ export function DrillsPage(): JSX.Element {
   const [avoidDays, setAvoidDays] = useState(0);
   const [seed, setSeed] = useState('');
 
+  // F-1：drill:* 6 个通道原先在渲染层零调用 —— 在隐藏的专题练习页内补齐「专题选题（规则 / AI 优化）」
+  // 记录管理面板（不新增导航入口，符合 2026-12-02 隐藏路由口径）。
+  const [drills, setDrills] = useState<SpecialDrill[]>([]);
+  const [genModule, setGenModule] = useState<ExamModule>('verbal');
+  const [genCount, setGenCount] = useState(15);
+  const [genUseAi, setGenUseAi] = useState(false);
+  const [genScope, setGenScope] = useState<'all' | 'undone' | 'wrong'>('all');
+  const [drillBusy, setDrillBusy] = useState(false);
+  const [drillNotice, setDrillNotice] = useState<string | null>(null);
+  const [drillError, setDrillError] = useState<string | null>(null);
+  const [expandedDrill, setExpandedDrill] = useState<string | null>(null);
+  const [drillQuestions, setDrillQuestions] = useState<Record<string, QuestionSummary[]>>({});
+
   const load = useCallback(async (): Promise<void> => {
     setLoading(true);
     try {
-      const [catalog, sources, list] = await Promise.all([
+      const [catalog, sources, list, drillRes] = await Promise.all([
         invoke('analytics:subModuleCatalog', {}),
         invoke('paper:listSources', {}),
-        invoke('session:list', { page: 1, pageSize: 6, kind: 'drill', hideEmpty: true })
+        invoke('session:list', { page: 1, pageSize: 6, kind: 'drill', hideEmpty: true }),
+        invoke('drill:list', {})
       ]);
       setRows(Array.isArray(catalog?.rows) ? catalog.rows : []);
       const papers: PaperSourceSummary[] = Array.isArray(sources?.papers) ? sources.papers : [];
       setRegions([...new Set(papers.map((p) => p.region).filter((r) => r !== ''))].sort((a, b) => a.localeCompare(b, 'zh-CN')));
       setSessions(Array.isArray(list?.items) ? list.items : []);
+      setDrills(Array.isArray(drillRes?.drills) ? drillRes.drills : []);
       setError(null);
     } catch (e) {
       setRows([]);
@@ -198,7 +222,6 @@ export function DrillsPage(): JSX.Element {
     }
     setBusy(true);
     setError(null);
-    setMessage(null);
     try {
       const seedText = seed.trim();
       const seedValue = seedText === '' ? undefined : Number(seedText);
@@ -256,6 +279,94 @@ export function DrillsPage(): JSX.Element {
     }
   };
 
+  const refreshDrills = async (): Promise<void> => {
+    try {
+      const res = await invoke('drill:list', {});
+      setDrills(Array.isArray(res.drills) ? res.drills : []);
+    } catch (e) {
+      setDrillError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const generateDrillNow = async (): Promise<void> => {
+    if (drillBusy) return;
+    const count = Math.max(DRILL_MIN_QUESTIONS, Math.min(DRILL_MAX_QUESTIONS, Math.round(Number(genCount) || 0)));
+    setDrillBusy(true);
+    setDrillError(null);
+    setDrillNotice(null);
+    try {
+      const res = await invoke('drill:generate', {
+        targetModule: genModule,
+        count,
+        useAi: genUseAi,
+        answerScope: genScope
+      });
+      const warningText = res.warnings.length > 0 ? `提示：${res.warnings.join('；')}` : '';
+      setDrillNotice(
+        `已生成「${res.drill.title}」（${res.drill.questionIds.length} 题${res.drill.generatedBy === 'ai' ? '，AI 选题' : '，规则选题'}）。${warningText}`
+      );
+      await refreshDrills();
+    } catch (e) {
+      setDrillError(`生成专题失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setDrillBusy(false);
+    }
+  };
+
+  const toggleDrillDetail = async (id: string): Promise<void> => {
+    if (expandedDrill === id) {
+      setExpandedDrill(null);
+      return;
+    }
+    setExpandedDrill(id);
+    setDrillError(null);
+    try {
+      const res = await invoke('drill:get', { id });
+      setDrillQuestions((prev) => ({ ...prev, [id]: res.questions }));
+    } catch (e) {
+      setDrillError(`读取专题题目失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const startDrill = async (id: string): Promise<void> => {
+    setDrillError(null);
+    try {
+      const res = await invoke('drill:start', { id });
+      await refreshDrills();
+      navigate(`/practice/${res.sessionId}`);
+    } catch (e) {
+      setDrillError(`开始专题失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const updateDrillStatus = async (id: string, status: DrillStatus): Promise<void> => {
+    setDrillError(null);
+    try {
+      await invoke('drill:updateStatus', { id, status });
+      await refreshDrills();
+    } catch (e) {
+      setDrillError(`更新专题状态失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const removeDrill = async (drill: SpecialDrill): Promise<void> => {
+    const confirmed = await confirmDialog({
+      title: '删除专题练习',
+      message: `确定删除专题「${drill.title}」吗？只删除这条专题记录，不删除题目和已产生的作答记录。`,
+      confirmText: '删除',
+      danger: true
+    });
+    if (!confirmed) return;
+    setDrillError(null);
+    try {
+      await invoke('drill:delete', { id: drill.id });
+      if (expandedDrill === drill.id) setExpandedDrill(null);
+      await refreshDrills();
+    } catch (e) {
+      setDrillError(`删除专题失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
@@ -281,7 +392,6 @@ export function DrillsPage(): JSX.Element {
           {error}
         </div>
       )}
-      {message !== null && <p className="text-sm text-green-600">{message}</p>}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <section className="card overflow-hidden">
@@ -323,7 +433,9 @@ export function DrillsPage(): JSX.Element {
             <p className="p-10 text-center text-sm text-slate-500">加载考点目录…</p>
           ) : byModule.size === 0 ? (
             <p className="p-10 text-center text-sm text-slate-500">
-              专题题库暂无题目。历年试卷的题目只在「历年试卷」中按卷练习；专项题库有题目后会显示在这里。
+              {rows.length === 0
+                ? '专题题库暂无题目：历年试卷的题目只在「历年试卷」中按卷练习；手动导入或新建且不挂到历年试卷的题会计入专题题库（入口在题目管理隐藏路由 #/questions）。'
+                : '当前筛选没有匹配的知识点，请调整模块或关键词。'}
             </p>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-700/60">
@@ -512,6 +624,152 @@ export function DrillsPage(): JSX.Element {
                 </button>
               </li>
             ))}
+          </ul>
+        )}
+      </section>
+
+      {/* F-1 / F-6：专题选题（规则 / AI 优化）与专题记录管理 —— 走 drill:* 6 个通道 */}
+      <section className="card space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold">专题选题（规则 / AI 优化）</h2>
+          <span className="text-xs text-slate-400">
+            只从专题题库（未挂到历年试卷的题）选题；AI 模式只从候选题里挑选，不凭空生成题目。
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <select
+            className="input w-36"
+            aria-label="专题模块"
+            value={genModule}
+            onChange={(e) => setGenModule(e.target.value as ExamModule)}
+          >
+            {EXAM_MODULES.map((m) => (
+              <option key={m} value={m}>
+                {EXAM_MODULE_LABELS[m]}
+              </option>
+            ))}
+          </select>
+          <label className="flex items-center gap-1 text-xs text-slate-500">
+            题量
+            <input
+              type="number"
+              className="input w-16 py-1 text-xs"
+              min={DRILL_MIN_QUESTIONS}
+              max={DRILL_MAX_QUESTIONS}
+              value={genCount}
+              onChange={(e) => setGenCount(Number.parseInt(e.target.value, 10) || DRILL_MIN_QUESTIONS)}
+            />
+          </label>
+          <select
+            className="input w-28"
+            aria-label="专题出题范围"
+            value={genScope}
+            onChange={(e) => setGenScope(e.target.value as typeof genScope)}
+          >
+            <option value="all">全部题</option>
+            <option value="undone">仅未做</option>
+            <option value="wrong">仅错题</option>
+          </select>
+          <label className="flex items-center gap-1.5 text-xs text-slate-500">
+            <input
+              type="checkbox"
+              className="h-3.5 w-3.5"
+              checked={genUseAi}
+              onChange={(e) => setGenUseAi(e.target.checked)}
+            />
+            用 AI 优化选题
+          </label>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={drillBusy}
+            onClick={() => void generateDrillNow()}
+          >
+            <Sparkles size={14} /> {drillBusy ? '生成中…' : '生成专题'}
+          </button>
+        </div>
+        {drillNotice !== null && (
+          <p role="status" className="break-words text-xs text-slate-600 dark:text-slate-300">
+            {drillNotice}
+          </p>
+        )}
+        {drillError !== null && (
+          <p role="alert" className="break-words text-xs text-red-600 dark:text-red-400">
+            {drillError}
+          </p>
+        )}
+        {drills.length === 0 ? (
+          <p className="text-xs text-slate-400">还没有专题记录。</p>
+        ) : (
+          <ul className="divide-y divide-slate-100 text-sm dark:divide-slate-700/60">
+            {drills.map((drill) => {
+              const open = expandedDrill === drill.id;
+              const questions = drillQuestions[drill.id];
+              return (
+                <li key={drill.id} className="py-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 truncate text-left hover:text-[#4775FE]"
+                      title="查看专题内题目"
+                      onClick={() => void toggleDrillDetail(drill.id)}
+                    >
+                      {drill.title}
+                    </button>
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-500 dark:bg-slate-700 dark:text-slate-300">
+                      {DRILL_STATUS_LABELS[drill.status]}
+                    </span>
+                    <span className="text-xs text-slate-400">
+                      {drill.questionIds.length} 题
+                      {drill.answeredCount !== undefined ? ` · 已做 ${drill.answeredCount}` : ''}
+                      {` · ${drill.generatedBy === 'ai' ? 'AI 选题' : '规则选题'}`}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-outline px-2 py-0.5 text-xs"
+                      disabled={drill.questionIds.length === 0}
+                      title={drill.questionIds.length === 0 ? '专题没有题目，无法开始' : '开始专题练习'}
+                      onClick={() => void startDrill(drill.id)}
+                    >
+                      <Play size={12} /> 开始
+                    </button>
+                    {drill.status !== 'completed' && (
+                      <button
+                        type="button"
+                        className="btn-ghost px-2 py-0.5 text-xs"
+                        onClick={() => void updateDrillStatus(drill.id, 'completed')}
+                      >
+                        标记完成
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-ghost px-2 py-0.5 text-xs text-red-600"
+                      onClick={() => void removeDrill(drill)}
+                    >
+                      删除
+                    </button>
+                  </div>
+                  {open && (
+                    <div className="mt-2 rounded-md bg-slate-50 p-2 text-xs dark:bg-slate-900/60">
+                      {questions === undefined ? (
+                        <span className="text-slate-400">正在读取题目…</span>
+                      ) : questions.length === 0 ? (
+                        <span className="text-slate-400">该专题没有关联题目。</span>
+                      ) : (
+                        <ol className="list-decimal space-y-1 pl-5 text-slate-600 dark:text-slate-300">
+                          {questions.map((q) => (
+                            <li key={q.id} className="break-words">
+                              {q.stem.length > 100 ? `${q.stem.slice(0, 100)}…` : q.stem}
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

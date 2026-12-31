@@ -77,6 +77,12 @@ describeIfSource('申论真实源题库智能组卷', () => {
       ].sort()
     );
     expect(Object.values(result.meta.moduleDistribution)).toEqual([1, 1, 1, 1, 1]);
+    // P2-36：难度分布与时长估算来自真实统计（不再硬编码 0 / 25 分钟每题）
+    const dist = result.meta.difficultyDistribution;
+    expect(Object.keys(dist).sort()).toEqual(['easy', 'hard', 'medium']);
+    expect(Object.values(dist).reduce((sum, n) => sum + n, 0)).toBe(5);
+    // 5 题 × （150 分钟 ÷ 5 题）= 9000 秒
+    expect(result.meta.totalTimeEstimateSeconds).toBe(9000);
     const count = ctx.raw
       .prepare("SELECT COUNT(*) AS c FROM questions WHERE module LIKE 'shenlun_%'")
       .get() as { c: number };

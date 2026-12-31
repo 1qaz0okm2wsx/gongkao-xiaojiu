@@ -4,15 +4,16 @@
  * 以「模块 + 知识点」为最小考点：展示题量、个人进度（每题取最近一次作答）、正确率与掌握状态，
  * 点击卡片可直接按目标题量 + 出题范围（全部 / 仅未做 / 仅错题）开始该考点的专项练习。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, CircleDashed, Play, RefreshCw, Search, Target, Wand2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, Play, RefreshCw, Search, Target, Wand2 } from 'lucide-react';
 import { invoke } from '@renderer/lib/ipc';
 import { EXAM_MODULE_LABELS, type ExamModule, type SubModuleCatalogRow, type SubModuleStatus } from '@shared/types';
 import { SHENLUN_TAXONOMY, XINGCE_TAXONOMY, type TaxonomyNode } from '@shared/fenbiTaxonomy';
 import type { AlignmentSuggestion } from '@main/ipc/contract';
 import { confirmDialog } from '@renderer/components/common/confirm';
 import { useReloadOnContentChange } from '@renderer/lib/contentRefresh';
+import { useFocusTrap } from '@renderer/lib/focusTrap';
 
 const STATUS_META: Record<
   SubModuleStatus,
@@ -80,10 +81,16 @@ function DrillDialog({
   );
   const [scope, setScope] = useState<'all' | 'undone' | 'wrong'>('all');
   const [busy, setBusy] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(true, dialogRef);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" onClick={onClose}>
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="考点专项练习设置"
         className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl dark:bg-slate-800"
         onClick={(e) => e.stopPropagation()}
       >
@@ -215,6 +222,16 @@ export function CatalogPage(): JSX.Element {
   const [module, setModule] = useState<ExamModule | 'all'>('all');
   const [status, setStatus] = useState<SubModuleStatus | 'all'>('all');
   const [keyword, setKeyword] = useState('');
+  /** F19-18：模块分组可折叠（树 + 筛选版式，与首页/错题本知识树一致） */
+  const [collapsedModules, setCollapsedModules] = useState<Set<string>>(() => new Set());
+  const toggleModuleCollapsed = (key: string): void => {
+    setCollapsedModules((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
   const [dialogRow, setDialogRow] = useState<SubModuleCatalogRow | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [taxonomyTab, setTaxonomyTab] = useState<'行测' | '申论'>('行测');
@@ -482,56 +499,59 @@ export function CatalogPage(): JSX.Element {
       ) : visible.length === 0 ? (
         <div className="card p-10 text-center text-sm text-slate-500">当前筛选条件下没有考点。</div>
       ) : (
-        <div className="space-y-5">
+        <div className="space-y-2">
           {[...new Set(visible.map((r) => r.module))].map((m) => {
             const list = visible.filter((r) => r.module === m);
+            const moduleCollapsed = collapsedModules.has(m);
             return (
-              <section key={m}>
-                <div className="mb-2 flex items-center gap-2">
+              <section key={m} className="card overflow-hidden p-0">
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                  aria-expanded={!moduleCollapsed}
+                  onClick={() => toggleModuleCollapsed(m)}
+                >
+                  {moduleCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
                   <h2 className="text-sm font-semibold">{EXAM_MODULE_LABELS[m]}</h2>
                   <span className="text-xs text-slate-400">{list.length} 个考点</span>
-                </div>
-                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                  {list.map((r) => {
-                    const meta = STATUS_META[r.status];
-                    const pct = r.total > 0 ? Math.round((r.answered / r.total) * 100) : 0;
-                    return (
-                      <div
-                        key={`${r.module}::${r.subModule}`}
-                        className="card group flex flex-col p-4 transition-shadow hover:shadow-md"
-                      >
-                        <div className="flex items-start justify-between gap-2">
+                </button>
+                {!moduleCollapsed && (
+                  <div className="divide-y divide-slate-100 border-t border-slate-100 dark:divide-slate-700 dark:border-slate-700">
+                    {list.map((r) => {
+                      const meta = STATUS_META[r.status];
+                      const pct = r.total > 0 ? Math.round((r.answered / r.total) * 100) : 0;
+                      return (
+                        <div
+                          key={`${r.module}::${r.subModule}`}
+                          className="flex flex-wrap items-center gap-2 px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                        >
                           <button
                             type="button"
                             className="min-w-0 flex-1 text-left"
                             onClick={() => setDialogRow(r)}
                             title="开始该考点的专项练习"
                           >
-                            <div className="truncate text-sm font-semibold">
+                            <div className="truncate text-sm font-medium">
                               {r.subModule === '' ? '未分类考点' : r.subModule}
                             </div>
-                            <div className="mt-1 text-xs text-slate-400">{formatWhen(r.lastAnsweredAt)}</div>
+                            <div className="text-xs text-slate-400">{formatWhen(r.lastAnsweredAt)}</div>
                           </button>
                           <span className={`chip shrink-0 gap-1 px-2 py-0.5 ${meta.chip}`}>
                             {meta.icon}
                             {meta.label}
                           </span>
-                        </div>
-
-                        <div className="mt-3 flex items-center gap-2">
-                          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
-                            <div
-                              className={`h-full rounded-full ${r.status === 'weak' ? 'bg-red-400' : r.status === 'good' ? 'bg-emerald-500' : 'bg-[#4775FE]'}`}
-                              style={{ width: `${pct}%` }}
-                            />
+                          <div className="flex w-28 items-center gap-2">
+                            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
+                              <div
+                                className={`h-full rounded-full ${r.status === 'weak' ? 'bg-red-400' : r.status === 'good' ? 'bg-emerald-500' : 'bg-[#4775FE]'}`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <span className="shrink-0 text-xs text-slate-500">
+                              {r.answered}/{r.total}
+                            </span>
                           </div>
-                          <span className="shrink-0 text-xs text-slate-500">
-                            {r.answered}/{r.total}
-                          </span>
-                        </div>
-
-                        <div className="mt-3 flex items-center justify-between text-xs">
-                          <span className="text-slate-500">
+                          <span className="w-20 text-right text-xs text-slate-500">
                             正确率{' '}
                             <span
                               className={
@@ -555,10 +575,10 @@ export function CatalogPage(): JSX.Element {
                             <Play size={12} /> 专项练习
                           </button>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
               </section>
             );
           })}

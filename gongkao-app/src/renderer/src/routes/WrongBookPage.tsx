@@ -5,12 +5,15 @@
  * 错题/收藏状态仍由做题页自动维护；这里负责浏览、按录入时间筛选与轻量重练。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { ReportTabs } from '@renderer/components/report/ReportTabs';
 import { QuestionReviewList } from '@renderer/components/review/QuestionReviewList';
+import { KnowledgeTree, type KnowledgePracticeTarget } from '@renderer/components/catalog/KnowledgeTree';
 import { invoke } from '@renderer/lib/ipc';
+import { DAY_MS, parseLocalDate } from '@renderer/lib/goalProgress';
 import { SCOPE_ORDERS, SCOPE_ORDER_LABELS } from '@shared/constants';
-import type { KnowledgeKind, ScopeOrder } from '@shared/types';
+import type { KnowledgeCountRow, KnowledgeKind, ScopeOrder } from '@shared/types';
 
 const WRONGBOOK_PREFS_KEY = 'ui.wrongbook.filters';
 
@@ -58,7 +61,6 @@ function isKind(value: string | null): value is KnowledgeKind {
   return value === 'wrong' || value === 'favorite' || value === 'note';
 }
 
-const DAY_MS = 86_400_000;
 type TimeRange = 'all' | '7d' | '30d' | 'custom';
 
 const PRESET_TIME_RANGES: ReadonlyArray<{ value: Exclude<TimeRange, 'custom'>; label: string }> = [
@@ -73,21 +75,9 @@ const HINTS: Record<KnowledgeKind, string> = {
   note: '写过笔记的题会出现在这里；解析下方可直接输入，3 秒自动保存到桌面个人数据。'
 };
 
-function parseLocalDate(value: string): number | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (match === null) return null;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const date = new Date(year, month - 1, day);
-  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
-    return null;
-  }
-  return date.getTime();
-}
-
 export function WrongBookPage(): JSX.Element {
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const rawTab = searchParams.get('tab');
   const kind: KnowledgeKind = isKind(rawTab) ? rawTab : 'wrong';
   const active = kind === 'favorite' ? 'favorite' : kind === 'note' ? 'notes' : 'wrong';
@@ -153,6 +143,73 @@ export function WrongBookPage(): JSX.Element {
   }, [timeRange, customStart, customEnd]);
 
   const customInvalid = timeRange === 'custom' && bounds === null;
+
+  // 「按知识点练习」折叠区块（F-1：analytics:knowledgeCounts 原先无渲染层调用）：
+  // 与上方时间筛选 / 订正自动移出开关同口径；默认折叠，不改变按题卡片的主布局。
+  const [showTree, setShowTree] = useState(false);
+  const [treeRows, setTreeRows] = useState<KnowledgeCountRow[]>([]);
+  const [treeLoading, setTreeLoading] = useState(false);
+  const [treeError, setTreeError] = useState<string | null>(null);
+  const [treeNotice, setTreeNotice] = useState<string | null>(null);
+  const [treeBusy, setTreeBusy] = useState(false);
+
+  useEffect(() => {
+    if (!showTree || bounds === null) return;
+    let cancelled = false;
+    setTreeLoading(true);
+    setTreeError(null);
+    setTreeNotice(null);
+    void invoke('analytics:knowledgeCounts', {
+      kind,
+      sinceMs: bounds.sinceMs,
+      untilMs: bounds.untilMs,
+      ...(kind === 'wrong' ? { wrongAutoRemove } : {})
+    })
+      .then((res) => {
+        if (!cancelled) setTreeRows(res.rows);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setTreeError(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => {
+        if (!cancelled) setTreeLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showTree, kind, bounds, wrongAutoRemove]);
+
+  const treeTotal = useMemo(() => treeRows.reduce((sum, row) => sum + row.count, 0), [treeRows]);
+
+  const startByKnowledge = async (target: KnowledgePracticeTarget): Promise<void> => {
+    if (treeBusy || bounds === null) return;
+    setTreeNotice(null);
+    if (
+      target.subModule === null &&
+      treeRows.filter((row) => row.module === target.module).reduce((sum, row) => sum + row.count, 0) === 0
+    ) {
+      setTreeNotice('该模块暂无题目');
+      return;
+    }
+    setTreeBusy(true);
+    setTreeError(null);
+    try {
+      const res = await invoke('session:startByScope', {
+        kind,
+        module: target.module,
+        ...(target.subModule !== null ? { subModule: target.subModule } : {}),
+        sinceMs: bounds.sinceMs,
+        untilMs: bounds.untilMs,
+        wrongAutoRemove: kind === 'wrong' ? wrongAutoRemove : undefined,
+        order: kind === 'wrong' ? order : undefined
+      });
+      navigate(`/practice/${res.sessionId}`);
+    } catch (error) {
+      setTreeNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setTreeBusy(false);
+    }
+  };
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 p-6">
@@ -270,6 +327,55 @@ export function WrongBookPage(): JSX.Element {
         <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300">
           请选择完整的开始日期和结束日期，且开始日期不能晚于结束日期。
         </div>
+      )}
+
+      {bounds !== null && (
+        <section className="rounded-lg border border-slate-200 dark:border-slate-700">
+          <button
+            type="button"
+            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm font-medium text-slate-700 dark:text-slate-200"
+            aria-expanded={showTree}
+            onClick={() => setShowTree((prev) => !prev)}
+          >
+            <span className="flex items-center gap-1.5">
+              {showTree ? (
+                <ChevronDown size={14} className="shrink-0 text-[#4775FE]" />
+              ) : (
+                <ChevronRight size={14} className="shrink-0 text-[#4775FE]" />
+              )}
+              按知识点练习{showTree ? `（${treeTotal} 道）` : ''}
+            </span>
+            <span className="text-xs font-normal text-slate-400">
+              {showTree ? '与上方时间筛选同口径，看到几道就练几道' : '展开'}
+            </span>
+          </button>
+          {showTree && (
+            <div className="border-t border-slate-100 px-3 py-2 dark:border-slate-700/60">
+              {treeLoading ? (
+                <p className="text-xs text-slate-400">正在统计各知识点题量…</p>
+              ) : treeError !== null ? (
+                <p className="break-words text-xs text-red-600 dark:text-red-400">
+                  统计知识点题量失败：{treeError}
+                </p>
+              ) : treeRows.length === 0 ? (
+                <p className="text-xs text-slate-400">当前筛选下没有可按知识点练习的题目。</p>
+              ) : (
+                <KnowledgeTree
+                  counts={treeRows}
+                  actionStyle="pill"
+                  actionLabel="开始练习"
+                  roomy
+                  onPractice={(target) => void startByKnowledge(target)}
+                />
+              )}
+              {treeNotice !== null && (
+                <p role="status" className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                  {treeNotice}
+                </p>
+              )}
+            </div>
+          )}
+        </section>
       )}
 
       {bounds === null ? null : (

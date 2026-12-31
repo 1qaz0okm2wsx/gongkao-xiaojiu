@@ -1,8 +1,0 @@
-2026-11-30T08:50:00.777Z [INFO] 运行目录：C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-165000
-2026-11-30T08:50:00.779Z [INFO] 参数：subject=all dryRun=true force=false noPdf=false limit=0
-2026-11-30T08:50:00.780Z [STEP] ===== 预检 =====
-2026-11-30T08:50:00.797Z [RUN] powershell tools\uia-tabs-json.ps1 -Out C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-165000\edge-tabs.json
-2026-11-30T08:50:01.553Z [OUT] edge-tabs: {"ok":true,"edgeRunning":true,"windows":[{"tabs":[{"selected":false,"name":"��ҳӦ��"},{"selected":false,"name":"�ֻ�APP"},{"selected":false,"name":"С����"},{"selected":false,"name":"�ز�����"},{"selected":false,"name":"���ܴ���"},{"selected":false,"name":"ȫ��"},{"selected":true,"name":"��ѡ"},{"selected":false,"name":"ģ��"},{"selected":false,"name":"Ӫ������"},{"selected":false,"name":"����\u0026����"},{"selected":false,"name":"�칫Эͬ"},{"selected":false,"name":"����Ӫ"}],"name":"����-�뵽������ ������ 9 ��ҳ�� - ���� - Microsoft? Edge"}]}
-2026-11-30T08:50:01.554Z [ERROR] [E_NO_REUSABLE_TAB] Edge 中没有粉笔标签页或空白标签页
-2026-11-30T08:50:01.554Z [ERROR] 修复建议：在已打开的 Edge 里打开 https://www.fenbi.com/spa/tiku/guide/catalog（或保留一个空白标签页），然后重跑。
-2026-11-30T08:50:01.555Z [ERROR] 完整日志：C:\Users\lmh12\Desktop\公考小究\.cache\fenbi-update\20261130-165000\run.log

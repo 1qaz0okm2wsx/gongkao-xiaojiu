@@ -77,6 +77,7 @@ export function SourceLibraryPage(): JSX.Element {
   const [overview, setOverview] = useState<SourceLibraryOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [indexMsg, setIndexMsg] = useState<string | null>(null);
   const [group, setGroup] = useState<string>('全部');
   const [region, setRegion] = useState<string>('全部');
   const [keyword, setKeyword] = useState('');
@@ -85,6 +86,7 @@ export function SourceLibraryPage(): JSX.Element {
   const [displayLimit, setDisplayLimit] = useState(300);
   const [busy, setBusy] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [cancellingImport, setCancellingImport] = useState(false);
   const [result, setResult] = useState<SourceImportResult | null>(null);
   const [audit, setAudit] = useState<SourceAuditResult | null>(null);
   const [rootInput, setRootInput] = useState('');
@@ -198,6 +200,7 @@ export function SourceLibraryPage(): JSX.Element {
     setBusy(`正在导入 ${ids.length} 套卷（含图片下载，请勿关闭应用）…`);
     importingRef.current = true;
     setImporting(true);
+    setCancellingImport(false);
     setResult(null);
     setError(null);
     try {
@@ -210,7 +213,19 @@ export function SourceLibraryPage(): JSX.Element {
     } finally {
       importingRef.current = false;
       setImporting(false);
+      setCancellingImport(false);
       setBusy(null);
+    }
+  };
+
+  const cancelImport = async (): Promise<void> => {
+    if (cancellingImport) return;
+    setCancellingImport(true);
+    try {
+      await invoke('source:cancelImport', {});
+    } catch (e) {
+      setCancellingImport(false);
+      setError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -251,12 +266,14 @@ export function SourceLibraryPage(): JSX.Element {
     if (busy !== null || importing) return;
     setBusy('正在建立题目索引（第一次会读取全部源 JSON，可能需要几十秒）…');
     setError(null);
+    setIndexMsg(null);
     try {
       const res = await invoke('source:refreshIndex', {});
       setResult(null);
       await load();
       setAudit(null);
-      window.alert(`源索引建立完成：${res.indexed} 个题目 id`);
+      // F19-27：不再用阻塞式弹窗，成功结果显示为行内提示
+      setIndexMsg(`源索引建立完成：${res.indexed} 个题目 id`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -333,6 +350,14 @@ export function SourceLibraryPage(): JSX.Element {
           {error}
         </div>
       )}
+      {indexMsg !== null && (
+        <div
+          role="status"
+          className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700 dark:border-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300"
+        >
+          {indexMsg}
+        </div>
+      )}
       {busy !== null && (
         <div className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-700 dark:border-blue-800 dark:bg-blue-900/30 dark:text-blue-300">
           {busy}
@@ -342,8 +367,16 @@ export function SourceLibraryPage(): JSX.Element {
         <section className="card space-y-2 p-4" aria-live="polite">
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span className="font-medium">{importProgress.message}</span>
-            <span className="text-xs text-slate-500">
+            <span className="flex items-center gap-2 text-xs text-slate-500">
               第 {importProgress.paperIndex}/{importProgress.paperTotal} 套
+              <button
+                type="button"
+                className="btn-ghost px-2 py-0.5 text-xs"
+                disabled={cancellingImport}
+                onClick={() => void cancelImport()}
+              >
+                {cancellingImport ? '取消中…' : '取消导入'}
+              </button>
             </span>
           </div>
           <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
@@ -529,6 +562,13 @@ export function SourceLibraryPage(): JSX.Element {
                       {failure.source}
                       {failure.questionId !== undefined ? ` · 题目 ${failure.questionId}` : ''}：{failure.reason}
                     </li>
+                  ))}
+                </ul>
+              )}
+              {result.warnings.length > 0 && (
+                <ul className="max-h-40 space-y-1 overflow-auto text-xs text-amber-600">
+                  {result.warnings.map((warning, index) => (
+                    <li key={`${index}-${warning}`}>{warning}</li>
                   ))}
                 </ul>
               )}

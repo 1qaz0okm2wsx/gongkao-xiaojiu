@@ -31,9 +31,21 @@ import path from 'node:path';
 import type { DbContext } from '@main/db/client';
 import { syncNoteFts } from '@main/db/client';
 import { queryOne } from '@main/db/sql';
-import type { ExamModule, NoteTargetType, QuestionOptions, QuestionType } from '@shared/types';
+import type {
+  ExamModule,
+  NoteTargetType,
+  QuestionOptions,
+  QuestionType,
+  UserDataConflictState,
+  UserDataConflictStatus
+} from '@shared/types';
 import { rebuildLatestOutcomes } from './latestOutcome';
 import { resolvePersonalDataRoot } from './personalDataService';
+import {
+  clearUserDataConflict,
+  readUserDataConflict,
+  writeUserDataConflict
+} from './userDataConflict';
 
 const FORMAT = 'gongkao-user-data';
 const FORMAT_VERSION = 2;
@@ -173,6 +185,24 @@ export interface UserDataExportReport {
 export interface UserDataExportOptions {
   /** 明确允许用空数据库导出（仅首次安装/用户确认清空时使用）。 */
   allowEmpty?: boolean;
+  /**
+   * S-6：用户已在界面显式选择「用当前库覆盖桌面 JSON」时传 true：
+   * 跳过冲突守卫与旧版「JSON 更新/空库」保护，导出成功后清除冲突状态。
+   */
+  allowConflict?: boolean;
+}
+
+/** S-6：存在未确认的恢复/重建冲突时，任何自动导出都会抛出此错误（不会写任何 JSON）。 */
+export class UserDataConflictError extends Error {
+  readonly state: UserDataConflictState;
+
+  constructor(state: UserDataConflictState) {
+    super(
+      `检测到恢复/重建后的数据冲突（${state.reason}），已停止自动导出以免覆盖桌面 user-data；请先在界面选择「用桌面 JSON 覆盖当前库」或「用当前库覆盖桌面 JSON」`
+    );
+    this.name = 'UserDataConflictError';
+    this.state = state;
+  }
 }
 
 /** 增量导出提示：只重写指定场次/集合，避免每题全量重写。 */
@@ -198,7 +228,7 @@ export type UserDataCollection =
   | 'tags'
   | 'wrong-book-overrides';
 
-export type UserDataReadyAction = 'none' | 'imported' | 'exported' | 'failed' | 'conflict';
+export type UserDataReadyAction = 'none' | 'imported' | 'failed' | 'conflict';
 
 export interface UserDataReadyResult {
   action: UserDataReadyAction;
@@ -232,17 +262,26 @@ function resolveInside(root: string, candidate: string, label: string): string {
 }
 
 function hasAnyExistingUserData(root: string): boolean {
-  if (existsSync(path.join(root, 'flags.json'))) return true;
-  if (existsSync(path.join(root, 'flags'))) return true;
+  // P2-50：检查全部导出集合（旧实现只看 flags/settings/notes/questions/sessions 5 项，
+  // 只含 drills.json / goals.json / tags.json 等目录会被判成「无既有数据」并被空库覆盖）。
+  const collectionNames = [
+    'flags',
+    'notes',
+    'questions',
+    'goals',
+    'drills',
+    'essay-drafts',
+    'stats-snapshots',
+    'ai-analyses',
+    'import-batches',
+    'tags',
+    'wrong-book-overrides',
+    'ai-edits',
+    'question-edits'
+  ];
   if (existsSync(path.join(root, 'settings.json'))) return true;
-  for (const dirName of ['notes', 'questions']) {
-    const dir = path.join(root, dirName);
-    if (!existsSync(dir)) continue;
-    try {
-      if (readdirSync(dir).length > 0) return true;
-    } catch {
-      return true;
-    }
+  for (const name of collectionNames) {
+    if (existsSync(path.join(root, `${name}.json`)) || existsSync(path.join(root, name))) return true;
   }
   return countSessionJsonFiles(root) > 0;
 }
@@ -306,6 +345,23 @@ function recoverUserDataRoot(root: string): void {
   }
 }
 
+/** P2-67：导出成功后清理崩溃遗留的 staging 目录（recoverUserDataRoot 已经优先恢复过）。 */
+function pruneStaleStaging(root: string): void {
+  const parent = path.dirname(root);
+  try {
+    for (const name of readdirSync(parent)) {
+      if (!name.startsWith(STAGING_PREFIX)) continue;
+      try {
+        rmSync(path.join(parent, name), { recursive: true, force: true });
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function pruneUserDataBackups(root: string, keep = 1): void {
   const parent = path.dirname(root);
   try {
@@ -350,7 +406,12 @@ function writeDataRevision(ctx: DbContext, revision: number): void {
 }
 
 function safeName(value: string): string {
-  return value.replace(/[\\/:*?"<>|\r\n]/g, '-').trim().slice(0, 120);
+  const sanitized = value.replace(/[\\/:*?"<>|\r\n]/g, '-').trim().slice(0, 120);
+  // P2-67：非法字符替换或截断后可能与另一个 id 撞名共用导出目录 —— 追加原值短 hash 保证唯一；
+  // 正常的 UUID / 安全 id 保持原名（兼容既有目录）。
+  if (sanitized === value && value.length <= 120 && sanitized !== '') return sanitized;
+  const suffix = createHash('sha1').update(value, 'utf8').digest('hex').slice(0, 8);
+  return `${sanitized === '' ? 'session' : sanitized}-${suffix}`;
 }
 
 function parseJson<T>(value: string | null, fallback: T): T {
@@ -409,24 +470,50 @@ function writeJsonAtomic(file: string, data: unknown): number {
   return writeJsonPartsAtomic(file, [`${JSON.stringify(data, null, 1)}\n`]);
 }
 
-/** rename 被占用时的兜底：先复制到目标（保留旧文件到最后一刻）再删除临时文件。 */
+/**
+ * rename 被占用时的兜底：P2-22 改为先复制到 retry 文件，再在短间隔内重试 rename(retry, file)
+ * （Windows 上 rename 替换是原子的，旧文件保留到成功那一刻）；只有多次重试仍失败才退化为
+ * copyFileSync 直接覆盖（copyFileSync 会先截断目标，此路径已尽量缩到最小）。
+ */
 function writeJsonAtomicSyncFallback(tmp: string, retry: string, file: string): void {
-  try {
-    writeFileSyncCompat(tmp, retry);
-    writeFileSyncCompat(retry, file);
-  } finally {
-    for (const p of [tmp, retry]) {
-      try {
-        unlinkSync(p);
-      } catch {
-        // ignore
+  writeFileSyncCompat(tmp, retry);
+  let renamed = false;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    try {
+      renameSync(retry, file);
+      renamed = true;
+      break;
+    } catch {
+      if (attempt < 19) {
+        // 同步小睡 15ms（Atomics.wait 不忙等）
+        try {
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
+        } catch {
+          // ignore
+        }
       }
+    }
+  }
+  if (!renamed) writeFileSyncCompat(retry, file);
+  for (const p of [tmp, retry]) {
+    try {
+      unlinkSync(p);
+    } catch {
+      // ignore
     }
   }
 }
 
 function writeFileSyncCompat(from: string, to: string): void {
   copyFileSync(from, to);
+}
+
+/** P2-21：密钥/内部状态 app_kv 键排除规则的唯一来源（导出设置、校验、导入、计数四处共用）。 */
+const SENSITIVE_KV_KEY_PATTERN =
+  /(token|secret|api[._-]?key|password|source\.index|source\.provenance|content\.pack)/i;
+
+export function isSensitiveKvKey(key: string): boolean {
+  return SENSITIVE_KV_KEY_PATTERN.test(key);
 }
 
 function questionKey(row: { id: string; externalId: string | null; fingerprint: string }): string {
@@ -844,10 +931,9 @@ function exportSettings(
   const rows = ctx.raw
     .prepare('SELECT key, value, updated_at AS updatedAt FROM app_kv ORDER BY key')
     .all() as Array<{ key: string; value: string; updatedAt: number }>;
-  const excluded = /(token|secret|api[._-]?key|password|source\.index|source\.provenance|content\.pack)/i;
   const kv: Record<string, string> = {};
   for (const row of rows) {
-    if (!excluded.test(row.key)) kv[row.key] = row.value;
+    if (!isSensitiveKvKey(row.key)) kv[row.key] = row.value;
   }
   const size = writeJsonAtomic(path.join(root, 'settings.json'), {
     format: 'gongkao-user-settings',
@@ -1129,6 +1215,13 @@ export function exportAllUserData(
   ctx: DbContext,
   options: UserDataExportOptions = {}
 ): UserDataExportReport {
+  // S-6：冲突待确认期间禁止任何自动导出（只有用户显式选择「用当前库覆盖」才允许）。
+  // allowConflict 时跳过下面的旧版启发式保护：那正是用户确认要覆盖的场景。
+  const forceOverwrite = options.allowConflict === true;
+  if (!forceOverwrite) {
+    const conflict = readUserDataConflict(ctx);
+    if (conflict !== null) throw new UserDataConflictError(conflict);
+  }
   const root = rootDir();
   recoverUserDataRoot(root);
   const dbCounts = {
@@ -1164,6 +1257,7 @@ export function exportAllUserData(
   const revisionMatchesManifest =
     existingManifest !== null && dbRev > 0 && dbRev === existingManifest.updatedAt;
   if (
+    !forceOverwrite &&
     !options.allowEmpty &&
     dbCounts.sessions === 0 &&
     hasExistingData &&
@@ -1171,7 +1265,7 @@ export function exportAllUserData(
   ) {
     throw new Error('数据库为空但 user-data 已有个人数据，已拒绝导出以避免覆盖真源');
   }
-  if (!options.allowEmpty && manifestIsNewer) {
+  if (!forceOverwrite && !options.allowEmpty && manifestIsNewer) {
     throw new Error(
       'user-data 比当前数据库更新，已拒绝导出以避免旧数据库覆盖较新的 JSON；请先恢复/导入个人数据'
     );
@@ -1307,7 +1401,10 @@ export function exportAllUserData(
       throw error;
     }
     if (backupPath !== null) pruneUserDataBackups(root, 1);
+    pruneStaleStaging(root);
     writeDataRevision(ctx, manifest.updatedAt);
+    // 用户显式选择「用当前库覆盖桌面 JSON」成功后解除冲突状态
+    if (forceOverwrite) clearUserDataConflict(ctx);
     clearDirtyScopes();
     userDataDirty = false;
 
@@ -1393,6 +1490,14 @@ export function verifyUserDataCounts(
   ctx: DbContext,
   root: string = rootDir()
 ): { ok: boolean; errors: string[] } {
+  // S-6：冲突未解除时 user-data 与数据库本就不一致，不能报告「保存完成」。
+  const conflict = readUserDataConflict(ctx);
+  if (conflict !== null) {
+    return {
+      ok: false,
+      errors: [`存在未确认的恢复冲突（${conflict.reason}），已停止自动导出，尚未完成保存`]
+    };
+  }
   const manifest = readManifest(root);
   if (manifest === null) return { ok: false, errors: ['manifest.json 不存在'] };
   const manifestCounts =
@@ -1422,12 +1527,7 @@ export function verifyUserDataCounts(
     ),
     settings: (
       ctx.raw.prepare('SELECT key FROM app_kv').all() as Array<{ key: string }>
-    ).filter(
-      (row) =>
-        !/(token|secret|api[._-]?key|password|source\.index|source\.provenance|content\.pack)/i.test(
-          row.key
-        )
-    ).length,
+    ).filter((row) => !isSensitiveKvKey(row.key)).length,
     goals: count('SELECT COUNT(*) AS c FROM study_goals'),
     drills: count('SELECT COUNT(*) AS c FROM special_drills'),
     essays: count('SELECT COUNT(*) AS c FROM essay_drafts'),
@@ -1779,13 +1879,34 @@ function importSessions(ctx: DbContext, root: string): { sessions: number; answe
             );
         }
         if (paperDbId !== null) {
+          // P2-51：按 chapters 题量还原 section_index / question_number（旧实现全部塌陷到 section 0）
+          let parsedChapters: Array<{ questionCount?: unknown }> = [];
+          try {
+            const rawChapters = p['chapters'];
+            const parsed: unknown =
+              typeof rawChapters === 'string' ? JSON.parse(rawChapters) : rawChapters;
+            if (Array.isArray(parsed)) parsedChapters = parsed as Array<{ questionCount?: unknown }>;
+          } catch {
+            parsedChapters = [];
+          }
+          const positions: Array<{ sectionIndex: number; questionNumber: number }> = [];
+          let questionNumber = 1;
+          for (let sectionIndex = 0; sectionIndex < parsedChapters.length; sectionIndex += 1) {
+            const countRaw = parsedChapters[sectionIndex]?.questionCount;
+            const count = typeof countRaw === 'number' && countRaw > 0 ? Math.floor(countRaw) : 0;
+            for (let i = 0; i < count; i += 1) {
+              positions.push({ sectionIndex, questionNumber });
+              questionNumber += 1;
+            }
+          }
           sessionQuestionIds.forEach((qid, index) => {
+            const position = positions[index] ?? { sectionIndex: 0, questionNumber: index + 1 };
             ctx.raw
               .prepare(
                 `INSERT OR IGNORE INTO paper_questions (paper_id, question_id, section_index, question_number)
-                 VALUES (?, ?, 0, ?)`
+                 VALUES (?, ?, ?, ?)`
               )
-              .run(paperDbId, qid, index + 1);
+              .run(paperDbId, qid, position.sectionIndex, position.questionNumber);
           });
         }
       }
@@ -1793,6 +1914,35 @@ function importSessions(ctx: DbContext, root: string): { sessions: number; answe
     const existingSession = ctx.raw
       .prepare('SELECT id FROM practice_sessions WHERE id = ?')
       .get(data.session.id) as { id: string } | undefined;
+    if (existingSession !== undefined) {
+      // P2-48：已存在会话也要按导入数据更新（旧实现直接跳过，question_ids/计数保持陈旧）
+      ctx.raw
+        .prepare(
+          `UPDATE practice_sessions SET
+             mode = ?, title = ?, paper_config = ?, question_ids = ?, finished_at = ?,
+             total_questions = ?, answered_count = ?, correct_count = ?, total_time_seconds = ?,
+             duration_seconds = ?, grading_mode = ?, last_active_at = ?, paused_total_ms = ?,
+             paused_at = ?
+           WHERE id = ?`
+        )
+        .run(
+          data.session.mode,
+          data.session.title,
+          data.session.paperConfig === null ? null : JSON.stringify(data.session.paperConfig),
+          JSON.stringify(sessionQuestionIds),
+          data.session.finishedAt,
+          data.session.totalQuestions,
+          data.session.answeredCount,
+          data.session.correctCount,
+          data.session.totalTimeSeconds,
+          data.session.durationSeconds,
+          data.session.gradingMode ?? 'immediate',
+          typeof data.session.lastActiveAt === 'number' ? data.session.lastActiveAt : null,
+          typeof data.session.pausedTotalMs === 'number' ? data.session.pausedTotalMs : 0,
+          typeof data.session.pausedAt === 'number' ? data.session.pausedAt : null,
+          data.session.id
+        );
+    }
     if (existingSession === undefined) {
       ctx.raw
         .prepare(
@@ -1824,13 +1974,21 @@ function importSessions(ctx: DbContext, root: string): { sessions: number; answe
         );
       importedSessions += 1;
     }
+    let skippedAnswers = 0;
     for (const answer of data.answers ?? []) {
       const qid = keyToId.get(answer.questionKey) ?? answer.questionId;
-      if (qid === undefined) continue;
+      if (qid === undefined) {
+        skippedAnswers += 1;
+        continue;
+      }
       const exists = ctx.raw
         .prepare('SELECT id FROM answer_records WHERE session_id = ? AND question_id = ?')
         .get(data.session.id, qid) as { id: string } | undefined;
       if (exists !== undefined) continue;
+      // P2-48：导出 recordId 可能已被其它会话占用（主键冲突会中止整次导入）→ 改用新 UUID
+      const requestedId = answer.recordId || randomUUID();
+      const idTaken =
+        ctx.raw.prepare('SELECT id FROM answer_records WHERE id = ?').get(requestedId) !== undefined;
       ctx.raw
         .prepare(
           `INSERT INTO answer_records
@@ -1840,7 +1998,7 @@ function importSessions(ctx: DbContext, root: string): { sessions: number; answe
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
-          answer.recordId || randomUUID(),
+          idTaken ? randomUUID() : requestedId,
           data.session.id,
           qid,
           answer.userAnswer === null ? null : JSON.stringify(answer.userAnswer),
@@ -1855,6 +2013,10 @@ function importSessions(ctx: DbContext, root: string): { sessions: number; answe
           answer.gradedAt
         );
       importedAnswers += 1;
+    }
+    if (skippedAnswers > 0) {
+      // P2-66：无法映射题目的作答不再静默丢弃 —— 汇总告警（计数）
+      console.warn(`[user-data] 恢复会话 ${data.session.id} 时跳过 ${skippedAnswers} 条无法映射题目的作答`);
     }
   }
   return { sessions: importedSessions, answers: importedAnswers };
@@ -1903,11 +2065,15 @@ function importNotes(ctx: DbContext, root: string): { notes: number; flags: numb
     }
   }
   const flagsItems = readCollectionItems(root, 'flags', 'flags') as Array<Record<string, unknown>>;
+  let skippedFlags = 0;
   for (const flag of flagsItems) {
     const snapshot = flag['question'] as QuestionSnapshot | null | undefined;
     if (snapshot === null || snapshot === undefined) continue;
     const mapped = mappedQuestion(ctx, snapshot, snapshot.id);
-    if (mapped === null) continue;
+    if (mapped === null) {
+      skippedFlags += 1;
+      continue;
+    }
     const now = Date.now();
     ctx.raw
       .prepare(
@@ -1931,6 +2097,10 @@ function importNotes(ctx: DbContext, root: string): { notes: number; flags: numb
       );
     flags += 1;
   }
+  if (skippedFlags > 0) {
+    // P2-66：快照缺失/无法映射的收藏/存疑标记不再静默丢弃
+    console.warn(`[user-data] 恢复时跳过 ${skippedFlags} 条无法映射题目的收藏/存疑标记`);
+  }
   return { notes, flags };
 }
 
@@ -1939,7 +2109,7 @@ function importSimpleTables(ctx: DbContext, root: string): void {
   if (existsSync(settingsFile)) {
     const data = JSON.parse(readFileSync(settingsFile, 'utf8')) as { kv?: Record<string, string> };
     for (const [key, value] of Object.entries(data.kv ?? {})) {
-      if (/(token|secret|api[._-]?key|password|source\.index|source\.provenance|content\.pack)/i.test(key)) {
+      if (isSensitiveKvKey(key)) {
         continue;
       }
       ctx.raw
@@ -1950,10 +2120,11 @@ function importSimpleTables(ctx: DbContext, root: string): void {
         .run(key, value, Date.now());
     }
   }
-  const goalsFile = path.join(root, 'goals.json');
-  if (existsSync(goalsFile)) {
-    const data = JSON.parse(readFileSync(goalsFile, 'utf8')) as { items?: Array<Record<string, unknown>> };
-    for (const row of data.items ?? []) {
+  // P2-49：goals / wrong-book-overrides 导出超过阈值会写成分片目录，必须走 readCollectionItems
+  // （同时读单文件与 <name>/part-*.json），否则集合一大恢复时静默丢失。
+  {
+    const goalItems = readCollectionItems(root, 'goals') as Array<Record<string, unknown>>;
+    for (const row of goalItems) {
       ctx.raw
         .prepare(
           `INSERT INTO study_goals (id, target_score, module_targets, exam_date, created_at, updated_at)
@@ -2106,15 +2277,27 @@ function importSimpleTables(ctx: DbContext, root: string): void {
             : Number(row['finishedAt'])
         );
   }
-  const wrongOverridesFile = path.join(root, 'wrong-book-overrides.json');
-  if (existsSync(wrongOverridesFile)) {
-    const data = JSON.parse(readFileSync(wrongOverridesFile, 'utf8')) as {
-      items?: Array<Record<string, unknown>>;
-    };
-    for (const row of data.items ?? []) {
+  {
+    const wrongOverrideItems = readCollectionItems(
+      root,
+      'wrong-book-overrides'
+    ) as Array<Record<string, unknown>>;
+    let skippedWrongOverrides = 0;
+    for (const row of wrongOverrideItems) {
       const questionId = typeof row['questionId'] === 'string' ? row['questionId'] : '';
       const state = row['state'] === 'kept' || row['state'] === 'removed' ? row['state'] : null;
       if (questionId === '' || state === null) continue;
+      // P0-5：wrong_book_overrides.question_id 外键指向 questions.id，而 exportQuestions 刻意把
+      // 内容包 / 源题库 / 组卷批次的题排除在 questions/manual.json 之外 —— 这些题若没有被作答记录、
+      // 笔记、收藏、草稿等任何快照引用（例如用户删掉了引用它的练习场次），恢复时题库里就没有它。
+      // 旧实现直接 INSERT → FOREIGN KEY constraint failed → 整个 importAllUserData 事务回滚，
+      // 一条个人数据都恢复不了。与其它引用题目的导入器一致：先 mappedQuestion（题已在库中就用
+      // 现有 id；不存在就跳过并计数），绝不让一条悬空引用拖垮整次恢复。
+      const mapped = mappedQuestion(ctx, undefined, questionId);
+      if (mapped === null) {
+        skippedWrongOverrides += 1;
+        continue;
+      }
       ctx.raw
         .prepare(
           `INSERT INTO wrong_book_overrides (question_id, state, updated_at)
@@ -2123,7 +2306,12 @@ function importSimpleTables(ctx: DbContext, root: string): void {
              state = excluded.state,
              updated_at = excluded.updated_at`
         )
-        .run(questionId, state, Number(row['updatedAt'] ?? Date.now()));
+        .run(mapped.id, state, Number(row['updatedAt'] ?? Date.now()));
+    }
+    if (skippedWrongOverrides > 0) {
+      console.warn(
+        `[user-data] 恢复时跳过 ${skippedWrongOverrides} 条找不到对应题目的错题本覆盖（题未随个人数据导出）`
+      );
     }
   }
   for (const row of readCollectionItems(root, 'ai-analyses') as Array<Record<string, unknown>>) {
@@ -2172,12 +2360,7 @@ function collectUserDataCounts(ctx: DbContext): Record<string, number> {
     ),
     settings: (
       ctx.raw.prepare('SELECT key FROM app_kv').all() as Array<{ key: string }>
-    ).filter(
-      (row) =>
-        !/(token|secret|api[._-]?key|password|source\.index|source\.provenance|content\.pack)/i.test(
-          row.key
-        )
-    ).length,
+    ).filter((row) => !isSensitiveKvKey(row.key)).length,
     goals: count('SELECT COUNT(*) AS c FROM study_goals'),
     drills: count('SELECT COUNT(*) AS c FROM special_drills'),
     essays: count('SELECT COUNT(*) AS c FROM essay_drafts'),
@@ -2375,6 +2558,10 @@ function removeSessionFiles(root: string, id: string): void {
 }
 
 function exportDirtyUserData(ctx: DbContext): UserDataExportReport {
+  // S-6：增量导出路径也必须先查冲突状态（旧实现只在 exportAllUserData 的启发式守卫里拦，
+  // 防抖导出走增量路径会直接把恢复后的旧库计数洗进 manifest 并覆盖桌面 JSON）。
+  const conflict = readUserDataConflict(ctx);
+  if (conflict !== null) throw new UserDataConflictError(conflict);
   const root = rootDir();
   recoverUserDataRoot(root);
   const manifest = readManifest(root);
@@ -2395,64 +2582,80 @@ function exportDirtyUserData(ctx: DbContext): UserDataExportReport {
     return report;
   }
 
-  let sessionsChanged = false;
-  for (const id of deletedSessionIds) {
-    removeSessionFiles(root, id);
-    const name = safeName(id);
-    removeManifestPrefix(manifest, `sessions/${name}`);
-    removeManifestKey(manifest, `sessions/${name}.json`);
-    sessionsChanged = true;
-  }
-  for (const id of dirtySessions) {
-    const row = sessionRowById(ctx, id);
-    const name = safeName(id);
-    removeManifestPrefix(manifest, `sessions/${name}`);
-    removeManifestKey(manifest, `sessions/${name}.json`);
-    if (row === undefined) {
+  try {
+    let sessionsChanged = false;
+    for (const id of deletedSessionIds) {
       removeSessionFiles(root, id);
-    } else {
-      const written = writeSessionDirectory(root, sessionJsonOf(ctx, row));
-      for (const file of written.files) addManifestEntry(manifest, root, file);
+      const name = safeName(id);
+      removeManifestPrefix(manifest, `sessions/${name}`);
+      removeManifestKey(manifest, `sessions/${name}.json`);
+      sessionsChanged = true;
     }
-    sessionsChanged = true;
-  }
-  if (sessionsChanged) {
-    writeSessionsIndex(ctx, root);
-    removeManifestKey(manifest, 'sessions/index.json');
-    addManifestEntry(manifest, root, path.join(root, 'sessions', 'index.json'));
-  }
+    for (const id of dirtySessions) {
+      const row = sessionRowById(ctx, id);
+      const name = safeName(id);
+      removeManifestPrefix(manifest, `sessions/${name}`);
+      removeManifestKey(manifest, `sessions/${name}.json`);
+      if (row === undefined) {
+        removeSessionFiles(root, id);
+      } else {
+        const written = writeSessionDirectory(root, sessionJsonOf(ctx, row));
+        for (const file of written.files) addManifestEntry(manifest, root, file);
+      }
+      sessionsChanged = true;
+    }
+    if (sessionsChanged) {
+      writeSessionsIndex(ctx, root);
+      removeManifestKey(manifest, 'sessions/index.json');
+      addManifestEntry(manifest, root, path.join(root, 'sessions', 'index.json'));
+    }
 
-  for (const name of dirtyCollections) {
-    exportCollectionByName(ctx, root, name);
-    removeManifestPrefix(manifest, name);
-    removeManifestKey(manifest, `${name}.json`);
-    addManifestTree(manifest, root, path.join(root, name));
-    addManifestEntry(manifest, root, path.join(root, `${name}.json`));
-    // notes 的目录是 notes/；上面的 prefix 已覆盖。questions 同理。
-  }
+    for (const name of dirtyCollections) {
+      exportCollectionByName(ctx, root, name);
+      removeManifestPrefix(manifest, name);
+      removeManifestKey(manifest, `${name}.json`);
+      addManifestTree(manifest, root, path.join(root, name));
+      addManifestEntry(manifest, root, path.join(root, `${name}.json`));
+      // notes 的目录是 notes/；上面的 prefix 已覆盖。questions 同理。
+    }
 
-  const counts = collectUserDataCounts(ctx);
-  const updatedAt = Date.now();
-  const nextManifest: UserDataManifest = {
-    ...manifest,
-    updatedAt,
-    complete: true,
-    counts,
-    files: manifest.files
-  };
-  const manifestPath = path.join(root, MANIFEST_FILE);
-  writeJsonAtomic(manifestPath, nextManifest);
-  writeDataRevision(ctx, updatedAt);
-  clearDirtyScopes();
-  userDataDirty = false;
-  return {
-    root,
-    manifestPath,
-    counts,
-    files: Object.keys(nextManifest.files).length,
-    bytes: Object.values(nextManifest.files).reduce((sum, file) => sum + file.bytes, 0),
-    backupPath: null
-  };
+    const counts = collectUserDataCounts(ctx);
+    const updatedAt = Date.now();
+    const nextManifest: UserDataManifest = {
+      ...manifest,
+      updatedAt,
+      complete: true,
+      counts,
+      files: manifest.files
+    };
+    const manifestPath = path.join(root, MANIFEST_FILE);
+    writeJsonAtomic(manifestPath, nextManifest);
+    writeDataRevision(ctx, updatedAt);
+    clearDirtyScopes();
+    userDataDirty = false;
+    return {
+      root,
+      manifestPath,
+      counts,
+      files: Object.keys(nextManifest.files).length,
+      bytes: Object.values(nextManifest.files).reduce((sum, file) => sum + file.bytes, 0),
+      backupPath: null
+    };
+  } catch (error) {
+    // P2-20：增量导出写到一半失败时，磁盘文件已变而 manifest 还是旧的（sha256 校验会失败、
+    // 整个 user-data 被拒绝导入）。此时用全量导出（staging→整体替换，manifest 与文件重新一致）
+    // 做恢复；恢复也失败才把原始错误抛出，且保留 dirty 标记待下次重试。
+    try {
+      const rebuilt = exportAllUserData(ctx);
+      console.warn(`[user-data] 增量导出失败，已回退全量导出修复一致性：${String(error)}`);
+      return rebuilt;
+    } catch (rebuildError) {
+      console.warn(
+        `[user-data] 增量导出失败且全量重建失败：${String(error)}；${String(rebuildError)}`
+      );
+      throw error;
+    }
+  }
 }
 
 let scheduledExportTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2523,6 +2726,10 @@ export function flushScheduledUserDataExport(ctx: DbContext): void {
     clearTimeout(scheduledExportTimer);
     scheduledExportTimer = null;
   }
+  // S-6：冲突待确认期间即使没有待写变更也必须拒绝，保证关闭流程一定走
+  // 「保存失败 → 最小化 + 提示用户先解决冲突」，不会静默退出。
+  const conflict = readUserDataConflict(ctx);
+  if (conflict !== null) throw new UserDataConflictError(conflict);
   if (!userDataDirty) return;
   try {
     exportDirtyUserData(ctx);
@@ -2568,6 +2775,8 @@ export function hasUserDataManifest(): boolean {
     // 物化表按 graded_at 口径重建（未交卷真题卷不进入错题/全局统计）。
     rebuildLatestOutcomes(ctx);
     writeDataRevision(ctx, manifest.updatedAt);
+    // S-6：「用桌面 JSON 覆盖当前库」成功（或空库首次重建）后解除冲突状态。
+    clearUserDataConflict(ctx);
     return {
       root,
       sessions: sessions.sessions,
@@ -2582,6 +2791,15 @@ export function hasUserDataManifest(): boolean {
 export function ensureUserDataReady(ctx: DbContext): UserDataReadyResult {
   const root = rootDir();
   recoverUserDataRoot(root);
+  // S-6：恢复备份 / 内容包隔离重建后写入了冲突标记 —— 不自动导入、不自动导出，
+  // 等用户在界面显式选择以哪边为准。
+  const conflict = readUserDataConflict(ctx);
+  if (conflict !== null) {
+    return {
+      action: 'conflict',
+      detail: `检测到未确认的恢复/重建冲突（${conflict.reason}）：${conflict.detail ?? '数据库与桌面 user-data 可能来自不同时间点'}；已停止自动导出，请在界面选择以桌面 JSON 还是当前数据库为准`
+    };
+  }
   const manifest = readManifest(root);
   const sessionCount = (ctx.raw.prepare('SELECT COUNT(*) AS c FROM practice_sessions').get() as { c: number }).c;
   if (sessionCount === 0) {
@@ -2603,24 +2821,133 @@ export function ensureUserDataReady(ctx: DbContext): UserDataReadyResult {
   }
 
   if (manifest !== null) {
+    if (typeof manifest.updatedAt !== 'number' || !Number.isFinite(manifest.updatedAt)) {
+      return {
+        action: 'failed',
+        detail: 'user-data manifest 缺少有效的 updatedAt，已停止自动导出'
+      };
+    }
+    // S-6：rev 与 manifest.updatedAt 必须严格一致。旧实现只在「manifest 计数更多」时
+    // 才拦，恢复的库行数 ≥ manifest（或手工替换 DB/导出中断）时会放行防抖增量导出，
+    // 把旧缓存写回真源。版本不一致时落盘冲突标记（否则增量路径仍会绕过）。
     const dbRev = readDataRevision(ctx);
-    const dbCounts = {
-      sessions: sessionCount,
-      answers: (ctx.raw.prepare('SELECT COUNT(*) AS c FROM answer_records').get() as { c: number }).c,
-      notes: (ctx.raw.prepare('SELECT COUNT(*) AS c FROM notes').get() as { c: number }).c
-    };
-    const manifestHasMore =
-      ((manifest.counts?.['sessions'] ?? 0) > dbCounts.sessions) ||
-      ((manifest.counts?.['answers'] ?? 0) > dbCounts.answers) ||
-      ((manifest.counts?.['notes'] ?? 0) > dbCounts.notes);
-    if (manifest.updatedAt > dbRev && manifestHasMore) {
+    if (dbRev !== manifest.updatedAt) {
+      writeUserDataConflict(ctx, {
+        reason: 'revision-mismatch',
+        at: Date.now(),
+        detail: `数据库版本(${dbRev})与 user-data 清单(${manifest.updatedAt})不一致`
+      });
       return {
         action: 'conflict',
-        detail: `user-data 更新于 ${new Date(manifest.updatedAt).toLocaleString()}，当前数据库较旧；已停止自动导出`
+        detail: `数据库版本与 user-data 清单不一致，已停止自动导出；请在界面选择以桌面 JSON 还是当前数据库为准`
       };
     }
   }
 
   // 启动阶段不阻塞窗口：缓存已有数据时先使用 SQLite，后台/关闭时再导出。
   return { action: 'none', detail: '缓存已有数据，稍后后台导出' };
+}
+
+/* ============================== 恢复冲突的查询与解除（S-6） ============================== */
+
+function personalDbCounts(ctx: DbContext): UserDataConflictStatus['dbCounts'] {
+  const count = (sql: string): number => (ctx.raw.prepare(sql).get() as { c: number }).c;
+  return {
+    sessions: count('SELECT COUNT(*) AS c FROM practice_sessions'),
+    answers: count('SELECT COUNT(*) AS c FROM answer_records'),
+    notes: count('SELECT COUNT(*) AS c FROM notes'),
+    flags: count('SELECT COUNT(*) AS c FROM question_latest_flags')
+  };
+}
+
+/** 查询当前冲突状态与两边计数（渲染层横幅用）。 */
+export function getUserDataConflictStatus(ctx: DbContext): UserDataConflictStatus {
+  const root = rootDir();
+  const manifest = readManifest(root);
+  return {
+    conflict: readUserDataConflict(ctx),
+    manifestCounts:
+      manifest !== null && typeof manifest.counts === 'object' && manifest.counts !== null
+        ? manifest.counts
+        : {},
+    dbCounts: personalDbCounts(ctx),
+    dbRev: readDataRevision(ctx),
+    manifestUpdatedAt:
+      manifest !== null && typeof manifest.updatedAt === 'number' ? manifest.updatedAt : null,
+    userDataRoot: root
+  };
+}
+
+/**
+ * 清空 JSON 权威的个人数据表（保留题库题、导入批次与 app_kv：内容包/源题库题不在
+ * user-data 的 questions/manual.json 里，删掉题库会丢几千道内容包题）。
+ * 必须在事务内调用：与随后的 importAllUserData 一起回滚。
+ */
+function clearPersonalTables(ctx: DbContext): void {
+  ctx.raw.exec(`
+    DELETE FROM answer_records;
+    DELETE FROM practice_sessions;
+    DELETE FROM question_latest_outcome;
+    DELETE FROM question_latest_flags;
+    DELETE FROM wrong_book_overrides;
+    DELETE FROM essay_drafts;
+    DELETE FROM notes;
+    DELETE FROM study_goals;
+    DELETE FROM special_drills;
+    DELETE FROM stats_snapshots;
+    DELETE FROM ai_analyses;
+    DELETE FROM question_tags;
+    DELETE FROM tags;
+  `);
+  if (ctx.ftsAvailable) ctx.raw.exec('DELETE FROM notes_fts');
+}
+
+/** 取消尚未触发的后台导出并清空脏作用域（恢复/重建/冲突解除后调用）。 */
+export function resetUserDataRuntimeState(): void {
+  cancelScheduledUserDataExport();
+  clearDirtyScopes();
+  userDataDirty = false;
+}
+
+/**
+ * 「用桌面 JSON 覆盖当前库」：先校验 user-data，再在单个事务内清空个人数据表并从
+ * JSON 重建（确保恢复库里独有的旧数据不会残留；导入成功后写 rev 并清冲突状态）。
+ */
+export function resolveUserDataConflictWithJson(ctx: DbContext): UserDataImportReport {
+  if (readUserDataConflict(ctx) === null) throw new Error('当前没有待确认的恢复冲突');
+  const root = rootDir();
+  const manifest = readManifest(root);
+  if (manifest === null) {
+    throw new Error('个人数据 manifest.json 不存在，无法用桌面 JSON 覆盖当前库');
+  }
+  const verification = verifyUserDataExport(root);
+  if (!verification.ok) {
+    throw new Error(`个人数据校验失败：${verification.errors.slice(0, 3).join('；')}`);
+  }
+  const report = ctx.raw.transaction(() => {
+    clearPersonalTables(ctx);
+    return importAllUserData(ctx, root);
+  })();
+  resetUserDataRuntimeState();
+  // 按库内实际计数重写一次 manifest / rev：内容包隔离重建会带来 content-pack 批次等
+  // 不在旧 manifest 计数里的合法记录，不重写的话解除冲突后关闭时 verifyUserDataCounts 会失败。
+  exportAllUserData(ctx);
+  return report;
+}
+
+/**
+ * 「用当前库覆盖桌面 JSON」：由调用方完成二次确认后显式调用（allowConflict 跳过冲突守卫），
+ * 导出成功后写 rev、清冲突状态并重置运行时脏状态。
+ */
+export function resolveUserDataConflictWithDb(
+  ctx: DbContext,
+  options: { allowEmpty: boolean }
+): UserDataExportReport {
+  if (readUserDataConflict(ctx) === null) throw new Error('当前没有待确认的恢复冲突');
+  const report = exportAllUserData(ctx, {
+    allowConflict: true,
+    allowEmpty: options.allowEmpty
+  });
+  resetUserDataRuntimeState();
+  return report;
 }

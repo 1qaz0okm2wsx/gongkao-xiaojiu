@@ -4,12 +4,13 @@
 
 技术栈：**Electron + React 18 + TypeScript（strict: true, noUncheckedIndexedAccess）+ Zustand + SQLite（better-sqlite3 + Drizzle ORM）+ TailwindCSS + Recharts + TipTap**。所有 IPC 均有类型契约并在主进程用 Zod 做运行时校验；渲染进程零 Node API。
 
-当前版本：**v0.7.3**。
+当前版本：**v0.7.4**。
 
-> GitHub Release：`https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.3`
-> 安装包资产：`gongkao-xiaojiu-0.7.3-x64-setup.exe`（590,757,108 字节，2026-12-19 23:24 按 v0.7.3 源码重建）
-> SHA-256：`ac8df177622a98b7641034afc93186a2a878c0151d8297e679449e87c9f0d5e1`
-> 题库资产：`gongkao-xiaojiu-question-bank-v0.7.3.7z`（257,333,197 字节，SHA-256 `5f83d4ab4dba2ae6305848313e1f426adae8ccdb278fe90bb49e4812e0345ec7`）；源码包不含题库，使用 `拉取题库.cmd` 拉取。
+> GitHub Release：`https://github.com/1qaz0okm2wsx/gongkao-xiaojiu/releases/tag/v0.7.4`
+> 安装包资产：`gongkao-xiaojiu-0.7.4-x64-setup.exe`（590,920,664 字节，2026-12-31 按当前源码重建）
+> SHA-256：`5558c8a5c75e1ca7a6fec63481cd4305952c84d808f0c33ac149dae2a5772dcd`
+> 题库资产：`gongkao-xiaojiu-question-bank-v0.7.4.7z`（257,333,197 字节，SHA-256 `5f83d4ab4dba2ae6305848313e1f426adae8ccdb278fe90bb49e4812e0345ec7`）；源码包不含题库，使用 `拉取题库.cmd` 拉取。
+> 本项目长期记忆与要求全集随仓库上传在 [`docs/memory/`](docs/memory/)（含 `USER-REQUIREMENTS.md`、`MEMORY.md`、`claude-code-memory/`、`claude-code/`、`github-workbuddy/`），入口见 [`CLAUDE.md`](CLAUDE.md)。
 
 > **启动桌面应用**：双击根目录 **`启动公考小究.cmd`**（或 `gongkao-app\release\启动公考小究.cmd`）。
 > 也可直接双击 `release\win-unpacked\公考小究.exe`：应用会从 exe 所在目录逐级向上查找 `历年试卷/题库`，能读到全部 7,474 套行测源卷。
@@ -20,7 +21,7 @@
 
 > 2026-12-02 的完整变更、数据口径与「不同文件说法不一致」清单见 **[gongkao-app/docs/2026-12-02-变更与文档冲突.md](gongkao-app/docs/2026-12-02-变更与文档冲突.md)**。冲突项没有替用户做决定，已逐条列出等待确认。
 >
-> **问题追踪**：所有未解决问题统一登记在 **[问题追踪.md](问题追踪.md)**；完美解决后移入 **[已完成问题.md](已完成问题.md)**。当前无未解决问题：`verify:live` 44/44、`verify:recovery` 11/11、`verify:all-buttons` 15 页全过，安装包与 UI 验证均已通过。
+> **问题追踪**：所有未解决问题统一登记在 **[问题追踪.md](问题追踪.md)**；完美解决后移入 **[已完成问题.md](已完成问题.md)**。当前无未解决代码/测试问题：`verify:ci` 四关（typecheck 0 / lint 0 / `npm test` 679 passed / 95 passed files（3 skipped files，5 skipped tests；共 98 文件 684 用例）/ build）；v0.7.4 安装包验证 `verify:package` 13/13、`verify:packaged-main` 22/22、`verify:live:packaged` 42/44 passed（2 skipped，0 failed，`window=visible`）、`verify:ui` 42/44 passed（2 skipped，0 failed）；`verify:source`/`verify:content`/`verify:images` ALL PASS、`verify:mock-ui` 25/25、`verify:all-buttons` MOCK ALL PASS（15 页 / 1049 点击）、`verify:recovery` 12/12、`verify:highlight`/`verify:splitter` PASS；可见界面真实点击手测（打包 exe 可见窗口 + 真实鼠标/键盘 + 每步 PrintWindow 截图检查）发现并修复 3 个 bug（答题卡展开 / Enter 下一题 / 复盘解析布局），修复后已重新打包并复测；仅余 Q-6 环境说明与 Q-9 客观数据/外部限制。
 
 ## 2026-12-02 当前产品口径
 
@@ -59,7 +60,7 @@ node ../tools/fetch-question-bank.mjs
 
 脚本会：
 
-1. 从 GitHub Release 下载 `gongkao-xiaojiu-question-bank-v0.7.3.7z`；
+1. 从 GitHub Release 下载 `gongkao-xiaojiu-question-bank-v0.7.4.7z`；
 2. 校验文件大小与 SHA-256（不匹配立即终止）；
 3. 解压到 `gongkao-app/历年试卷/题库`（行测 + 申论）；
 4. 自动建立 `历年试卷/题库答案及解析` 硬链接镜像；

@@ -43,6 +43,7 @@ import {
   ensureProvenanceBackfill,
   importContentPackFromDirectory,
   importOrRecoverFromPackDirectory,
+  requestContentCancel,
   verifyContentPackDirectory
 } from '@main/services/contentPackService';
 import { probeDatabaseHealth } from '@main/services/recoveryService';
@@ -482,6 +483,53 @@ describe('内容包导入', () => {
       .get('content.pack.test-pack');
     expect(stateRow).toBeUndefined();
   });
+
+  it('P2-55 取消收尾阶段为 cancelled（不再报成 done）', async () => {
+    const ctx = getDb();
+    const packDir = path.join(tmpDir, 'cancel-stage-pack');
+    writeRegularPackFromStarter(packDir, [9, 9]);
+    let cancel = false;
+    const stages: string[] = [];
+    const result = await importContentPackFromDirectory(ctx, packDir, {
+      source: 'directory',
+      shouldCancel: () => cancel,
+      onProgress: (progress) => {
+        stages.push(progress.stage);
+        if (progress.stage === 'import' && progress.percent >= 50) cancel = true;
+      }
+    });
+    expect(result.cancelled).toBe(true);
+    expect(stages[stages.length - 1]).toBe('cancelled');
+    expect(stages).not.toContain('done');
+  });
+
+  it('P2-55 校验阶段也响应取消：不导入任何题，返回 cancelled 且上次取消不污染后续导入', async () => {
+    const ctx = getDb();
+    const packDir = path.join(tmpDir, 'cancel-verify-pack');
+    writeRegularPackFromStarter(packDir, [9, 9]);
+    const stages: ContentProgress[] = [];
+    let requested = false;
+    const result = await importContentPackFromDirectory(ctx, packDir, {
+      source: 'directory',
+      onProgress: (progress) => {
+        stages.push(progress);
+        if (progress.stage === 'verify' && progress.current === 1 && !requested) {
+          requested = true;
+          requestContentCancel();
+        }
+      }
+    });
+    expect(result.cancelled).toBe(true);
+    expect(result.imported).toBe(0);
+    expect(countQuestions(ctx)).toBe(0);
+    expect(stages[stages.length - 1]?.stage).toBe('cancelled');
+    expect(stages.some((p) => p.stage === 'error')).toBe(false);
+
+    const again = await importContentPackFromDirectory(ctx, packDir, { source: 'directory' });
+    expect(again.cancelled).toBe(false);
+    expect(again.imported).toBe(18);
+    expect(countQuestions(ctx)).toBe(18);
+  });
 });
 
 describe('数据库损坏恢复', () => {
@@ -613,5 +661,94 @@ describe('恢复完成后文件系统状态', () => {
     const names = readdirSync(tmpDir);
     expect(names.some((name) => name.startsWith('gongkao.db.corrupt-'))).toBe(true);
     expect(existsSync(dbPath)).toBe(true);
+  });
+});
+
+describe('F-11 单套试卷失败 savepoint 隔离', () => {
+  function makePaper(
+    id: string,
+    source: string,
+    questionIds: string[],
+    declaredCount: number
+  ): NonNullable<ContentPackManifest['papers']>[number] {
+    return {
+      id,
+      source,
+      year: 2026,
+      region: '国考',
+      examType: '国考',
+      variant: '测试',
+      difficulty: 3,
+      questionCount: declaredCount,
+      chapters: [{ name: '常识判断', questionCount: declaredCount }],
+      pdfFile: null,
+      questionIds
+    };
+  }
+
+  it('坏卷只回滚自己并记入 failures，好卷照常入库；修好后再导入补齐坏卷', async () => {
+    const ctx = getDb();
+    const { shards } = verifyContentPackDirectory(STARTER_DIR);
+    const all = shards.flat();
+    const [d0, d1, d2] = all;
+    if (d0 === undefined || d1 === undefined || d2 === undefined) throw new Error('starter 题目不足');
+    const ids = [d0.externalId ?? '', d1.externalId ?? '', d2.externalId ?? ''];
+    const packDir = path.join(tmpDir, 'savepoint-pack');
+    const manifest = writePack(packDir, [all], { packId: 'savepoint-pack' });
+    manifest.papers = [
+      makePaper('paper-good', '好卷', ids.slice(0, 2), 2),
+      // 卷面题量 2，但其中一个 externalId 不存在 → linked=1 != 2 → 该套卷抛错
+      makePaper('paper-bad', '坏卷', [ids[2] ?? '', 'missing-external-id'], 2)
+    ];
+    writeFileSync(path.join(packDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+
+    const result = await importContentPackFromDirectory(ctx, packDir, { source: 'directory' });
+    // 整包不抛错，题目全部入库
+    expect(result.imported).toBe(all.length);
+    expect(result.imported + result.skipped).toBe(all.length);
+    // failures 里恰好一条坏卷记录
+    const failures = result.failures ?? [];
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toContain('试卷「坏卷」导入失败');
+    // 好卷已入库且关联完整，坏卷没有留下半截行
+    const paperRows = ctx.raw
+      .prepare('SELECT id, source FROM papers ORDER BY id')
+      .all() as Array<{ id: string; source: string }>;
+    expect(paperRows).toEqual([{ id: 'paper-good', source: '好卷' }]);
+    const badLinked = ctx.raw
+      .prepare('SELECT COUNT(*) AS c FROM paper_questions WHERE paper_id = ?')
+      .get('paper-bad') as { c: number };
+    expect(badLinked.c).toBe(0);
+    const goodLinked = ctx.raw
+      .prepare('SELECT COUNT(*) AS c FROM paper_questions WHERE paper_id = ?')
+      .get('paper-good') as { c: number };
+    expect(goodLinked.c).toBe(2);
+    // 有失败时不写 pack state，下次还能重试
+    const stateRow = ctx.raw
+      .prepare('SELECT value FROM app_kv WHERE key = ?')
+      .get('content.pack.savepoint-pack') as { value: string } | undefined;
+    expect(stateRow).toBeUndefined();
+
+    // 修好坏卷后重导：题目全部跳过，坏卷补齐，仍无失败，state 写入
+    manifest.papers = [
+      makePaper('paper-good', '好卷', ids.slice(0, 2), 2),
+      makePaper('paper-bad', '坏卷', [ids[2] ?? '', ids[0] ?? ''], 2)
+    ];
+    writeFileSync(path.join(packDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+    const second = await importContentPackFromDirectory(ctx, packDir, { source: 'directory' });
+    expect(second.imported).toBe(0);
+    expect(second.skipped).toBe(all.length);
+    expect(second.failures).toEqual([]);
+    const afterRows = ctx.raw
+      .prepare('SELECT id, source FROM papers ORDER BY id')
+      .all() as Array<{ id: string; source: string }>;
+    expect(afterRows).toEqual([
+      { id: 'paper-bad', source: '坏卷' },
+      { id: 'paper-good', source: '好卷' }
+    ]);
+    const stateAfter = ctx.raw
+      .prepare('SELECT value FROM app_kv WHERE key = ?')
+      .get('content.pack.savepoint-pack') as { value: string } | undefined;
+    expect(stateAfter).toBeDefined();
   });
 });

@@ -2,24 +2,25 @@
  * tests/ipcSchemas.test.ts — IPC Zod 校验层的关键字段保留测试。
  *
  * 背景：Zod 的 object 默认会 strip 未声明字段；composeAndStart 用 intersection
- * 拼接 ComposeConfig 与 { durationSeconds, studyMode }，一旦漏声明，字段会被静默丢弃，
- * 表现为「界面选了背题 / 倒计时，但实际不生效」——正是 PITFALLS P1 那类无报错失效。
+ * 拼接 ComposeConfig 与 { durationSeconds, gradingMode }，一旦漏声明，字段会被静默丢弃，
+ * 表现为「界面选了倒计时，但实际不生效」——正是 PITFALLS P1 那类无报错失效。
+ * P2-54：已移除的背题模式 studyMode 入参不再保留（旧客户端多传会被 strip）。
  */
 import { describe, expect, it } from 'vitest';
 import { reqSchemas } from '@main/ipc/schemas';
 
 describe('IPC Zod 校验：新字段不被静默 strip', () => {
-  it('session:start 保留 studyMode', () => {
+  it('session:start 移除废弃的 studyMode 入参（旧客户端多传被 strip）', () => {
     const parsed = reqSchemas['session:start'].parse({
       mode: 'paper',
-      title: '背题测试',
+      title: '做题测试',
       questionIds: ['q1'],
       studyMode: true
     });
-    expect(parsed.studyMode).toBe(true);
+    expect('studyMode' in parsed).toBe(false);
   });
 
-  it('paper:composeAndStart 同时保留 ComposeConfig、durationSeconds 与 studyMode', () => {
+  it('paper:composeAndStart 保留 ComposeConfig 与 durationSeconds；studyMode 被 strip', () => {
     const parsed = reqSchemas['paper:composeAndStart'].parse({
       mode: 'module_balance',
       moduleCounts: { verbal: 5 },
@@ -28,7 +29,7 @@ describe('IPC Zod 校验：新字段不被静默 strip', () => {
       studyMode: true
     });
     expect(parsed.mode).toBe('module_balance');
-    expect(parsed.studyMode).toBe(true);
+    expect('studyMode' in parsed).toBe(false);
     expect(parsed.durationSeconds).toBe(600);
     if (parsed.mode === 'module_balance') {
       expect(parsed.moduleCounts['verbal']).toBe(5);
@@ -36,17 +37,19 @@ describe('IPC Zod 校验：新字段不被静默 strip', () => {
     }
   });
 
-  it('paper:startSource 保留 studyMode', () => {
+  it('paper:startSource 保留 durationSeconds；studyMode 被 strip', () => {
     const parsed = reqSchemas['paper:startSource'].parse({
       source: '2024 国考',
+      durationSeconds: 600,
       studyMode: true
     });
-    expect(parsed.studyMode).toBe(true);
+    expect(parsed.durationSeconds).toBe(600);
+    expect('studyMode' in parsed).toBe(false);
   });
 
-  it('drill:start 保留 studyMode', () => {
+  it('drill:start 只接受 id，studyMode 被 strip', () => {
     const parsed = reqSchemas['drill:start'].parse({ id: 'd1', studyMode: true });
-    expect(parsed.studyMode).toBe(true);
+    expect(parsed).toEqual({ id: 'd1' });
   });
 
   it('session:start 保留 collectionKind', () => {
@@ -68,7 +71,7 @@ describe('IPC Zod 校验：新字段不被静默 strip', () => {
     expect(parsed.filters.wrongAutoRemove).toBe(false);
   });
 
-  it('session:startByScope 保留 order 与 studyMode', () => {
+  it('session:startByScope 保留 order 与 wrongAutoRemove（studyMode 被 strip）', () => {
     const parsed = reqSchemas['session:startByScope'].parse({
       kind: 'wrong',
       order: 'recent_wrong',
@@ -76,7 +79,7 @@ describe('IPC Zod 校验：新字段不被静默 strip', () => {
       wrongAutoRemove: false
     });
     expect(parsed.order).toBe('recent_wrong');
-    expect(parsed.studyMode).toBe(true);
+    expect('studyMode' in parsed).toBe(false);
     expect(parsed.wrongAutoRemove).toBe(false);
   });
 

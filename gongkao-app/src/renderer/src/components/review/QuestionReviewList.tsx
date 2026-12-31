@@ -10,7 +10,8 @@ import { invoke } from '@renderer/lib/ipc';
 import { Search } from 'lucide-react';
 import { QuestionReviewCard } from './QuestionReviewCard';
 import type { QuestionDetailRes } from '@main/ipc/contract';
-import type { KnowledgeKind, QuestionSummary, ScopeOrder } from '@shared/types';
+import type { ExamModule, KnowledgeKind, QuestionSummary, ScopeOrder } from '@shared/types';
+import { EXAM_MODULE_LABELS, EXAM_MODULES } from '@shared/types';
 
 const PAGE_SIZE = 20;
 
@@ -44,6 +45,8 @@ export function QuestionReviewList({
   const [page, setPage] = useState(1);
   const [keyword, setKeyword] = useState('');
   const [debouncedKeyword, setDebouncedKeyword] = useState('');
+  // F-15：模块筛选（错题/收藏/笔记三页共用；透传 question:list 的 modules 与 startByScope 的 module）
+  const [moduleFilter, setModuleFilter] = useState<ExamModule | ''>('');
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,7 +73,8 @@ export function QuestionReviewList({
           knowledgeKind: kind,
           activitySinceMs: sinceMs,
           activityUntilMs: untilMs,
-          keyword: keywordFilter
+          keyword: keywordFilter,
+          ...(moduleFilter === '' ? {} : { modules: [moduleFilter] })
         };
         const filters =
           kind === 'wrong'
@@ -126,7 +130,7 @@ export function QuestionReviewList({
         }
       }
     },
-    [kind, debouncedKeyword, sinceMs, untilMs, wrongAutoRemove]
+    [kind, debouncedKeyword, sinceMs, untilMs, wrongAutoRemove, moduleFilter]
   );
 
   useEffect(() => {
@@ -141,6 +145,7 @@ export function QuestionReviewList({
     try {
       const res = await invoke('session:startByScope', {
         kind,
+        ...(moduleFilter === '' ? {} : { module: moduleFilter }),
         sinceMs,
         untilMs,
         wrongAutoRemove: kind === 'wrong' ? wrongAutoRemove : undefined,
@@ -170,6 +175,19 @@ export function QuestionReviewList({
             onChange={(e) => setKeyword(e.target.value)}
           />
         </div>
+        <select
+          className="input w-36"
+          aria-label="按模块筛选"
+          value={moduleFilter}
+          onChange={(e) => setModuleFilter(e.target.value as ExamModule | '')}
+        >
+          <option value="">全部模块</option>
+          {EXAM_MODULES.map((m) => (
+            <option key={m} value={m}>
+              {EXAM_MODULE_LABELS[m]}
+            </option>
+          ))}
+        </select>
         <span className="text-xs text-slate-400">
           {loading ? '统计中…' : `共 ${total} 道题`}
         </span>

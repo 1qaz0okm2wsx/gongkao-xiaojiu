@@ -73,6 +73,12 @@ async function fetchAllPapers(subject, label) {
     for (const paper of data.list ?? []) out.push(paper);
     if ((data.list ?? []).length === 0) break;
   }
+  // V-7：实际拿到的数量必须与 labelMeta.paperCount 对得上，少拿的卷不能静默丢失
+  if (total > 0 && out.length < total) {
+    throw new Error(
+      `枚举不完整（${label.name}）：paperCount=${total}，实际取到 ${out.length} 套（pageSize=100 可能被服务端截断）`
+    );
+  }
   return out;
 }
 

@@ -221,13 +221,17 @@ async function main() {
     page.on('pageerror', (e) => pageErrors.push(`${e.name}: ${e.message}`));
     page.setDefaultTimeout(15_000);
 
-    check('1. 应用启动并进入恢复页', true, page.url());
     await page.waitForFunction(
       () => (document.body.innerText ?? '').includes('数据库恢复'),
       null,
       { timeout: 30_000 }
     );
     const recoveryText = await page.evaluate(() => document.body.innerText);
+    check(
+      '1. 应用启动并进入恢复页',
+      page.url().startsWith('file://') && recoveryText.includes('数据库恢复'),
+      page.url()
+    );
     check(
       '2. 恢复页说明完整（隔离旧库 / 只恢复题库）',
       recoveryText.includes('数据库恢复') &&
@@ -240,11 +244,32 @@ async function main() {
 
     const restoreBtn = page.getByRole('button', { name: /从内置内容包恢复/ }).first();
     await restoreBtn.waitFor({ state: 'visible' });
-    const dialogPromise = page.waitForEvent('dialog', { timeout: 120_000 }).then(async (dialog) => {
-      const text = dialog.message();
-      await dialog.accept();
-      return text;
-    });
+    // F19-27：恢复成功提示已从阻塞式 window.alert 改为页内 role=status 行内 notice，
+    // 约 0.9s 后自动 reload。必须并行轮询 DOM 才能抓到（旧脚本等 dialog 会一直超时）。
+    const noticePromise = (async () => {
+      const deadline = Date.now() + 180_000;
+      while (Date.now() < deadline) {
+        try {
+          const text = await page.evaluate(() => document.body.innerText ?? '');
+          if (text.includes('题库恢复完成')) {
+            return text.includes('注意：内容包只包含题目')
+              ? '题库恢复完成。注意：内容包只包含题目'
+              : '题库恢复完成（缺少“只包含题目”注意事项）';
+          }
+          if (text.includes('恢复失败')) {
+            const line = text.split('\n').find((l) => l.includes('恢复失败')) ?? '恢复失败';
+            return line.trim().slice(0, 160);
+          }
+          if (text.includes('快速练习') && text.includes('专项练习')) {
+            return '已重载进入首页，但未捕获到行内恢复完成提示';
+          }
+        } catch {
+          // 重启/重载瞬间 execution context 被销毁，继续轮询
+        }
+        await delay(50);
+      }
+      return null;
+    })();
     await restoreBtn.click();
 
     // 进度可见：等待进度区出现（导入 2 万题需要数秒）
@@ -270,8 +295,14 @@ async function main() {
     }
     check('3. 恢复过程显示进度', progressSeen, progressSeen ? '已捕获进度界面' : '未捕获到进度界面');
 
-    const alertText = await dialogPromise;
-    check('4. 恢复完成并给出明确提示', alertText.includes('题库恢复'), alertText.slice(0, 80));
+    const noticeText = await noticePromise;
+    check(
+      '4. 恢复完成并给出明确提示',
+      noticeText !== null &&
+        noticeText.includes('题库恢复完成') &&
+        noticeText.includes('注意：内容包只包含题目'),
+      noticeText === null ? '等待行内恢复完成提示超时' : noticeText.slice(0, 80)
+    );
 
     await page.waitForFunction(
       () => {
@@ -376,7 +407,11 @@ async function main() {
     );
     await shot(page, join(SHOTS, 'recovery-04-cancelled.png'));
     await delay(500);
-    check('9. 取消后不出现“恢复完成”提示', unexpectedDialog === null, unexpectedDialog ?? '无弹窗');
+    check(
+      '9. 取消后不出现“恢复完成”提示',
+      unexpectedDialog === null && !cancelText.includes('题库恢复完成'),
+      unexpectedDialog ?? (cancelText.includes('题库恢复完成') ? '出现恢复完成提示' : '无弹窗且无恢复完成提示')
+    );
 
     const quarantinedAfterCancel = readdirSync(CACHE).filter((f) => f.includes('.corrupt-')).length;
     check(
@@ -424,6 +459,11 @@ async function main() {
       '11. 取消后重新检测可继续自动补齐题库',
       Number(totalAfterCancelRetry) === pack.total,
       `total=${totalAfterCancelRetry}/${pack.total}`
+    );
+    check(
+      '12. 取消场景页面无未捕获异常',
+      pageErrors.length === 0,
+      pageErrors.length === 0 ? 'pageErrors=0' : pageErrors.join(' | ')
     );
     if (pageErrors.length > 0) console.error('PAGEERRORS', pageErrors.join(' | '));
     if (log2.trim() !== '') console.error('APP LOG (cancel scenario)', log2.split('\n').slice(-10).join('\n'));

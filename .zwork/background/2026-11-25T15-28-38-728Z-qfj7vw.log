@@ -1,9 +1,0 @@
-
-公考刷题工作台.exe : 
-所在位置 行:1 字符: 249
-+ ... erify.db'); & '.\release\win-unpacked\公考刷题工作台.exe' --remote-debugging ...
-+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
-    + FullyQualifiedErrorId : NativeCommandError
- 
-DevTools listening on ws://127.0.0.1:9444/devtools/browser/38f160ca-4db8-4de6-ad01-5a6b890080fa

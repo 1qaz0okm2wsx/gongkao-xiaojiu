@@ -38,16 +38,31 @@ import { useSettingsStore } from '@renderer/stores/settingsStore';
 import { MarkdownView } from '@renderer/components/common/MarkdownView';
 import { SourceMissingNotice } from '@renderer/components/common/SourceMissingNotice';
 import { isMissingSourceAnswer, isMissingSourceExplanation } from '@renderer/lib/sourceContent';
+import { useFocusTrap } from '@renderer/lib/focusTrap';
+import {
+  AUTO_FINISH_MAX_ATTEMPTS,
+  AUTO_FINISH_RETRY_DELAY_MS,
+  countdownRemainingSeconds,
+  shouldAutoFinish,
+  withBoundedRetry
+} from '@renderer/lib/autoFinish';
 import { DraftPad } from '@renderer/components/practice/DraftPad';
 import { NoteEditorPopover } from '@renderer/components/practice/NoteEditorPopover';
 import { QuestionNoteInline } from '@renderer/components/practice/QuestionNoteInline';
-import { KV_KEY_SHOW_QUESTION_NOTES } from '@shared/constants';
+import {
+  DEFAULT_SHORTCUT_CONFIG,
+  matchShortcut,
+  parseShortcutConfig,
+  resolveOptionLetter,
+  resolveSubmitKeyAction,
+  type ShortcutConfig
+} from '@renderer/lib/shortcuts';
+import { KV_KEY_PRACTICE_SHORTCUTS, KV_KEY_SHOW_QUESTION_NOTES } from '@shared/constants';
 import {
   DIFFICULTY_LABELS,
   ERROR_REASON_TAGS,
   EXAM_MODULE_DESCRIPTIONS,
   EXAM_MODULE_LABELS,
-  MIN_COUNTDOWN_SECONDS,
   QUESTION_TYPE_LABELS
 } from '@shared/constants';
 import type {
@@ -58,13 +73,6 @@ import type {
   SessionFinishRes,
   SessionScoreResult
 } from '@shared/types';
-
-/**
- * 倒计时自动交卷的重试预算：最多 3 次尝试（含首次）、间隔 1s。
- * 收敛在 doFinish 内部而不是交给每秒 check 无限重试——见 doFinish 的注释。
- */
-const AUTO_FINISH_MAX_ATTEMPTS = 3;
-const AUTO_FINISH_RETRY_DELAY_MS = 1000;
 
 /* ============================== 计时器 ============================== */
 
@@ -102,11 +110,19 @@ function Timer(): JSX.Element {
   }
   // 暂停期间以暂停时刻为基准（计时停走）；恢复后 pausedTotalMs 已累计暂停时长
   const reference = paused && pausedAtMs !== null ? pausedAtMs : Date.now();
-  const elapsed = Math.floor((reference - session.startedAt - pausedTotalMs) / 1000);
   if (session.durationSeconds === null) {
+    const elapsed = Math.max(
+      0,
+      Math.floor((reference - session.startedAt - pausedTotalMs) / 1000)
+    );
     return <div className="font-mono text-lg font-semibold">{formatClock(elapsed)}</div>;
   }
-  const remaining = Math.max(MIN_COUNTDOWN_SECONDS, session.durationSeconds) - elapsed;
+  const remaining = countdownRemainingSeconds({
+    startedAt: session.startedAt,
+    durationSeconds: session.durationSeconds,
+    pausedTotalMs,
+    now: reference
+  });
   const overtime = remaining < 0;
   return (
     <div
@@ -191,6 +207,12 @@ function AnswerSheet({
                       key={item.id}
                       type="button"
                       title="单击跳转（双击收起答题卡）"
+                      aria-label={`第 ${item.globalIndex + 1} 题，${
+                        wrong ? '错误' : correct ? '正确' : answeredFlag ? '已答' : '未答'
+                      }${isCurrent ? '，当前题' : ''}${per?.uncertain === true ? '，不确定' : ''}${
+                        per?.favorite === true ? '，已收藏' : ''
+                      }`}
+                      aria-current={isCurrent ? 'true' : undefined}
                       onClick={() => onJump(item.globalIndex)}
                       onDoubleClick={onClose}
                       className={`${base} ${color}`}
@@ -440,9 +462,9 @@ function ExplanationPanel({
   const tags = q.tags;
 
   return (
-    <div className="shrink-0 border-t border-slate-200 dark:border-slate-700">
+    <div className="flex min-h-0 max-h-[46%] shrink-0 flex-col overflow-hidden border-t border-slate-200 dark:border-slate-700">
       {/* 信息条：正确答案 / 你的答案 / 历史正确率 / 本题用时 / 难度（对标粉笔解析信息条） */}
-      <div className="flex items-center gap-3 bg-slate-50 px-6 py-3 dark:bg-slate-800/60">
+      <div className="flex shrink-0 items-center gap-3 bg-slate-50 px-6 py-3 dark:bg-slate-800/60">
         <div className="min-w-0 flex-1">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <InfoStat
@@ -474,6 +496,7 @@ function ExplanationPanel({
                 tone="red"
               />
             )}
+          </div>
         </div>
         <button
           type="button"
@@ -483,9 +506,8 @@ function ExplanationPanel({
           {collapsed ? '展开解析' : '收起解析'}
         </button>
       </div>
-      </div>
       {!collapsed && (
-        <div className="max-h-[52vh] overflow-auto px-6 py-4">
+        <div className="min-h-0 flex-1 overflow-auto px-6 py-4">
           {missingSourceAnswer && <SourceMissingNotice kind="answer" />}
           <SectionTitle>解析</SectionTitle>
           {isMissingSourceExplanation(q.explanation) ? (
@@ -626,6 +648,8 @@ function IconAction({
     <button
       type="button"
       title={title}
+      aria-label={title}
+      aria-pressed={active}
       disabled={disabled}
       onClick={onClick}
       className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border bg-white transition-colors dark:bg-slate-800 ${
@@ -704,6 +728,7 @@ function QuestionCard({
   const toggleUncertain = useSessionStore((s) => s.toggleUncertain);
   const toggleFavorite = useSessionStore((s) => s.toggleFavorite);
   const index = useSessionStore((s) => s.index);
+  const navigate = useNavigate();
   // 背题模式已于 schema v14 移除（见 client.ts:479）；恒 false 是正确终态，勿改回读 session.studyMode。
   const studyMode = false;
 
@@ -727,7 +752,7 @@ function QuestionCard({
   return (
     <div className={inline ? 'flex flex-col' : 'flex min-h-0 flex-1 flex-col'}>
       {/* 题头：题号 + 题型标签 + 模块/难度 + 右侧图标按钮 */}
-      <div className="flex items-center gap-3 px-6 pt-5">
+      <div className="flex shrink-0 items-center gap-3 px-6 pt-5">
         <span className="shrink-0 text-[15px] leading-none text-slate-900 dark:text-slate-100">
           {positionLabel ?? `${index + 1}.`}
         </span>
@@ -799,8 +824,10 @@ function QuestionCard({
                 <li key={letter}>
                   <button
                     type="button"
+                    data-question-option={letter}
                     disabled={locked}
                     aria-disabled={locked}
+                    aria-pressed={isSelected}
                     title={studyMode ? '背题模式：直接展示答案，不记录作答' : undefined}
                     onClick={() => {
                       if (q.type === 'single_choice') {
@@ -835,7 +862,7 @@ function QuestionCard({
               q.type === 'fill_blank'
                 ? '填空（多空用 | 分隔）'
                 : q.type === 'essay'
-                  ? '申论作答（可前往申论页使用材料标注与 AI 评估）'
+                  ? '申论作答（可直接在此作答；需要材料标注 / 版本快照 / AI 评估请点下方「前往申论作答页」）'
                   : '作答区'
             }
             value={typeof selected === 'string' ? selected : ''}
@@ -843,6 +870,21 @@ function QuestionCard({
             maxLength={5000}
             onChange={(e) => setTextAnswer(e.target.value)}
           />
+        )}
+
+        {q.type === 'essay' && (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => navigate(`/essay/${q.id}`)}
+            >
+              前往申论作答页（材料标注 / 版本快照 / AI 评估）
+            </button>
+            <span className="text-xs text-slate-400">
+              当前作答已本地保存；申论页提供材料高亮、草稿版本对比与 AI 四维评估。
+            </span>
+          </div>
         )}
 
         {(q.type === 'fill_blank' || q.type === 'subjective' || q.type === 'essay') && studyMode && (
@@ -871,6 +913,7 @@ function QuestionCard({
                 type="button"
                 disabled={locked}
                 aria-disabled={locked}
+                aria-pressed={selected === opt}
                 title={studyMode ? '背题模式：直接展示答案，不记录作答' : undefined}
                 onClick={() => {
                   selectOption(opt);
@@ -1053,7 +1096,9 @@ function ResultView({
           ? '成绩（按题干声明分值折算 100 分制）'
           : scoreDetail.method === 'shenlun_fixed'
             ? '成绩（申论固定 5 题结构：10 / 中间按字数 / 35，合计 100 分）'
-            : '成绩（按模块权重折算 100 分制）';
+            : scoreDetail.method === 'mixed'
+              ? '成绩（混合计分口径，折算 100 分制）'
+              : '成绩（按模块权重折算 100 分制）';
   const accuracy = judged > 0 ? Math.round((correct / judged) * 100) : null;
 
   return (
@@ -1075,7 +1120,13 @@ function ResultView({
               )}
             </div>
             <div className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-              {score === null ? '本次没有客观判分题（主观作答不计分）' : scoreCaption}
+              {score === null
+                ? scoreDetail !== null &&
+                  scoreDetail.gradedQuestions === 0 &&
+                  scoreDetail.answeredQuestions > 0
+                  ? '已作答但尚未判分（延期判分场次交卷后统一判分）'
+                  : '本次没有客观判分题（主观作答不计分）'
+                : scoreCaption}
             </div>
             {scoreDetail?.method === 'shenlun_fixed' && (
               <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">
@@ -1085,8 +1136,12 @@ function ResultView({
             {scoreDetail !== null && (
               <div className="mt-2 space-y-1 text-xs text-slate-500 dark:text-slate-400">
                 <div>
-                  {scoreDetail.method === 'module_weights' ? '本次权重得分' : '卷面得分'}{' '}
-                  {scoreDetail.rawEarned} / {scoreDetail.rawMax} 分 · {scoreDetail.explanation}
+                  {scoreDetail.method === 'module_weights' ? '本次权重得分' : '折算卷面得分'}{' '}
+                  {scoreDetail.rawEarned} / {scoreDetail.rawMax} 分
+                  {scoreDetail.rawTotal !== scoreDetail.rawMax
+                    ? `（原始合计 ${scoreDetail.rawTotal} 分，按比例折算 100 分制）`
+                    : ''}{' '}
+                  · {scoreDetail.explanation}
                 </div>
                 {scoreDetail.subjectiveQuestions > 0 && (
                   <div>
@@ -1257,7 +1312,27 @@ function GroupQuestionView({
               type="button"
               role="tab"
               aria-selected={active}
+              tabIndex={active ? 0 : -1}
               onClick={() => void setCurrentIndex(i)}
+              onKeyDown={(e) => {
+                // Q-2 键盘导航：←/→/Home/End 在题组标签间移动并激活
+                let nextPos: number | null = null;
+                if (e.key === 'ArrowRight') nextPos = pos + 1;
+                else if (e.key === 'ArrowLeft') nextPos = pos - 1;
+                else if (e.key === 'Home') nextPos = 0;
+                else if (e.key === 'End') nextPos = groupItems.length - 1;
+                if (nextPos === null) return;
+                e.preventDefault();
+                const clamped = Math.max(0, Math.min(groupItems.length - 1, nextPos));
+                const target = groupItems[clamped];
+                if (target === undefined) return;
+                void setCurrentIndex(target.i);
+                const tabs =
+                  e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+                    '[role="tab"]'
+                  ) ?? [];
+                tabs[clamped]?.focus();
+              }}
               className={`shrink-0 rounded-t px-3 py-1.5 text-sm transition-colors ${
                 active
                   ? 'border-b-2 border-blue-600 font-medium text-blue-700 dark:border-blue-400 dark:text-blue-300'
@@ -1318,6 +1393,7 @@ function Segmented<T extends string>({
         <button
           key={opt.value}
           type="button"
+          aria-pressed={value === opt.value}
           onClick={() => onChange(opt.value)}
           className={`rounded-full px-3 py-1 text-xs transition-colors ${
             value === opt.value
@@ -1379,6 +1455,26 @@ export function PracticePage(): JSX.Element {
     };
   }, []);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
+  const confirmSubmitDialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(confirmSubmit && !studyMode, confirmSubmitDialogRef);
+  // Q-1：快捷键配置（SettingsPage 可改）与输入法组合态提示
+  const [shortcuts, setShortcuts] = useState<ShortcutConfig>(DEFAULT_SHORTCUT_CONFIG);
+  const [imeHint, setImeHint] = useState(false);
+  const imeHintTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void invoke('settings:get', { key: KV_KEY_PRACTICE_SHORTCUTS })
+      .then((res) => {
+        if (!cancelled) setShortcuts(parseShortcutConfig(res.value));
+      })
+      .catch(() => {
+        /* 读取失败使用默认快捷键 */
+      });
+    return () => {
+      cancelled = true;
+      if (imeHintTimerRef.current !== null) window.clearTimeout(imeHintTimerRef.current);
+    };
+  }, []);
   // 背题模式结束流程：防止重复调用 session:finish，并在失败时给出页内提示
   const [studyEnding, setStudyEnding] = useState(false);
   const [studyError, setStudyError] = useState<string | null>(null);
@@ -1488,11 +1584,16 @@ export function PracticePage(): JSX.Element {
     void setCurrentIndex(Math.max(st.index - 1, 0));
   }, [setCurrentIndex]);
 
-  // 键盘快捷键（提示词 4）；输入框聚焦时不拦截字母/数字；暂停时全部冻结（store 层另有硬防线）
+  // 键盘快捷键（提示词 4 + Q-1 可配置）；输入框聚焦时不拦截字母/数字；暂停时全部冻结（store 层另有硬防线）
   useEffect(() => {
+    const showImeHint = (): void => {
+      setImeHint(true);
+      if (imeHintTimerRef.current !== null) window.clearTimeout(imeHintTimerRef.current);
+      imeHintTimerRef.current = window.setTimeout(() => setImeHint(false), 1500);
+    };
     const handler = (e: KeyboardEvent): void => {
-      // 输入法组合键 / 其它组件已处理的按键不参与做题快捷键
-      if (e.isComposing || e.defaultPrevented) return;
+      // 其它组件已处理的按键不参与做题快捷键
+      if (e.defaultPrevented) return;
       const st = useSessionStore.getState();
       if (st.paused) return;
       // 结果页 / 全屏弹层打开时，全局快捷键必须完全冻结：否则交卷后按 A/B/Enter
@@ -1504,16 +1605,21 @@ export function PracticePage(): JSX.Element {
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLInputElement ||
         (target instanceof HTMLElement && target.isContentEditable);
-      const ctrlEnter = (e.ctrlKey || e.metaKey) && e.key === 'Enter';
-      // 组合键（Ctrl+A、Ctrl+方向键等）是系统/输入框操作，不能变成选题或翻题。
-      // 唯一例外是 Ctrl/Cmd+Enter（交卷）。
-      if ((e.ctrlKey || e.metaKey || e.altKey) && !ctrlEnter) return;
-      // 文本输入优先：申论/填空 textarea 里的 Enter 必须换行、方向键必须移动光标，
-      // 不能被做题快捷键（翻题/交卷）截走。
+      // Q-1：输入法组合输入中（e.isComposing）不做题快捷键，并给出可见提示（输入框内组合输入不打扰）
+      if (e.isComposing) {
+        if (!typing) showImeHint();
+        return;
+      }
+      const match = matchShortcut(e, shortcuts);
+      if (match.kind === 'ime-ignored') {
+        if (!typing) showImeHint();
+        return;
+      }
+      // 文本输入优先：申论/填空 textarea 里的按键（含 Enter / Ctrl+Enter / 方向键）必须留给输入本身
       if (typing) return;
-      if (ctrlEnter) {
+      // 交卷快捷键（默认 Ctrl/Cmd+Enter）；复盘模式直接看成绩
+      if (match.kind === 'action' && match.action === 'finish') {
         e.preventDefault();
-        // 复盘模式：会话已交卷，Ctrl+Enter 直接看成绩
         if (st.reviewMode) {
           openResult();
           return;
@@ -1521,30 +1627,65 @@ export function PracticePage(): JSX.Element {
         setConfirmSubmit(true);
         return;
       }
+      // 组合键（Ctrl+A、Ctrl+方向键等）是系统/输入框操作，不能变成选题或翻题。
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       // 按钮/链接上的 Enter 应触发按钮本身，而不是被全局处理器变成「提交本题」。
+      // 例外：鼠标点选选项后焦点仍在选项按钮上，此时按 Enter 必须遵循
+      // 「Enter 提交（已提交则下一题）」，否则会再次激活选项按钮、无法进入下一题。
       const interactive =
         target instanceof HTMLElement
           ? target.closest('button, a, [role="button"], select, summary')
           : null;
-      if (e.key === 'Enter' && interactive !== null) return;
-      if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        goPrev();
+      if (
+        e.key === 'Enter' &&
+        interactive !== null &&
+        interactive.getAttribute('data-question-option') === null
+      ) {
         return;
       }
-      if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        goNext();
-        return;
+      if (match.kind === 'action') {
+        if (match.action === 'prev') {
+          e.preventDefault();
+          goPrev();
+          return;
+        }
+        if (match.action === 'next') {
+          e.preventDefault();
+          goNext();
+          return;
+        }
+        if (match.action === 'submit') {
+          e.preventDefault();
+          const before = useSessionStore.getState();
+          const currentBefore = before.questions[before.index];
+          const perBefore =
+            currentBefore !== undefined ? before.perQuestion[currentBefore.id] : undefined;
+          // 已提交（含延期判分已选答案）再按提交键：直接下一题
+          if (resolveSubmitKeyAction(perBefore) === 'next') {
+            if (before.index < before.questions.length - 1) {
+              void before.setCurrentIndex(before.index + 1);
+            }
+            return;
+          }
+          void useSessionStore.getState().submitCurrent().then((ok) => {
+            const after = useSessionStore.getState();
+            const cq = after.questions[after.index];
+            const per = cq !== undefined ? after.perQuestion[cq.id] : undefined;
+            if (!ok && resolveSubmitKeyAction(per) === 'next' && after.index < after.questions.length - 1) {
+              void after.setCurrentIndex(after.index + 1);
+            }
+          });
+          return;
+        }
+        if (match.action === 'uncertain') {
+          void useSessionStore.getState().toggleUncertain();
+          return;
+        }
       }
-      const letter = e.key.toUpperCase();
-      if (/^[A-H]$/.test(letter) || /^[1-8]$/.test(e.key)) {
+      const mapped = resolveOptionLetter(e.key, shortcuts.optionKeys);
+      if (mapped !== null) {
         const q = useSessionStore.getState().questions[useSessionStore.getState().index];
         if (q === undefined || q.options === null) return;
-        const mapped = /^[1-8]$/.test(e.key)
-          ? (['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'][Number.parseInt(e.key, 10) - 1] ?? '')
-          : letter;
-        if (mapped === '') return;
         // 只允许题目真实存在的选项：题目只有 A-D 时按 E/5 不能凭空提交一个错答案。
         if (q.options[mapped] === undefined) return;
         if (q.type === 'single_choice') {
@@ -1559,28 +1700,20 @@ export function PracticePage(): JSX.Element {
             void useSessionStore.getState().submitCurrent();
           }
         }
-        return;
-      }
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        void useSessionStore.getState().submitCurrent().then((ok) => {
-          // 已提交时 Enter 翻下一题
-          const st = useSessionStore.getState();
-          const cq = st.questions[st.index];
-          const per = cq !== undefined ? st.perQuestion[cq.id] : undefined;
-          if (!ok && per?.submitted === true && st.index < st.questions.length - 1) {
-            void st.setCurrentIndex(st.index + 1);
-          }
-        });
-        return;
-      }
-      if (e.key === '?') {
-        void useSessionStore.getState().toggleUncertain();
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [goNext, goPrev, openResult, draftOpen, noteOpen, settingsOpen, confirmSubmit]);
+  }, [
+    goNext,
+    goPrev,
+    openResult,
+    draftOpen,
+    noteOpen,
+    settingsOpen,
+    confirmSubmit,
+    shortcuts
+  ]);
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -1616,18 +1749,17 @@ export function PracticePage(): JSX.Element {
         return;
       }
       const isAuto = opts?.auto === true;
-      const maxAttempts = isAuto ? AUTO_FINISH_MAX_ATTEMPTS : 1;
-      let res: SessionFinishRes | null = null;
-      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-        res = await finish();
-        if (res !== null) break;
-        // 最后一次失败后不再等待：重试预算已耗尽，直接进入失败收尾
-        if (attempt < maxAttempts) {
-          await new Promise<void>((resolve) => {
-            window.setTimeout(resolve, AUTO_FINISH_RETRY_DELAY_MS);
-          });
+      const { result: res } = await withBoundedRetry<SessionFinishRes>(
+        () => finish(),
+        {
+          maxAttempts: isAuto ? AUTO_FINISH_MAX_ATTEMPTS : 1,
+          delayMs: AUTO_FINISH_RETRY_DELAY_MS,
+          sleep: (ms) =>
+            new Promise<void>((resolve) => {
+              window.setTimeout(resolve, ms);
+            })
         }
-      }
+      );
       setConfirmSubmit(false);
       if (res === null) {
         // 无论自动还是手动，失败都要解锁，否则用户再也点不动交卷
@@ -1659,7 +1791,9 @@ export function PracticePage(): JSX.Element {
       message: '是否从错题本移出？选择「保留」后它仍会留在错题本，方便考前复习。',
       confirmText: '移出错题本',
       cancelText: '保留',
-      autoCloseSeconds: 20
+      // F19-22：autoCloseSeconds: 0 —— 不允许超时自动取消（超时等价于静默「保留」且本场不再询问）；
+      // 现在弹窗保持到用户明确选择「移出」或「保留」（confirmDialog 默认是 12 秒自动取消，必须显式关掉）。
+      autoCloseSeconds: 0
     }).then((remove) => {
       void invoke('wrongbook:setOverride', {
         questionId: question.id,
@@ -1683,25 +1817,18 @@ export function PracticePage(): JSX.Element {
     const check = (): void => {
       const st = useSessionStore.getState();
       const current = st.session;
-      if (
-        current === null ||
-        current.durationSeconds === null ||
-        st.paused ||
-        st.reviewMode ||
-        st.finished !== null ||
-        autoFinishRef.current
-      ) {
-        return;
-      }
-      const elapsed = Math.max(
-        0,
-        Math.floor((Date.now() - current.startedAt - st.pausedTotalMs) / 1000)
-      );
-      // 口径必须与 <Timer> 的显示完全一致（见 Timer 内 Math.max(MIN_COUNTDOWN_SECONDS, ...)）：
-      // 历史/绕过 UI 创建的会话 durationSeconds 可能 < 120，主进程只对**新建**会话强制 >=120。
-      // 若此处直接用原始 durationSeconds，界面还在显示剩余时间、后台却已交卷 → 用户「无预警交卷」。
-      const limitSeconds = Math.max(MIN_COUNTDOWN_SECONDS, current.durationSeconds);
-      if (limitSeconds - elapsed <= 0) {
+      if (current === null || current.durationSeconds === null) return;
+      const due = shouldAutoFinish({
+        startedAt: current.startedAt,
+        durationSeconds: current.durationSeconds,
+        pausedTotalMs: st.pausedTotalMs,
+        now: Date.now(),
+        paused: st.paused,
+        reviewMode: st.reviewMode,
+        hasFinished: st.finished !== null,
+        autoFinishRequested: autoFinishRef.current
+      });
+      if (due) {
         autoFinishRef.current = true;
         setAutoSubmitted(true);
         void doFinish({ auto: true });
@@ -1830,6 +1957,7 @@ export function PracticePage(): JSX.Element {
           type="button"
           className="btn-ghost"
           title={studyMode ? '结束背题并返回首页' : '返回首页'}
+          aria-label={studyMode ? '结束背题并返回首页' : '返回首页'}
           onClick={() => {
             if (studyMode) void endStudy('/home');
             else navigate('/home');
@@ -1862,12 +1990,13 @@ export function PracticePage(): JSX.Element {
             type="button"
             className="btn-ghost"
             title={paused ? '继续练习' : '暂停练习（计时停止并遮挡题目）'}
+            aria-label={paused ? '继续练习' : '暂停练习'}
             onClick={() => (paused ? resumeSession() : pauseSession())}
           >
             {paused ? <Play size={16} /> : <Pause size={16} />}
           </button>
         )}
-        <button type="button" className="btn-ghost" title="草稿纸" onClick={() => setDraftOpen(true)}>
+        <button type="button" className="btn-ghost" title="草稿纸" aria-label="打开草稿纸" onClick={() => setDraftOpen(true)}>
           <Pencil size={16} />
         </button>
         <div className="relative">
@@ -1875,6 +2004,8 @@ export function PracticePage(): JSX.Element {
             type="button"
             className={`btn-ghost ${settingsOpen ? 'bg-slate-200 dark:bg-slate-700' : ''}`}
             title="设置（字号 / 主题 / 浏览模式）"
+            aria-label="做题页设置"
+            aria-expanded={settingsOpen}
             onClick={() => setSettingsOpen((v) => !v)}
           >
             <FileText size={16} />
@@ -1933,6 +2064,7 @@ export function PracticePage(): JSX.Element {
             className="btn-primary"
             disabled={studyEnding}
             title="结束背题（不记录作答，不影响正确率与错题本）"
+            aria-label="结束背题"
             onClick={() => void endStudy('/history')}
           >
             <Send size={14} /> {studyEnding ? '结束中…' : '结束背题'}
@@ -2013,6 +2145,18 @@ export function PracticePage(): JSX.Element {
           onClose={() => setSheetOpen(false)}
           onJump={(i) => void setCurrentIndex(i)}
         />
+        {!sheetOpen && (
+          <button
+            type="button"
+            title="单击展开答题卡（双击题号收起）"
+            aria-label="展开答题卡"
+            className="flex w-9 shrink-0 flex-col items-center justify-center gap-2 border-r border-slate-200 bg-white text-xs text-slate-500 transition-colors hover:bg-slate-50 hover:text-[#4775FE] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+            onClick={() => setSheetOpen(true)}
+          >
+            <BookOpen size={14} />
+            <span className="[writing-mode:vertical-rl] tracking-[0.2em]">答题卡</span>
+          </button>
+        )}
 
         <div className="flex min-w-0 flex-1 flex-col">
           {bannerIntro !== null && (
@@ -2126,7 +2270,14 @@ export function PracticePage(): JSX.Element {
       )}
       {confirmSubmit && !studyMode && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40" onClick={() => setConfirmSubmit(false)}>
-          <div className="card w-96 p-6 text-center" onClick={(e) => e.stopPropagation()}>
+          <div
+            ref={confirmSubmitDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="确认交卷"
+            className="card w-96 p-6 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
             <h3 className="text-lg font-semibold">确认交卷？</h3>
             <p className="mt-2 text-sm text-slate-500">
               {unansweredCount > 0
@@ -2142,6 +2293,15 @@ export function PracticePage(): JSX.Element {
               </button>
             </div>
           </div>
+        </div>
+      )}
+      {imeHint && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-6 left-1/2 z-[70] -translate-x-1/2 rounded-full bg-slate-900/90 px-4 py-1.5 text-xs text-white shadow-lg dark:bg-slate-700"
+        >
+          输入法正在组合文字，做题快捷键已暂停
         </div>
       )}
       {/* 当前题状态提示（不确定标记的视觉反馈在答题卡上） */}

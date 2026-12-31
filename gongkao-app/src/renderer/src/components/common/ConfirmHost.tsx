@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { useFocusTrap } from '@renderer/lib/focusTrap';
 import {
   DEFAULT_CONFIRM_SECONDS,
   settleConfirm,
@@ -17,6 +18,8 @@ export function ConfirmHost(): JSX.Element | null {
   const [request, setRequest] = useState<ConfirmRequest | null>(null);
   const [remaining, setRemaining] = useState(0);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(request !== null, dialogRef, cancelRef);
   const options = request?.options;
   const seconds = options?.autoCloseSeconds ?? DEFAULT_CONFIRM_SECONDS;
 
@@ -82,6 +85,8 @@ export function ConfirmHost(): JSX.Element | null {
       role="presentation"
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         className="card w-full max-w-md overflow-hidden shadow-2xl"
         role="alertdialog"
         aria-modal="true"

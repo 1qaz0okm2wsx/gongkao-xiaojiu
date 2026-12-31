@@ -8,7 +8,7 @@
  * 用法：node tools/preview-ui.mjs
  */
 import http from 'node:http';
-import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +46,7 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(9123, '127.0.0.1', r));
 
+const APP_VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 const MOCK = `
 (() => {
   const rows = [
@@ -103,6 +104,7 @@ const MOCK = `
         case 'content:repoImport': return { result: { packId: 'fenbi-real-papers', version: '2026.11.30.2', imported: 0, skipped: 3491, total: 3491, cancelled: false } };
         case 'content:cancel': return { ok: true };
         case 'recovery:restoreBackup': return { restored: false, dbPath: null };
+        case 'userdata:conflictStatus': return { conflict: null, manifestCounts: { sessions: 0, answers: 0, notes: 0, flags: 0 }, dbCounts: { sessions: 0, answers: 0, notes: 0, flags: 0 }, dbRev: 0, manifestUpdatedAt: null, userDataRoot: 'C:/Users/me/AppData/Roaming/公考小究/user-data' };
         case 'session:delete': return { deleted: 1 };
         case 'session:get': {
           const study = payload && payload.id === 's-study';
@@ -130,7 +132,7 @@ const MOCK = `
         case 'session:finish': return { sessionId: 's9', totalQuestions: 2, answeredCount: 1, correctCount: 1, totalTimeSeconds: 615 };
         case 'question:history': return { attempts: 3, correct: 2, topWrong: 'C', topWrongCount: 2 };
         case 'settings:get': return { value: JSON.stringify({ fontSize: 'md', theme: 'light', viewMode: 'multi' }) };
-        case 'app:info': return { info: { version: '0.2.0', appVersion: '0.2.0', electronVersion: '33', nodeVersion: '20', sqliteVersion: '3.45', ftsAvailable: true, userDataPath: 'C:/Users/me/AppData/Roaming/公考小究' } };
+        case 'app:info': return { info: { version: '${APP_VERSION}', appVersion: '${APP_VERSION}', electronVersion: '33', nodeVersion: '20', sqliteVersion: '3.45', ftsAvailable: true, userDataPath: 'C:/Users/me/AppData/Roaming/公考小究' } };
         case 'tag:list': return { tags: [
           { id: 't1', name: '高频考点', category: 'custom' },
           { id: 't2', name: '易错', category: 'custom' },

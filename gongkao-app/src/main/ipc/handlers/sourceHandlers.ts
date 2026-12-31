@@ -11,7 +11,8 @@ import {
   getSourceLibraryOverview,
   getSourceLibraryStats,
   importSourcePapers,
-  refreshSourceIndex,
+  refreshSourceIndexAsync,
+  requestSourceImportCancel,
   setSourceRoot
 } from '@main/services/sourceLibraryService';
 
@@ -50,7 +51,13 @@ export const sourceHandlers: Partial<{
   },
 
   'source:refreshIndex': () => {
-    return refreshSourceIndex(getDb());
+    // P2-12：完整建索引读 7,474 套源 JSON，用分片让出事件循环的异步版本，避免卡死主进程
+    return refreshSourceIndexAsync(getDb());
+  },
+
+  'source:cancelImport': () => {
+    requestSourceImportCancel();
+    return { ok: true };
   },
 
   'source:importPapers': async (payload, event) => {

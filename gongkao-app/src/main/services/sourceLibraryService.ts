@@ -15,8 +15,10 @@
  */
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { isIP } from 'node:net';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import { isIP, type LookupFunction } from 'node:net';
 import path from 'node:path';
 import { eq, inArray } from 'drizzle-orm';
 import { app } from 'electron';
@@ -40,7 +42,9 @@ import { paperQuestions, papers, questions } from '@main/db/schema';
 import { listBundledPackDirs } from './contentPackService';
 import { computeDtoFingerprint } from './fingerprint';
 import { countQuestionImages } from './imageStats';
-import { executeImport } from './importer';
+import { executeImportAsync } from './importer';
+import { isLexicallyWithin, withinReal } from './pathSafety';
+import { broadSubModule } from './subModuleMap';
 import {
   buildSourcePoolSegments,
   sampleSourceSegments,
@@ -53,6 +57,9 @@ import {
 const ROOT_KEY = 'source.library.root';
 const INDEX_TIME_KEY = 'source.index.builtAt';
 const INDEX_COMPLETE_KEY = 'source.index.complete';
+
+/** 源题库科目：行测（external_id 裸数字 id）/ 申论（external_id 带 `shenlun-` 前缀）。 */
+export type SourceSubject = 'xingce' | 'shenlun';
 
 interface CatalogPaper {
   paperId: number;
@@ -107,7 +114,61 @@ function writeKv(ctx: DbContext, key: string, value: string): void {
 }
 
 function isValidSourceRoot(root: string): boolean {
-  return existsSync(path.join(root, 'catalog.json'));
+  try {
+    if (!statSync(root).isDirectory()) return false;
+    const catalog = path.join(root, 'catalog.json');
+    if (!statSync(catalog).isFile()) return false;
+    // S-8：catalog.json 若是指向目录外的符号链接，不能当作合法源根。
+    const rel = path.relative(realpathSync(root), realpathSync(catalog));
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  } catch {
+    return false;
+  }
+}
+
+/** candidate 是否位于 root 之内（词法判断，不含 root 自身）。 */
+function isPathWithinRoot(root: string, candidate: string): boolean {
+  return isLexicallyWithin(root, candidate);
+}
+
+/**
+ * S-8：读源 JSON 前的路径包含性复检 —— 词法上必须在根内，存在时再用 realpath 确认没有
+ * 通过符号链接逃出根目录，且必须是常规文件。
+ */
+function assertSourceFileWithinRoot(root: string, candidate: string): string {
+  const resolved = path.resolve(candidate);
+  if (!isPathWithinRoot(root, resolved)) throw new Error(`源文件路径越界：${candidate}`);
+  if (existsSync(resolved)) {
+    let realRoot: string;
+    let realFile: string;
+    try {
+      realRoot = realpathSync(root);
+      realFile = realpathSync(resolved);
+    } catch {
+      throw new Error(`源文件路径无法解析：${candidate}`);
+    }
+    if (!isPathWithinRoot(realRoot, realFile)) throw new Error(`源文件路径越界：${candidate}`);
+    if (!statSync(realFile).isFile()) throw new Error(`源文件不是常规文件：${candidate}`);
+  }
+  return resolved;
+}
+
+/** 解析 source_question_index.json_path（相对根）并做包含性复检。 */
+function resolveIndexedJsonPath(root: string, jsonPath: string): string {
+  if (
+    typeof jsonPath !== 'string' ||
+    jsonPath.trim() === '' ||
+    jsonPath.includes('\0') ||
+    path.isAbsolute(jsonPath)
+  ) {
+    throw new Error(`源索引 json_path 不合法：${jsonPath}`);
+  }
+  return assertSourceFileWithinRoot(root, path.resolve(root, jsonPath));
+}
+
+/** 带包含性复检的源 JSON 读取（sourceLibraryService 内所有读源 JSON 的地方统一走这里）。 */
+function readSourceBundleAt(root: string, file: string): SourceBundle {
+  return readSourceBundle(assertSourceFileWithinRoot(root, file));
 }
 
 /**
@@ -210,9 +271,19 @@ export function resolveSourceRoot(ctx: DbContext): string | null {
 
 /** 设置源题库目录；返回生效目录（路径不合法时抛中文错误） */
 export function setSourceRoot(ctx: DbContext, root: string): string {
-  const normalized = normalizeSourceRoot(path.resolve(root.trim()));
+  const raw = typeof root === 'string' ? root.trim() : '';
+  if (raw === '' || raw.includes('\0')) throw new Error('源题库目录不合法');
+  const resolved = path.resolve(raw);
+  if (resolved === path.parse(resolved).root) throw new Error('不能把磁盘根目录设为源题库目录');
+  const normalized = normalizeSourceRoot(resolved);
   if (!isValidSourceRoot(normalized)) {
-    throw new Error(`目录里没有找到 catalog.json（或 行测/catalog.json）：${path.resolve(root.trim())}`);
+    throw new Error(`目录里没有找到 catalog.json（或 行测/catalog.json）：${resolved}`);
+  }
+  // S-8：catalog 必须能解析。坏 catalog 不能写进配置并清空已有索引（此前先写 KV 再在总览时才报错）。
+  try {
+    readCatalog(normalized);
+  } catch (error) {
+    throw new Error(`catalog.json 校验失败：${error instanceof Error ? error.message : String(error)}`);
   }
   writeKv(ctx, ROOT_KEY, normalized);
   // 换源目录后旧索引必须失效，否则回源修复会把新库里的题指向旧 JSON。
@@ -322,12 +393,14 @@ interface ImportedPaperRow {
   id: string;
   source: string;
   linked: number;
+  /** 试卷行里记录的实际卷面题量（P0-4：跳过坏题后由 upsertPaper 写入有效题量） */
+  questionCount: number;
 }
 
 function importedPaperMap(ctx: DbContext): Map<string, ImportedPaperRow> {
   const rows = ctx.raw
     .prepare(
-      `SELECT p.id AS id, p.source AS source, COUNT(pq.question_id) AS linked
+      `SELECT p.id AS id, p.source AS source, p.question_count AS questionCount, COUNT(pq.question_id) AS linked
        FROM papers p LEFT JOIN paper_questions pq ON pq.paper_id = p.id
        GROUP BY p.id, p.source`
     )
@@ -341,12 +414,14 @@ function importedPaperMap(ctx: DbContext): Map<string, ImportedPaperRow> {
 }
 
 function statusOf(
-  paper: CatalogPaper,
+  _paper: CatalogPaper,
   jsonAvailable: boolean,
   imported: ImportedPaperRow | undefined
 ): SourcePaperStatus {
   if (imported !== undefined) {
-    return imported.linked >= paper.questionCount ? 'imported' : 'partial';
+    // 以入库时记录的卷面题量为准：P0-4 跳过空题干/空解析题后，有效题量会小于 catalog 原值，
+    // 若仍按 catalog 比较，这套卷会永远停留在 partial 并在每次导入时重复处理。
+    return imported.linked >= imported.questionCount ? 'imported' : 'partial';
   }
   return jsonAvailable ? 'available' : 'missing';
 }
@@ -421,7 +496,8 @@ export function getSourceLibraryOverview(ctx: DbContext): SourceLibraryOverview 
     const importedRow = imported.get(id) ?? imported.get(`source:${paper.source}`);
     const jsonAvailable = fileExists(jsonPathOf(root, paper));
     const pdfPath = pdfPathOf(root, paper);
-    const pdfAvailable = pdfPath !== null && fileExists(pdfPath);
+    // 与 resolvePaperPdf 同口径：PDF 必须是根内真实常规文件（目录链接/符号链接逃逸不算可用）
+    const pdfAvailable = pdfPath !== null && fileExists(pdfPath) && withinReal(root, pdfPath);
     const status = statusOf(paper, jsonAvailable, importedRow);
     const group = groups.get(paper.group) ?? { group: paper.group, total: 0, imported: 0 };
     group.total += 1;
@@ -564,12 +640,24 @@ function normalizeImageSrc(src: string): string {
   return url;
 }
 
-function sniffMime(bytes: Buffer, contentType: string, url: string): string {
+/**
+ * 按真实字节（magic）识别图片 MIME；contentType 只在字节无法识别时兜底。
+ * 真实源站存在 `.bmp` 图片返回 `Content-Type: image/jpeg` 但响应体是 BMP 字节的情况，
+ * 若只信 contentType 会把 BMP 标成 image/jpeg 写进 data URI，浏览器按 JPEG 解码失败。
+ */
+export function sniffImageMime(bytes: Buffer, contentType: string, url: string): string {
   if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
   if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
   if (bytes.length >= 12 && bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
   if (bytes.length >= 6 && (bytes.subarray(0, 6).toString() === 'GIF89a' || bytes.subarray(0, 6).toString() === 'GIF87a')) return 'image/gif';
-  if (/^image\/(?:png|jpeg|webp|gif)/i.test(contentType)) return contentType.split(';')[0] ?? 'image/png';
+  if (bytes.length >= 18 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    // 'BM' 魔数 + 合法 DIB 头长度（BITMAPCOREHEADER / INFOHEADER / V2~V5）
+    const dibSize = bytes.readUInt32LE(14);
+    if (dibSize === 12 || dibSize === 40 || dibSize === 52 || dibSize === 56 || dibSize === 64 || dibSize === 108 || dibSize === 124) {
+      return 'image/bmp';
+    }
+  }
+  if (/^image\/(?:png|jpeg|webp|gif|bmp)/i.test(contentType)) return contentType.split(';')[0] ?? 'image/png';
   throw new Error(`无法识别图片类型：${url}`);
 }
 
@@ -599,16 +687,69 @@ function isPrivateIpv4(address: string): boolean {
   );
 }
 
+/** 将 IPv6 文本解析为 8 个 16 位段；非法返回 null。支持 :: 压缩、末尾点分 IPv4、zone id。 */
+function parseIpv6Groups(address: string): number[] | null {
+  let value = stripIpv6Brackets(address.trim()).toLowerCase();
+  const zone = value.indexOf('%');
+  if (zone >= 0) value = value.slice(0, zone);
+  const lastColon = value.lastIndexOf(':');
+  if (lastColon >= 0 && value.slice(lastColon + 1).includes('.')) {
+    const parts = value.slice(lastColon + 1).split('.');
+    if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p))) return null;
+    const octets = parts.map((p) => Number(p));
+    if (octets.some((n) => n < 0 || n > 255)) return null;
+    const hi = ((octets[0] ?? 0) << 8) | (octets[1] ?? 0);
+    const lo = ((octets[2] ?? 0) << 8) | (octets[3] ?? 0);
+    value = `${value.slice(0, lastColon + 1)}${hi.toString(16)}:${lo.toString(16)}`;
+  }
+  const halves = value.split('::');
+  if (halves.length > 2) return null;
+  const parsePart = (part: string): number[] | null => {
+    if (part === '') return [];
+    const out: number[] = [];
+    for (const g of part.split(':')) {
+      if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+      out.push(Number.parseInt(g, 16));
+    }
+    return out;
+  };
+  if (halves.length === 1) {
+    const groups = parsePart(halves[0] ?? '');
+    return groups !== null && groups.length === 8 ? groups : null;
+  }
+  const left = parsePart(halves[0] ?? '');
+  const right = parsePart(halves[1] ?? '');
+  if (left === null || right === null) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+  return [...left, ...Array<number>(missing).fill(0), ...right];
+}
+
+function groupsToIpv4(hi: number, lo: number): string {
+  return `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+}
+
 function isPrivateIpv6(address: string): boolean {
-  const value = stripIpv6Brackets(address).toLowerCase();
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(value);
-  if (mapped !== null) return isPrivateIpv4(mapped[1] ?? '');
-  if (value === '::' || value === '::1') return true;
-  const first = value.split(':')[0] ?? '';
-  if (first.startsWith('fc') || first.startsWith('fd')) return true;
-  // fe80::/10：fe80 - febf
-  if (/^fe[89ab]/.test(first)) return true;
-  if (first.startsWith('ff')) return true;
+  const groups = parseIpv6Groups(address);
+  if (groups === null) return false;
+  const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = groups;
+  // :: 与 ::1（含 0:0:0:0:0:0:0:0 / …:1 全展开写法）
+  if ((g0 | g1 | g2 | g3 | g4 | g5 | g6 | g7) === 0) return true;
+  if ((g0 | g1 | g2 | g3 | g4 | g5 | g6) === 0 && g7 === 1) return true;
+  // S-4：::ffff:0:0/96（IPv4-mapped，含 ::ffff:7f00:1 这类十六进制写法；URL 解析会把
+  // [::ffff:127.0.0.1] 归一化成 [::ffff:7f00:1]）与 ::/96（IPv4-compatible，如 ::7f00:1）
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0xffff || g5 === 0)) {
+    if (isPrivateIpv4(groupsToIpv4(g6, g7))) return true;
+  }
+  // 64:ff9b::/96 NAT64：内嵌 IPv4 在 g6/g7
+  if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+    if (isPrivateIpv4(groupsToIpv4(g6, g7))) return true;
+  }
+  // 2002::/16 6to4：内嵌 IPv4 在 g1/g2
+  if (g0 === 0x2002 && isPrivateIpv4(groupsToIpv4(g1, g2))) return true;
+  if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+  if ((g0 & 0xffc0) === 0xfe80) return true; // fe80::/10 链路本地
+  if ((g0 & 0xff00) === 0xff00) return true; // ff00::/8 组播
   return false;
 }
 
@@ -621,7 +762,44 @@ export function isPrivateNetworkAddress(address: string): boolean {
   return false;
 }
 
-async function assertSafeImageUrl(url: string): Promise<URL> {
+/** 已通过内网校验的解析地址（用于把 DNS 解析结果固定到实际连接，防 rebinding TOCTOU）。 */
+export interface ResolvedImageAddress {
+  address: string;
+  family: 4 | 6;
+}
+
+export type ImageHostResolver = (host: string, url: string) => Promise<ResolvedImageAddress[]>;
+
+/** 默认解析器：DNS 解析 + 内网判断（生产路径唯一校验点；测试可注入 resolveHost 绕过）。 */
+export async function resolvePublicImageHost(
+  host: string,
+  url: string
+): Promise<ResolvedImageAddress[]> {
+  let resolved: Array<{ address: string; family: number }>;
+  try {
+    resolved = await lookup(host, { all: true, verbatim: true });
+  } catch (error) {
+    throw new Error(
+      `图片域名解析失败：${url}（${error instanceof Error ? error.message : String(error)}）`
+    );
+  }
+  if (resolved.length === 0) throw new Error(`图片域名没有可用地址：${url}`);
+  if (resolved.some((item) => isPrivateNetworkAddress(item.address))) {
+    throw new Error(`图片域名解析到本机/内网，已拒绝：${url}`);
+  }
+  return resolved.map((item) => ({ address: item.address, family: item.family === 6 ? 6 : 4 }));
+}
+
+export interface SafeImageTarget {
+  url: URL;
+  /** 字面量 IP 为 null（Node 不调用 lookup，直接连字面量）；域名时为已校验地址集合。 */
+  addresses: ResolvedImageAddress[] | null;
+}
+
+async function assertSafeImageUrl(
+  url: string,
+  resolveHost: ImageHostResolver = resolvePublicImageHost
+): Promise<SafeImageTarget> {
   const parsed = new URL(url);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`图片地址协议不允许：${url}`);
@@ -634,7 +812,7 @@ async function assertSafeImageUrl(url: string): Promise<URL> {
     if (isPrivateNetworkAddress(host)) {
       throw new Error(`图片地址指向本机/内网，已拒绝：${url}`);
     }
-    return parsed;
+    return { url: parsed, addresses: null };
   }
   if (
     host === 'localhost' ||
@@ -644,50 +822,109 @@ async function assertSafeImageUrl(url: string): Promise<URL> {
   ) {
     throw new Error(`图片地址指向本机/内网，已拒绝：${url}`);
   }
-  let resolved: Array<{ address: string }>;
-  try {
-    resolved = await lookup(host, { all: true, verbatim: true });
-  } catch (error) {
-    throw new Error(
-      `图片域名解析失败：${url}（${error instanceof Error ? error.message : String(error)}）`
-    );
-  }
-  if (resolved.length === 0) throw new Error(`图片域名没有可用地址：${url}`);
-  if (resolved.some((item) => isPrivateNetworkAddress(item.address))) {
-    throw new Error(`图片域名解析到本机/内网，已拒绝：${url}`);
-  }
-  return parsed;
+  const addresses = await resolveHost(host, url);
+  if (addresses.length === 0) throw new Error(`图片域名没有可用地址：${url}`);
+  return { url: parsed, addresses };
 }
 
-async function readBodyWithLimit(
-  response: Response,
-  controller: AbortController
-): Promise<Buffer> {
-  const reader = response.body?.getReader();
-  if (reader === undefined) {
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length === 0) throw new Error('响应为空');
-    if (bytes.length > MAX_IMAGE_BYTES) {
-      throw new Error(`图片超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB 上限`);
+/**
+ * 把已校验地址固定到本次连接：lookup 只回放这个集合，绝不重新解析。
+ * 这样 `assertSafeImageUrl` 的 DNS 校验与实际 TCP 连接使用同一组地址，消除 DNS rebinding TOCTOU。
+ */
+export function createPinnedLookup(addresses: readonly ResolvedImageAddress[]): LookupFunction {
+  const pinned = addresses.map((item) => ({ address: item.address, family: item.family }));
+  return ((
+    hostname: string,
+    options: unknown,
+    callback?: (err: NodeJS.ErrnoException | null, address?: unknown, family?: number) => void
+  ): void => {
+    let opts: { all?: boolean; family?: number | string } = {};
+    let cb = callback;
+    if (typeof options === 'function') {
+      cb = options as typeof cb;
+    } else if (typeof options === 'number' || typeof options === 'string') {
+      opts = { family: Number(options) };
+    } else if (options !== null && typeof options === 'object') {
+      opts = options as { all?: boolean; family?: number | string };
     }
-    return bytes;
+    if (cb === undefined) return;
+    const family = Number(opts.family);
+    const candidates =
+      family === 4 || family === 6 ? pinned.filter((item) => item.family === family) : pinned;
+    if (candidates.length === 0) {
+      const error = new Error(`图片域名没有可用的已校验地址：${hostname}`) as NodeJS.ErrnoException;
+      error.code = 'ENOTFOUND';
+      cb(error);
+      return;
+    }
+    if (opts.all === true) {
+      cb(null, candidates.map((item) => ({ ...item })));
+    } else {
+      const first = candidates[0] as ResolvedImageAddress;
+      cb(null, first.address, first.family);
+    }
+  }) as unknown as LookupFunction;
+}
+
+function requestImage(
+  url: URL,
+  addresses: readonly ResolvedImageAddress[] | null,
+  signal: AbortSignal
+): Promise<http.IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const options: http.RequestOptions = {
+      method: 'GET',
+      agent: false, // 不复用 globalAgent 的 socket，保持「每请求独立连接 + 固定地址」语义
+      signal,
+      headers: {
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36',
+        referer: 'https://www.fenbi.com/',
+        // node:http 不像 fetch 那样自动解压：要求不压缩，否则 content-length/8MB 判断会被压缩体误导
+        'accept-encoding': 'identity',
+        accept: 'image/*,*/*;q=0.8'
+      }
+    };
+    if (addresses !== null && addresses.length > 0) {
+      options.lookup = createPinnedLookup(addresses);
+    }
+    const onResponse = (res: http.IncomingMessage): void => resolve(res);
+    const req =
+      url.protocol === 'https:'
+        ? https.request(url, options, onResponse) // 不设 servername：证书仍按 URL 主机名校验
+        : http.request(url, options, onResponse);
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+function imageTooLargeError(): Error & { noRetry: true } {
+  const error = new Error(
+    `图片超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB 上限`
+  ) as Error & { noRetry: true };
+  error.noRetry = true;
+  return error;
+}
+
+async function readBodyWithLimit(res: http.IncomingMessage): Promise<Buffer> {
+  const declared = Number.parseInt(String(res.headers['content-length'] ?? ''), 10);
+  if (Number.isFinite(declared) && declared > MAX_IMAGE_BYTES) {
+    res.destroy();
+    throw imageTooLargeError();
   }
   const chunks: Buffer[] = [];
   let total = 0;
   try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value === undefined) continue;
-      total += value.byteLength;
+    for await (const chunk of res as AsyncIterable<Buffer>) {
+      total += chunk.length;
       if (total > MAX_IMAGE_BYTES) {
-        controller.abort();
-        throw new Error(`图片超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB 上限`);
+        res.destroy();
+        throw imageTooLargeError();
       }
-      chunks.push(Buffer.from(value));
+      chunks.push(chunk);
     }
-  } finally {
-    reader.releaseLock();
+  } catch (error) {
+    res.destroy();
+    throw error;
   }
   if (total === 0) throw new Error('响应为空');
   return Buffer.concat(chunks);
@@ -695,51 +932,55 @@ async function readBodyWithLimit(
 
 const MAX_IMAGE_REDIRECTS = 5;
 
-async function downloadImage(
+export async function downloadImage(
   url: string,
   attempt = 1,
-  timeoutMs: number = SOURCE_IMAGE_TIMEOUT_MS
+  timeoutMs: number = SOURCE_IMAGE_TIMEOUT_MS,
+  resolveHost: ImageHostResolver = resolvePublicImageHost
 ): Promise<{ bytes: Buffer; contentType: string }> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   try {
     let current = url;
     for (let hop = 0; hop <= MAX_IMAGE_REDIRECTS; hop += 1) {
-      const safeUrl = await assertSafeImageUrl(current);
-      const res = await fetch(safeUrl.toString(), {
-        headers: {
-          'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36',
-          referer: 'https://www.fenbi.com/'
-        },
-        redirect: 'manual',
-        signal: controller.signal
-      });
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get('location');
-        if (location === null || location.trim() === '') {
+      const safe = await assertSafeImageUrl(current, resolveHost);
+      const res = await requestImage(safe.url, safe.addresses, controller.signal);
+      const status = res.statusCode ?? 0;
+      if (status >= 300 && status < 400) {
+        const rawLocation = res.headers.location;
+        const location = Array.isArray(rawLocation) ? rawLocation[0] : rawLocation;
+        res.destroy();
+        if (location === undefined || location.trim() === '') {
           throw new Error(`图片重定向缺少 Location：${current}`);
         }
-        current = new URL(location, safeUrl).toString();
+        current = new URL(location, safe.url).toString();
         continue;
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const declaredLength = Number.parseInt(res.headers.get('content-length') ?? '0', 10);
-      if (Number.isFinite(declaredLength) && declaredLength > MAX_IMAGE_BYTES) {
-        throw new Error(`图片超过 ${Math.round(MAX_IMAGE_BYTES / 1024 / 1024)}MB 上限`);
+      if (status < 200 || status >= 300) {
+        res.destroy();
+        throw new Error(`HTTP ${status}`);
       }
-      const bytes = await readBodyWithLimit(res, controller);
-      return { bytes, contentType: res.headers.get('content-type') ?? '' };
+      const rawType = res.headers['content-type'];
+      const contentType = Array.isArray(rawType) ? rawType.join(', ') : (rawType ?? '');
+      const bytes = await readBodyWithLimit(res);
+      return { bytes, contentType };
     }
     throw new Error(`图片重定向次数超过 ${MAX_IMAGE_REDIRECTS} 次：${url}`);
   } catch (error) {
-    if (controller.signal.aborted) {
+    if (timedOut) {
       throw new Error(`图片下载超时（${Math.round(timeoutMs / 1000)} 秒）：${url}`);
     }
-    if (attempt < 3) {
+    const message = error instanceof Error ? error.message : String(error);
+    const noRetry = (error as { noRetry?: boolean }).noRetry === true;
+    if (!noRetry && attempt < 3) {
       await new Promise((r) => setTimeout(r, 300 * attempt));
-      return downloadImage(url, attempt + 1, timeoutMs);
+      return downloadImage(url, attempt + 1, timeoutMs, resolveHost);
     }
-    throw new Error(`图片下载失败 ${url}：${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`图片下载失败 ${url}：${message}`);
   } finally {
     clearTimeout(timer);
   }
@@ -767,6 +1008,34 @@ interface CachedAssetEntry extends AssetEntry {
   dir: string;
 }
 
+/** S-9：资产索引里的 entry.file 只能是资产目录下的单段文件名（不允许路径分隔符 / .. / 盘符）。 */
+export function isSafeAssetFileName(file: unknown): file is string {
+  if (typeof file !== 'string') return false;
+  if (file.length === 0 || file.length > 255) return false;
+  if (file.includes('\0') || file.includes('/') || file.includes('\\') || file.includes(':')) return false;
+  if (file === '.' || file === '..') return false;
+  if (path.isAbsolute(file) || path.basename(file) !== file) return false;
+  return true;
+}
+
+/** 校验 entry.file 并返回资产目录内的绝对路径；不合法或符号链接逃逸返回 null。 */
+export function resolveAssetFile(dir: string, file: unknown): string | null {
+  if (!isSafeAssetFileName(file)) return null;
+  const base = path.resolve(dir);
+  const resolved = path.resolve(base, file);
+  const rel = path.relative(base, resolved);
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  if (existsSync(resolved)) {
+    try {
+      if (!isPathWithinRoot(realpathSync(base), realpathSync(resolved))) return null;
+      if (!statSync(realpathSync(resolved)).isFile()) return null;
+    } catch {
+      return null;
+    }
+  }
+  return resolved;
+}
+
 /** 图片缓存：新图写 userData/source-assets；旧 .build/assets 只读复用，绝不回写源目录 */
 class AssetStore {
   private readonly dir: string;
@@ -780,20 +1049,40 @@ class AssetStore {
     this.indexPath = path.join(this.dir, 'index.json');
     this.byUrl = new Map();
 
+    // P2-10：只读兼容旧缓存，包括 build 脚本 tools/fenbi-shenlun-import.mjs 写的 .build/shenlun-assets
     const legacyDirs = [
       path.join(root, '.build', 'assets'),
-      path.join(path.dirname(root), '.build', 'assets')
+      path.join(path.dirname(root), '.build', 'assets'),
+      path.join(root, '.build', 'shenlun-assets'),
+      path.join(path.dirname(root), '.build', 'shenlun-assets')
     ].filter((value, index, all) => all.indexOf(value) === index);
 
     const loadIndex = (dir: string, writable: boolean): void => {
       const indexPath = path.join(dir, 'index.json');
       if (!existsSync(indexPath)) return;
       try {
-        const list = JSON.parse(readFileSync(indexPath, 'utf8')) as AssetEntry[];
-        for (const entry of list) {
+        const parsed: unknown = JSON.parse(readFileSync(indexPath, 'utf8'));
+        if (!Array.isArray(parsed)) return;
+        for (const raw of parsed) {
+          if (typeof raw !== 'object' || raw === null) continue;
+          const entry = raw as Partial<AssetEntry>;
+          if (typeof entry.url !== 'string' || entry.url === '') continue;
           if (this.byUrl.has(entry.url)) continue;
-          if (!existsSync(path.join(dir, entry.file))) continue;
-          this.byUrl.set(entry.url, { ...entry, dir: writable ? this.dir : dir });
+          // S-9：index.json 是外部可改写的文件 —— 逐条校验 entry.file 必须是资产目录内的
+          // 单段文件名，绝不让 `../../secret` / 绝对路径 / 符号链接 把任意本地文件读进来内嵌。
+          // P2-13：构造期不再逐条 existsSync（实测索引 6 万+ 条会拖慢每次导入）；
+          // 文件是否存在改为按需检查：ensure() 发现缺失会重新下载，dataUri() 读不到会明确报「未缓存」。
+          const filePath = resolveAssetFile(dir, entry.file);
+          if (filePath === null) continue;
+          const file = entry.file as string;
+          this.byUrl.set(entry.url, {
+            url: entry.url,
+            file,
+            type: typeof entry.type === 'string' && entry.type !== '' ? entry.type : 'image/png',
+            size: typeof entry.size === 'number' ? entry.size : 0,
+            sha256: typeof entry.sha256 === 'string' ? entry.sha256 : '',
+            dir: writable ? this.dir : dir
+          });
         }
       } catch {
         // 坏索引不阻断导入：后续按 URL 重新下载
@@ -819,7 +1108,8 @@ class AssetStore {
     const todo = [...new Set(urls)].filter((url) => {
       const entry = this.byUrl.get(url);
       if (entry === undefined) return true;
-      if (!existsSync(path.join(entry.dir, entry.file))) {
+      const filePath = resolveAssetFile(entry.dir, entry.file);
+      if (filePath === null || !existsSync(filePath)) {
         this.byUrl.delete(url);
         return true;
       }
@@ -833,7 +1123,7 @@ class AssetStore {
         const url = todo[index];
         if (url === undefined) return;
         const { bytes, contentType } = await downloadImage(url, 1, this.timeoutMs);
-        const type = sniffMime(bytes, contentType, url);
+        const type = sniffImageMime(bytes, contentType, url);
         const sha256 = createHash('sha256').update(bytes).digest('hex');
         const ext = type === 'image/jpeg' ? 'jpg' : type.split('/')[1] ?? 'png';
         const file = `${sha256.slice(0, 32)}.${ext}`;
@@ -849,8 +1139,14 @@ class AssetStore {
   dataUri(url: string): string {
     const entry = this.byUrl.get(url);
     if (entry === undefined) throw new Error(`图片未缓存：${url}`);
-    const bytes = readFileSync(path.join(entry.dir, entry.file));
-    return `data:${entry.type};base64,${bytes.toString('base64')}`;
+    const filePath = resolveAssetFile(entry.dir, entry.file);
+    if (filePath === null) throw new Error(`图片缓存路径不合法：${url}`);
+    // P2-13：文件是否存在延迟到这里判断（构造期不做 O(n) 逐条 existsSync）
+    if (!existsSync(filePath)) throw new Error(`图片未缓存：${url}`);
+    const bytes = readFileSync(filePath);
+    // 旧缓存索引可能把 BMP 记成 image/jpeg；读文件时按字节重新识别，避免继续产出解不出的 data URI。
+    const type = sniffImageMime(bytes, entry.type, entry.url);
+    return `data:${type};base64,${bytes.toString('base64')}`;
   }
 }
 
@@ -871,9 +1167,23 @@ function collectImageUrls(html: string, out: Set<string>): void {
   }
 }
 
-function htmlToMarkdown(html: string, assets: AssetStore): string {
+/**
+ * P2-14：keypoint 名为空/全空白/非字符串时回退章节名，否则用 trim 后的考点名。
+ * buildPaperDtos 与 buildSingleDto 两条构造路径共用同一实现。
+ */
+export function resolveSubModuleName(keypointName: unknown, chapterName: string): string {
+  return typeof keypointName === 'string' && keypointName.trim() !== ''
+    ? keypointName.trim()
+    : chapterName;
+}
+
+/** P2-62：剥离 <script>/<style>/注释 与标签，图片转 data URI（纯函数，assets 可注入便于单测）。 */
+export function htmlToMarkdown(html: string, assets: { dataUri(url: string): string }): string {
   if (typeof html !== 'string' || html.trim() === '') return '';
   let text = html;
+  // P2-62：<script>/<style> 标签被无差别剥标签后会把脚本文本当正文保留，整块连内容一起删掉
+  text = text.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  text = text.replace(/<!--[\s\S]*?-->/g, '');
   text = text.replace(/<img\b[^>]*>/gi, (tag) => {
     const match = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
     const raw = match?.[1] ?? match?.[2];
@@ -923,10 +1233,12 @@ function moduleForChapter(name: string): QuestionImportDto['module'] {
   return 'common_knowledge';
 }
 
-function normalizeDifficulty(raw: unknown): number {
+export function normalizeDifficulty(raw: unknown): number {
   const value = Number(raw);
   if (!Number.isFinite(value) || value <= 0) return 3;
-  return Math.min(5, Math.max(1, Math.ceil((value * 5) / 8)));
+  // P2-8：源 catalog 难度是 0-10 量纲（2,192/7,474 套 > 5）；旧 ceil(v*5/8) 把 6/7/8 全压成 5。
+  // 改为线性铺满 1-5（1→1、2→2、3→2、4~6→3、7→8→4、9~10→5），保留区分度。
+  return Math.min(5, Math.max(1, Math.round(1 + (value * 4) / 10)));
 }
 
 function chapterForIndex(paper: CatalogPaper, index: number): PaperChapter {
@@ -1025,6 +1337,41 @@ function readSourceBundle(file: string): SourceBundle {
 interface PaperBuildResult {
   dtos: QuestionImportDto[];
   warnings: string[];
+  /** P0-4：空题干/空解析被跳过的题目（不连累整卷） */
+  skipped: Array<{ externalId: string; reason: string }>;
+  /** 跳过坏题后的有效试卷（题量/章节/题号与实际入库一致；无跳过时与原卷相同） */
+  paper: CatalogPaper;
+}
+
+/**
+ * P0-4：按被跳过的原始题位（paper.questionIds 下标）收缩试卷元数据。
+ * 章节题量同步减 1 并丢弃空章节，保证 Σchapters.questionCount === questionCount === paper_questions 行数，
+ * 卷面题位（paperPosition）与章节分值分摊保持一致。
+ */
+function paperAfterSkipping(paper: CatalogPaper, skippedIndexes: ReadonlySet<number>): CatalogPaper {
+  if (skippedIndexes.size === 0) return paper;
+  const chapters = paper.chapters.map((chapter) => ({ ...chapter }));
+  for (const index of skippedIndexes) {
+    let cursor = 0;
+    let target = chapters.length - 1;
+    for (let i = 0; i < chapters.length; i += 1) {
+      const count = chapters[i]?.questionCount ?? 0;
+      if (index < cursor + count) {
+        target = i;
+        break;
+      }
+      cursor += count;
+    }
+    const chapter = chapters[target];
+    if (chapter !== undefined && chapter.questionCount > 0) chapter.questionCount -= 1;
+  }
+  const questionIds = paper.questionIds.filter((_, index) => !skippedIndexes.has(index));
+  return {
+    ...paper,
+    questionCount: questionIds.length,
+    questionIds,
+    chapters: chapters.filter((chapter) => chapter.questionCount > 0)
+  };
 }
 
 async function buildPaperDtos(
@@ -1035,7 +1382,7 @@ async function buildPaperDtos(
 ): Promise<PaperBuildResult> {
   const file = jsonPathOf(root, paper);
   if (!existsSync(file)) throw new Error(`源 JSON 不存在：${file}`);
-  const bundle = readSourceBundle(file);
+  const bundle = readSourceBundleAt(root, file);
   const solutions = bundle.solutions.solutions;
   if (solutions.length !== paper.questionCount) {
     throw new Error(`源题量不符：catalog=${paper.questionCount}，JSON=${solutions.length}`);
@@ -1065,6 +1412,8 @@ async function buildPaperDtos(
   const warnings: string[] = [];
   const dtos: QuestionImportDto[] = [];
   const seen = new Set<string>();
+  const skipped: Array<{ externalId: string; reason: string }> = [];
+  const skippedIndexes = new Set<number>();
   for (let index = 0; index < paper.questionIds.length; index += 1) {
     const externalId = String(paper.questionIds[index]);
     if (onlyExternalIds !== undefined && !onlyExternalIds.has(externalId)) continue;
@@ -1077,8 +1426,7 @@ async function buildPaperDtos(
     if (CHAPTER_MODULE[chapter.name] === undefined) {
       warnings.push(`章节「${chapter.name}」未在标准模块表中，按常识判断归类`);
     }
-    const kp = keypoints[index]?.[0]?.name;
-    const subModule = typeof kp === 'string' && kp.trim() !== '' ? kp.trim() : chapter.name;
+    const subModule = resolveSubModuleName(keypoints[index]?.[0]?.name, chapter.name);
     const type = questionTypeFor(Number(question.type));
     const sourceType = Number(question.type);
     const options: Record<string, string> | undefined =
@@ -1094,8 +1442,20 @@ async function buildPaperDtos(
       }
     }
     const stem = htmlToMarkdown(question.content, assets);
-    if (stem === '') throw new Error(`题目 ${externalId} 题干为空`);
-    if (explanation === '') throw new Error(`题目 ${externalId} 解析为空`);
+    // P0-4：空题干/空解析不再中止整卷 —— 跳过该题并记警告，卷面题量/章节题量同步收缩，
+    // 保证 upsertPaper 的 linked === questionCount 与 score 章节分摊一致。
+    if (stem === '') {
+      skipped.push({ externalId, reason: '题干为空' });
+      skippedIndexes.add(index);
+      warnings.push(`题目 ${externalId} 题干为空，已跳过`);
+      continue;
+    }
+    if (explanation === '') {
+      skipped.push({ externalId, reason: '解析为空' });
+      skippedIndexes.add(index);
+      warnings.push(`题目 ${externalId} 解析为空，已跳过`);
+      continue;
+    }
     const correctAnswer = answerFor(question);
     const imageCount = countQuestionImages({
       stem,
@@ -1124,10 +1484,11 @@ async function buildPaperDtos(
       imageCount
     });
   }
-  if (onlyExternalIds === undefined && dtos.length !== paper.questionCount) {
-    throw new Error(`转换后题量 ${dtos.length} != 卷面题量 ${paper.questionCount}`);
+  const effectivePaper = paperAfterSkipping(paper, skippedIndexes);
+  if (onlyExternalIds === undefined && dtos.length !== effectivePaper.questionCount) {
+    throw new Error(`转换后题量 ${dtos.length} != 卷面题量 ${effectivePaper.questionCount}`);
   }
-  return { dtos, warnings };
+  return { dtos, warnings, skipped, paper: effectivePaper };
 }
 
 function buildOptions(question: SourceQuestion, assets: AssetStore): Record<string, string> {
@@ -1168,6 +1529,17 @@ function buildMaterial(
 }
 
 /* ============================== 导入源卷 ============================== */
+
+/** P2-19：源卷导入取消标志（source:cancelImport 置位；每套卷边界检查） */
+let sourceImportCancelRequested = false;
+
+export function requestSourceImportCancel(): void {
+  sourceImportCancelRequested = true;
+}
+
+export function isSourceImportCancelRequested(): boolean {
+  return sourceImportCancelRequested;
+}
 
 function validateDto(dto: QuestionImportDto): string | null {
   if (dto.stem.trim() === '') return '题干为空';
@@ -1241,7 +1613,7 @@ function upsertPaper(
   const absolutePdf = pdfPathOf(root, paper);
   const relativePdf =
     absolutePdf !== null &&
-    existsSync(absolutePdf) &&
+    withinReal(root, absolutePdf) &&
     !path.isAbsolute(paper.pdfFile ?? '')
       ? path.relative(root, absolutePdf).replace(/\\/g, '/')
       : null;
@@ -1330,20 +1702,38 @@ async function importOnePaper(
   paper: CatalogPaper,
   assets: AssetStore,
   onQuestionProgress?: (processedInPaper: number) => void
-): Promise<{ imported: number; skipped: number }> {
+): Promise<{
+  imported: number;
+  skipped: number;
+  dropped: number;
+  droppedDetails: Array<{ externalId: string; reason: string }>;
+}> {
   const imported = importedPaperMap(ctx);
   const existing =
     imported.get(sourcePaperDbId(paper.paperId)) ?? imported.get(`source:${paper.source}`);
-  if (existing !== undefined && existing.linked >= paper.questionCount) {
+  // 以入库时记录的有效题量判断是否已导入完整（P0-4 跳过坏题后 stored 题量 < catalog 原值）
+  if (existing !== undefined && existing.linked >= existing.questionCount) {
     onQuestionProgress?.(paper.questionCount);
-    return { imported: 0, skipped: paper.questionCount };
+    return { imported: 0, skipped: existing.questionCount, dropped: 0, droppedDetails: [] };
   }
-  const { dtos } = await buildPaperDtos(root, paper, assets);
+  const {
+    dtos,
+    skipped: droppedDetails,
+    paper: effectivePaper
+  } = await buildPaperDtos(root, paper, assets);
+  for (const detail of droppedDetails) {
+    console.warn(`[source] 「${paper.source}」跳过题目 ${detail.externalId}：${detail.reason}`);
+  }
+  if (dtos.length === 0 && paper.questionCount > 0) {
+    throw new Error(
+      `源卷「${paper.source}」全部 ${paper.questionCount} 道题均无法转换（空题干/空解析），未导入`
+    );
+  }
   for (const dto of dtos) {
     const error = validateDto(dto);
     if (error !== null) throw new Error(`题目 ${String(dto.externalId)} 校验失败：${error}`);
   }
-  const summary = executeImport(
+  const summary = await executeImportAsync(
     ctx,
     dtos,
     'skip',
@@ -1383,9 +1773,14 @@ async function importOnePaper(
       .filter((row): row is { id: string; externalId: string } => row.externalId !== null)
       .map((row) => [row.externalId, row.id])
   );
-  upsertPaper(ctx, paper, byExternal, root);
+  upsertPaper(ctx, effectivePaper, byExternal, root);
   indexSinglePaper(ctx, root, paper);
-  return { imported: summary.imported, skipped: summary.skipped };
+  return {
+    imported: summary.imported,
+    skipped: summary.skipped,
+    dropped: droppedDetails.length,
+    droppedDetails
+  };
 }
 
 /** 导入指定源卷（paperIds 来自 catalog.paperId），并通过回调实时汇报题数/套数/实测速度 */
@@ -1398,10 +1793,13 @@ export async function importSourcePapers(
   if (root === null) {
     throw new Error('未找到源题库目录（需要包含 catalog.json 的 历年试卷/题库/），请先在「地区题库」选择目录');
   }
+  sourceImportCancelRequested = false;
+  let cancelled = false;
   const catalog = readCatalog(root);
   const byId = new Map(catalog.papers.map((paper) => [paper.paperId, paper]));
   const assets = new AssetStore(root);
   const failures: SourceImportFailure[] = [];
+  const warnings: string[] = [];
   let importedPapers = 0;
   let importedQuestions = 0;
   let skippedQuestions = 0;
@@ -1441,6 +1839,16 @@ export async function importSourcePapers(
   let done = 0;
   for (const paperId of paperIds) {
     done += 1;
+    if (sourceImportCancelRequested) {
+      cancelled = true;
+      emit(
+        'cancelled',
+        done - 1,
+        '',
+        `已取消：已导入 ${importedPapers} 套 / ${importedQuestions} 题，剩余 ${paperIds.length - done + 1} 套未处理`
+      );
+      break;
+    }
     const paper = byId.get(paperId);
     if (paper === undefined) {
       failures.push({
@@ -1463,7 +1871,17 @@ export async function importSourcePapers(
           `正在导入「${paper.source}」：${processedQuestions}/${questionsTotal} 题`
         );
       });
-      if (result.imported > 0 || result.skipped === paper.questionCount) importedPapers += 1;
+      if (result.dropped > 0) {
+        warnings.push(
+          `「${paper.source}」跳过 ${result.dropped} 题：${result.droppedDetails
+            .slice(0, 5)
+            .map((detail) => `${detail.externalId}（${detail.reason}）`)
+            .join('、')}${result.dropped > 5 ? ' 等' : ''}`
+        );
+      }
+      if (result.imported > 0 || result.skipped + result.dropped >= paper.questionCount) {
+        importedPapers += 1;
+      }
       importedQuestions += result.imported;
       skippedQuestions += result.skipped;
       processedQuestions = baseProcessed + paper.questionCount;
@@ -1472,7 +1890,9 @@ export async function importSourcePapers(
         'import',
         done,
         paper.source,
-        `已完成「${paper.source}」：新入库 ${result.imported}，已存在 ${result.skipped} 题`
+        `已完成「${paper.source}」：新入库 ${result.imported}，已存在 ${result.skipped} 题${
+          result.dropped > 0 ? `，跳过坏题 ${result.dropped} 题` : ''
+        }`
       );
     } catch (error) {
       processedQuestions = baseProcessed + paper.questionCount;
@@ -1487,18 +1907,32 @@ export async function importSourcePapers(
   }
 
   const failedPapers = failures.length;
-  const message =
-    failures.length === 0
-      ? `导入完成：${importedPapers} 套 / ${importedQuestions} 道新题，跳过 ${skippedQuestions} 道已存在题`
-      : `完成 ${paperIds.length - failedPapers}/${paperIds.length} 套；${failedPapers} 套失败（见下方清单）`;
-  emit('done', paperIds.length, '', message);
+  if (!cancelled) {
+    const message =
+      failures.length === 0
+        ? `导入完成：${importedPapers} 套 / ${importedQuestions} 道新题，跳过 ${skippedQuestions} 道已存在题`
+        : `完成 ${paperIds.length - failedPapers}/${paperIds.length} 套；${failedPapers} 套失败（见下方清单）`;
+    emit('done', paperIds.length, '', message);
+    return {
+      importedPapers,
+      importedQuestions,
+      skippedPapers,
+      failedPapers,
+      failures,
+      warnings,
+      message,
+      cancelled: false
+    };
+  }
   return {
     importedPapers,
     importedQuestions,
     skippedPapers,
     failedPapers,
     failures,
-    message
+    warnings,
+    message: `已取消：已导入 ${importedPapers} 套 / ${importedQuestions} 道新题，跳过 ${skippedQuestions} 道已存在题`,
+    cancelled: true
   };
 }
 
@@ -1512,84 +1946,180 @@ function countSourceIndex(ctx: DbContext): number {
 }
 
 function readIndexBuiltAt(ctx: DbContext): number | null {
+  // P2-39：索引未完整建立（无 COMPLETE 标记）时不返回建立时间，避免界面显示「已建立」假象
+  if (readKv(ctx, INDEX_COMPLETE_KEY) !== '1') return null;
   const value = readKv(ctx, INDEX_TIME_KEY);
   if (value === null) return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 }
 
-/** 重建「粉笔题目 id -> 源 JSON」索引（只读 catalog + JSON，不写题目内容） */
-export function refreshSourceIndex(ctx: DbContext): { indexed: number; errors: string[] } {
-  const root = resolveSourceRoot(ctx);
-  if (root === null) throw new Error('未找到源题库目录，无法建立索引');
-  const catalog = readCatalog(root);
-  const now = Date.now();
-  const errors: string[] = [];
-  const insert = ctx.raw.prepare(
-    `INSERT OR REPLACE INTO source_question_index
-     (external_id, paper_id, paper_source, json_path, question_index, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  );
-  let indexed = 0;
+/**
+ * 重建「粉笔题目 id -> 源 JSON」索引（只读 catalog + JSON，不写题目内容）。
+ * - 行测：external_id = 裸数字 id，json_path 相对行测根，subject='xingce'；
+ * - 申论：external_id = `shenlun-<id>`，json_path 相对申论根，subject='shenlun'（导语母题不入索引）。
+ * 两个 subject 共用同一张表：申论带前缀后不再与行测 id 撞车（此前 13 个 id 撞车互相覆盖）。
+ */
+type SourceIndexRow = [string, SourceSubject, number, string, string, number, number];
+
+/**
+ * P2-12：读源 JSON 生成索引行（生成器：每产出一行才读下一题，避免先堆一个巨大数组）。
+ * 同步/异步两个刷新入口共用，保证口径一致。
+ */
+function* collectCatalogIndexRows(
+  catalogRoot: string,
+  subject: SourceSubject,
+  prefix: string,
+  errors: string[],
+  now: number
+): Generator<SourceIndexRow> {
+  const catalog = readCatalog(catalogRoot);
+  for (const paper of catalog.papers) {
+    const json = jsonPathOf(catalogRoot, paper);
+    if (!existsSync(json)) continue;
+    let bundle: SourceBundle;
+    try {
+      bundle = readSourceBundleAt(catalogRoot, json);
+    } catch (error) {
+      // 单个坏文件不能中止整个索引刷新：其余卷仍然可回源修复，坏卷在结果中明确列出。
+      errors.push(`${paper.source}：${error instanceof Error ? error.message : String(error)}`);
+      continue;
+    }
+    const solutions = bundle.solutions.solutions;
+    const subsMap = bundle.solutions.q2subQuestionIds ?? {};
+    const positionById = new Map<number, number>();
+    paper.questionIds.forEach((id, index) => positionById.set(Number(id), index));
+    for (let i = 0; i < solutions.length; i += 1) {
+      const question = solutions[i];
+      if (question === undefined) continue;
+      // 申论导语母题不是可作答题目，catalog 的 questionIds 也不含它们，不能入索引。
+      if (subject === 'shenlun' && isShenlunParentPrompt(question, subsMap)) continue;
+      yield [
+        `${prefix}${String(question.id)}`,
+        subject,
+        paper.paperId,
+        paper.source,
+        path.relative(catalogRoot, json),
+        positionById.get(Number(question.id)) ?? i,
+        now
+      ];
+    }
+  }
+}
+
+const SOURCE_INDEX_INSERT_SQL = `INSERT OR REPLACE INTO source_question_index
+     (external_id, subject, paper_id, paper_source, json_path, question_index, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`;
+
+function finishSourceIndex(
+  ctx: DbContext,
+  rows: ReadonlyArray<SourceIndexRow>,
+  errors: string[],
+  now: number
+): { indexed: number; errors: string[] } {
+  const insert = ctx.raw.prepare(SOURCE_INDEX_INSERT_SQL);
   ctx.raw.transaction(() => {
     ctx.raw.prepare('DELETE FROM source_question_index').run();
-    for (const paper of catalog.papers) {
-      const json = jsonPathOf(root, paper);
-      if (!existsSync(json)) continue;
-      let bundle: SourceBundle;
-      try {
-        bundle = readSourceBundle(json);
-      } catch (error) {
-        // 单个坏文件不能中止整个索引刷新：其余卷仍然可回源修复，坏卷在结果中明确列出。
-        errors.push(`${paper.source}：${error instanceof Error ? error.message : String(error)}`);
-        continue;
-      }
-      const solutions = bundle.solutions.solutions;
-      const positionById = new Map<number, number>();
-      paper.questionIds.forEach((id, index) => positionById.set(Number(id), index));
-      for (let i = 0; i < solutions.length; i += 1) {
-        const question = solutions[i];
-        if (question === undefined) continue;
-        const externalId = String(question.id);
-        insert.run(
-          externalId,
-          paper.paperId,
-          paper.source,
-          path.relative(root, json),
-          positionById.get(Number(question.id)) ?? i,
-          now
-        );
-        indexed += 1;
-      }
-    }
+    for (const row of rows) insert.run(...row);
   })();
   writeKv(ctx, INDEX_TIME_KEY, String(now));
   writeKv(ctx, INDEX_COMPLETE_KEY, '1');
-  return { indexed, errors };
+  // 总览缓存里带 indexedQuestions / indexBuiltAt —— 索引重建后必须失效，否则界面显示旧索引计数。
+  overviewCache.clear();
+  return { indexed: rows.length, errors };
 }
 
-function ensureSourceIndex(ctx: DbContext): void {
+/** 同步刷新索引（脚本/测试/内部 ensure 用；主进程 IPC 请走 refreshSourceIndexAsync 分片让出事件循环）。 */
+export function refreshSourceIndex(ctx: DbContext): { indexed: number; errors: string[] } {
+  const root = resolveSourceRoot(ctx);
+  if (root === null) throw new Error('未找到源题库目录，无法建立索引');
+  const now = Date.now();
+  const errors: string[] = [];
+  const rows: SourceIndexRow[] = [];
+  for (const row of collectCatalogIndexRows(root, 'xingce', '', errors, now)) rows.push(row);
+  const shenlunRoot = resolveShenlunRoot(ctx);
+  if (shenlunRoot !== null) {
+    try {
+      for (const row of collectCatalogIndexRows(shenlunRoot, 'shenlun', 'shenlun-', errors, now)) {
+        rows.push(row);
+      }
+    } catch (error) {
+      // 申论 catalog 坏掉不能拖垮行测索引
+      errors.push(`申论：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return finishSourceIndex(ctx, rows, errors, now);
+}
+
+/**
+ * P2-12：异步刷新索引 —— 每累积约 200 行让出一次事件循环，读 7,474 套/1.8GB 源 JSON 时
+ * 主进程不再被同步读盘+解析长时间阻塞（界面按钮/窗口拖动保持响应）；写库仍在单事务内原子完成。
+ */
+export async function refreshSourceIndexAsync(
+  ctx: DbContext
+): Promise<{ indexed: number; errors: string[] }> {
+  const root = resolveSourceRoot(ctx);
+  if (root === null) throw new Error('未找到源题库目录，无法建立索引');
+  const now = Date.now();
+  const errors: string[] = [];
+  const rows: SourceIndexRow[] = [];
+  const appendRows = async (
+    catalogRoot: string,
+    subject: SourceSubject,
+    prefix: string
+  ): Promise<void> => {
+    for (const row of collectCatalogIndexRows(catalogRoot, subject, prefix, errors, now)) {
+      rows.push(row);
+      if (rows.length % 200 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  };
+  await appendRows(root, 'xingce', '');
+  const shenlunRoot = resolveShenlunRoot(ctx);
+  if (shenlunRoot !== null) {
+    try {
+      await appendRows(shenlunRoot, 'shenlun', 'shenlun-');
+    } catch (error) {
+      // 申论 catalog 坏掉不能拖垮行测索引
+      errors.push(`申论：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return finishSourceIndex(ctx, rows, errors, now);
+}
+
+async function ensureSourceIndex(ctx: DbContext): Promise<void> {
   if (readKv(ctx, INDEX_COMPLETE_KEY) === '1' && countSourceIndex(ctx) > 0) return;
-  refreshSourceIndex(ctx);
+  await refreshSourceIndexAsync(ctx);
 }
 
-/** 导入单套卷后增量更新源索引，避免已建索引里缺这套卷（回源修复找不到） */
-function indexSinglePaper(ctx: DbContext, root: string, paper: CatalogPaper): void {
+/**
+ * 导入单套卷后增量更新源索引，避免已建索引里缺这套卷（回源修复找不到）。
+ * subject='xingce'：裸 id + 行测根相对路径；subject='shenlun'：`shenlun-` 前缀 + 申论根相对路径（跳过导语母题）。
+ */
+function indexSinglePaper(
+  ctx: DbContext,
+  root: string,
+  paper: CatalogPaper,
+  subject: SourceSubject = 'xingce'
+): void {
   const json = jsonPathOf(root, paper);
   if (!existsSync(json)) return;
-  const bundle = readSourceBundle(json);
+  const bundle = readSourceBundleAt(root, json);
   const now = Date.now();
   const insert = ctx.raw.prepare(
     `INSERT OR REPLACE INTO source_question_index
-     (external_id, paper_id, paper_source, json_path, question_index, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)`
+     (external_id, subject, paper_id, paper_source, json_path, question_index, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
   );
   const positionById = new Map<number, number>();
   paper.questionIds.forEach((id, index) => positionById.set(Number(id), index));
+  const subsMap = bundle.solutions.q2subQuestionIds ?? {};
+  const prefix = subject === 'shenlun' ? 'shenlun-' : '';
   ctx.raw.transaction(() => {
     bundle.solutions.solutions.forEach((question, index) => {
+      if (subject === 'shenlun' && isShenlunParentPrompt(question, subsMap)) return;
       insert.run(
-        String(question.id),
+        `${prefix}${String(question.id)}`,
+        subject,
         paper.paperId,
         paper.source,
         path.relative(root, json),
@@ -1598,7 +2128,8 @@ function indexSinglePaper(ctx: DbContext, root: string, paper: CatalogPaper): vo
       );
     });
   })();
-  writeKv(ctx, INDEX_TIME_KEY, String(now));
+  // P2-39：只有索引已完整建立时才更新「建立时间」；未建完时不能写出误导性的 builtAt
+  if (readKv(ctx, INDEX_COMPLETE_KEY) === '1') writeKv(ctx, INDEX_TIME_KEY, String(now));
 }
 
 /* ============================== 回源校验 / 修复 ============================== */
@@ -1687,14 +2218,26 @@ function detectIssues(row: DbQuestionRow): string[] {
 function sourceIndexRow(
   ctx: DbContext,
   externalId: string
-): { paper_id: number; paper_source: string; json_path: string; question_index: number } | null {
+): {
+  subject: string;
+  paper_id: number;
+  paper_source: string;
+  json_path: string;
+  question_index: number;
+} | null {
   const row = ctx.raw
     .prepare(
-      `SELECT paper_id, paper_source, json_path, question_index
+      `SELECT subject, paper_id, paper_source, json_path, question_index
        FROM source_question_index WHERE external_id = ?`
     )
     .get(externalId) as
-    | { paper_id: number; paper_source: string; json_path: string; question_index: number }
+    | {
+        subject: string;
+        paper_id: number;
+        paper_source: string;
+        json_path: string;
+        question_index: number;
+      }
     | undefined;
   return row ?? null;
 }
@@ -1715,7 +2258,7 @@ async function buildSingleDto(
   for (const accessory of question.solutionAccessories ?? []) {
     collectImageUrls(accessory.content ?? '', urls);
   }
-  const bundle = readSourceBundle(jsonPathOf(root, catalogPaper));
+  const bundle = readSourceBundleAt(root, jsonPathOf(root, catalogPaper));
   for (const materialIndex of question.materialIndexes ?? []) {
     const material = bundle.solutions.materials?.[materialIndex];
     if (material !== undefined) collectImageUrls(material.content, urls);
@@ -1749,7 +2292,8 @@ async function buildSingleDto(
     correctAnswer: answerFor(question),
     explanation,
     module: moduleForChapter(chapter.name),
-    subModule: bundle.keypoints[index]?.[0]?.name ?? chapter.name,
+    // P2-14：与 buildPaperDtos 一致（trim 后为空回退章节名，不再保留空串/未 trim 名称）
+    subModule: resolveSubModuleName(bundle.keypoints[index]?.[0]?.name, chapter.name),
     difficulty: normalizeDifficulty(question.difficulty),
     source: catalogPaper.source,
     year: catalogPaper.year,
@@ -1863,7 +2407,47 @@ async function repairQuestion(
       })
     );
   }
-  const catalogPaper = catalog.papers.find((p) => p.paperId === indexRow.paper_id);
+  // 按 subject 路由：申论题的索引行 subject='shenlun'（external_id 带 shenlun- 前缀），
+  // 其 json_path 相对申论根（P0-2）；行测题用行测根 + 行测 catalog（保持原逻辑）。
+  const subject: SourceSubject =
+    indexRow.subject === 'shenlun' || externalId.startsWith('shenlun-') ? 'shenlun' : 'xingce';
+  let effectiveRoot = root;
+  let effectiveCatalog = catalog;
+  if (subject === 'shenlun') {
+    const shenlunRoot = resolveShenlunRoot(ctx);
+    if (shenlunRoot === null) {
+      return issues.map((field) =>
+        repairLog(ctx, {
+          questionId: row.id,
+          externalId,
+          field,
+          before: '',
+          after: '',
+          sourceFile: indexRow.json_path,
+          status: 'unresolved',
+          message: '未找到申论源题库目录（历年试卷/题库/申论/catalog.json）'
+        })
+      );
+    }
+    try {
+      effectiveCatalog = readCatalog(shenlunRoot);
+    } catch (error) {
+      return issues.map((field) =>
+        repairLog(ctx, {
+          questionId: row.id,
+          externalId,
+          field,
+          before: '',
+          after: '',
+          sourceFile: indexRow.json_path,
+          status: 'unresolved',
+          message: `申论 catalog.json 不可读：${error instanceof Error ? error.message : String(error)}`
+        })
+      );
+    }
+    effectiveRoot = shenlunRoot;
+  }
+  const catalogPaper = effectiveCatalog.papers.find((p) => p.paperId === indexRow.paper_id);
   if (catalogPaper === undefined) {
     return issues.map((field) =>
       repairLog(ctx, {
@@ -1878,9 +2462,10 @@ async function repairQuestion(
       })
     );
   }
-  const jsonFile = path.join(root, indexRow.json_path);
   let bundle: SourceBundle;
   try {
+    // S-8：json_path 来自 source_question_index，读盘前复检包含关系（防 ../、绝对路径、符号链接逃逸）。
+    const jsonFile = resolveIndexedJsonPath(effectiveRoot, indexRow.json_path);
     bundle = readSourceBundle(jsonFile);
   } catch (error) {
     return issues.map((field) =>
@@ -1896,7 +2481,9 @@ async function repairQuestion(
       })
     );
   }
-  const sourceQuestion = bundle.solutions.solutions.find((q) => String(q.id) === externalId);
+  // 申论源 JSON 的题目 id 是裸数字，questions.external_id 带 shenlun- 前缀 —— 比较时必须剥前缀。
+  const sourceId = subject === 'shenlun' ? externalId.replace(/^shenlun-/, '') : externalId;
+  const sourceQuestion = bundle.solutions.solutions.find((q) => String(q.id) === sourceId);
   if (sourceQuestion === undefined) {
     return issues.map((field) =>
       repairLog(ctx, {
@@ -1913,13 +2500,38 @@ async function repairQuestion(
   }
   let dto: QuestionImportDto;
   try {
-    dto = await buildSingleDto(
-      root,
-      catalogPaper,
-      sourceQuestion,
-      indexRow.question_index,
-      assets
-    );
+    if (subject === 'shenlun') {
+      // 申论没有单题转换函数：整卷转换后按 externalId 取回目标题（导语母题已被跳过）。
+      const shenlunBuilt = await buildShenlunDtos(
+        effectiveRoot,
+        catalogPaper,
+        new AssetStore(effectiveRoot)
+      );
+      const matched = shenlunBuilt.dtos.find((item) => String(item.externalId) === externalId);
+      if (matched === undefined) {
+        return issues.map((field) =>
+          repairLog(ctx, {
+            questionId: row.id,
+            externalId,
+            field,
+            before: '',
+            after: '',
+            sourceFile: indexRow.json_path,
+            status: 'unresolved',
+            message: `申论源 JSON 转换结果中没有题目 ${externalId}`
+          })
+        );
+      }
+      dto = matched;
+    } else {
+      dto = await buildSingleDto(
+        root,
+        catalogPaper,
+        sourceQuestion,
+        indexRow.question_index,
+        assets
+      );
+    }
   } catch (error) {
     return issues.map((field) =>
       repairLog(ctx, {
@@ -2070,7 +2682,7 @@ export async function auditQuestions(
       message: '未找到源题库目录，无法回源校验/修复'
     };
   }
-  ensureSourceIndex(ctx);
+  await ensureSourceIndex(ctx);
   const catalog = readCatalog(root);
   const assets = new AssetStore(root);
   const limit = options.limit ?? 0;
@@ -2165,7 +2777,28 @@ export async function repairQuestionIfNeeded(
 
 /* ============================== 试卷完整性 / PDF ============================== */
 
+/** 申论试卷的数据库 id：`fenbi-shenlun-<paperId>` 或 `shenlun-<paperId>` */
+const SHENLUN_PAPER_ID = /^(?:fenbi-)?shenlun-(\d+)$/;
+
+/** 申论卷在申论 catalog 里按 paperId 直查（其 json 相对申论根，pdf 也相对申论根）。 */
+function shenlunCatalogPaperFor(ctx: DbContext, paperId: string): CatalogPaper | null {
+  const match = SHENLUN_PAPER_ID.exec(paperId);
+  if (match === null) return null;
+  const root = resolveShenlunRoot(ctx);
+  if (root === null) return null;
+  let catalog: SourceCatalog;
+  try {
+    catalog = readCatalog(root);
+  } catch {
+    return null;
+  }
+  const id = Number(match[1]);
+  return catalog.papers.find((paper) => paper.paperId === id) ?? null;
+}
+
 function catalogPaperFor(ctx: DbContext, paperId: string): CatalogPaper | null {
+  // 申论卷不进行测 catalog 按 source 匹配（防错开成同 source 的行测 PDF）
+  if (SHENLUN_PAPER_ID.test(paperId)) return null;
   const root = resolveSourceRoot(ctx);
   if (root === null) return null;
   const catalog = readCatalog(root);
@@ -2238,7 +2871,7 @@ async function repairPaperQuestionFields(
 
   let catalog: SourceCatalog;
   try {
-    ensureSourceIndex(ctx);
+    await ensureSourceIndex(ctx);
     catalog = readCatalog(root);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -2382,16 +3015,17 @@ export async function ensurePaperIntegrity(
     };
   }
   const assets = new AssetStore(root);
-  const { dtos } = await buildPaperDtos(root, catalogPaper, assets);
+  const { dtos, paper: effectivePaper } = await buildPaperDtos(root, catalogPaper, assets);
+  const effectiveExpected = effectivePaper.questionCount;
   const missingSet = new Set(missing);
   const missingDtos = dtos.filter((dto) => missingSet.has(String(dto.externalId)));
-  const summary = executeImport(ctx, missingDtos, 'skip', null, true, {
+  const summary = await executeImportAsync(ctx, missingDtos, 'skip', null, true, {
     sourceFile: `source-library:${catalogPaper.folder}/${jsonFileNameOf(catalogPaper)}`,
     format: 'json'
   });
   if (summary.failed.length > 0) {
     return {
-      expected,
+      expected: effectiveExpected,
       linked: linkedRows.c,
       repaired: 0,
       message: `补回题目失败：${summary.failed.map((f) => f.reason).join('；')}`
@@ -2407,20 +3041,20 @@ export async function ensurePaperIntegrity(
       .filter((row): row is { id: string; externalId: string } => row.externalId !== null)
       .map((row) => [row.externalId, row.id])
   );
-  upsertPaper(ctx, catalogPaper, byExternal, root);
+  upsertPaper(ctx, effectivePaper, byExternal, root);
   const after = ctx.raw
     .prepare('SELECT COUNT(*) AS c FROM paper_questions WHERE paper_id = ?')
     .get(paperId) as { c: number };
   const fieldRepair = await repairPaperQuestionFields(ctx, paperId);
   const linkRepaired = after.c - linkedRows.c;
   return {
-    expected,
+    expected: effectiveExpected,
     linked: after.c,
     repaired: linkRepaired + fieldRepair.repaired,
     message:
-      after.c >= expected
+      after.c >= effectiveExpected
         ? fieldRepair.message
-        : `补回后仍缺 ${expected - after.c} 题${fieldRepair.message !== null ? `；${fieldRepair.message}` : ''}`
+        : `补回后仍缺 ${effectiveExpected - after.c} 题${fieldRepair.message !== null ? `；${fieldRepair.message}` : ''}`
   };
 }
 
@@ -2435,16 +3069,14 @@ export function resolvePaperPdf(ctx: DbContext, paperId: string): string | null 
   const normalized = pdfFile.replace(/\\/g, '/');
   const isSafeRelative = (value: string): boolean =>
     !path.isAbsolute(value) && !value.split(/[\\/]/).includes('..');
-  const within = (root: string, candidate: string): boolean => {
-    const rel = path.relative(path.resolve(root), path.resolve(candidate));
-    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
-  };
 
+  // 纵深加固：所有分支统一用 withinReal（存在 + 词法在根内 + realpath 仍在根内 + 常规文件），
+  // 根内目录 junction / 符号链接指向根外 PDF 一律拒绝。返回值仍用原 candidate。
   // 本地/仓库导入包：PDF 已复制到 userData/content-assets/<packId>/ 下
   const contentAssetsRoot = path.join(app.getPath('userData'), 'content-assets');
   if (normalized.startsWith('content-assets/')) {
     const candidate = path.join(app.getPath('userData'), ...normalized.split('/'));
-    return within(contentAssetsRoot, candidate) && existsSync(candidate) ? candidate : null;
+    return withinReal(contentAssetsRoot, candidate) ? candidate : null;
   }
 
   // 内置包：内容包里存的是包内相对路径（pdf/xxx.pdf）。必须搜索**全部**包，
@@ -2452,30 +3084,34 @@ export function resolvePaperPdf(ctx: DbContext, paperId: string): string | null 
   if (isSafeRelative(normalized)) {
     for (const bundled of listBundledPackDirs()) {
       const candidate = path.join(bundled, ...normalized.split('/'));
-      if (within(bundled, candidate) && existsSync(candidate)) return candidate;
+      if (withinReal(bundled, candidate)) return candidate;
     }
   }
 
-  const root = resolveSourceRoot(ctx);
+  // 按科目选根：申论卷走申论 catalog（id 直查），行测卷走行测 catalog
+  const isShenlun = SHENLUN_PAPER_ID.test(paperId);
+  const root = isShenlun ? resolveShenlunRoot(ctx) : resolveSourceRoot(ctx);
   if (root !== null) {
-    const catalogPaper = catalogPaperFor(ctx, paperId);
+    const catalogPaper = isShenlun
+      ? shenlunCatalogPaperFor(ctx, paperId)
+      : catalogPaperFor(ctx, paperId);
     const catalogPdf =
       typeof catalogPaper?.pdfFile === 'string' ? catalogPaper.pdfFile.trim() : '';
     if (catalogPaper !== null && catalogPdf !== '' && isSafeRelative(catalogPdf)) {
       const candidate = pdfPathOf(root, catalogPaper);
-      if (candidate !== null && within(root, candidate) && existsSync(candidate)) return candidate;
+      if (candidate !== null && withinReal(root, candidate)) return candidate;
       // 旧库可能保存了绝对路径：只有它仍位于**当前**源题库目录内才接受，
       // 换根目录后不会再打开旧目录里的过期 PDF。
       const absolute = path.resolve(pdfFile);
-      if (path.isAbsolute(pdfFile) && within(root, absolute) && existsSync(absolute)) {
+      if (path.isAbsolute(pdfFile) && withinReal(root, absolute)) {
         return absolute;
       }
     }
   }
   // 兼容旧库：没有 catalog 归属时，绝对路径必须位于当前源题库根（或内容资产库）内。
   if (path.isAbsolute(pdfFile)) {
-    if (root !== null && within(root, pdfFile) && existsSync(pdfFile)) return pdfFile;
-    if (within(contentAssetsRoot, pdfFile) && existsSync(pdfFile)) return pdfFile;
+    if (root !== null && withinReal(root, pdfFile)) return pdfFile;
+    if (withinReal(contentAssetsRoot, pdfFile)) return pdfFile;
   }
   return null;
 }
@@ -2522,8 +3158,14 @@ function resolveShenlunRoot(_ctx: DbContext): string | null {
   const xingce = resolveSourceRoot(_ctx);
   if (xingce !== null) {
     const sibling = path.join(path.dirname(xingce), '申论');
-    if (existsSync(path.join(sibling, 'catalog.json'))) return sibling;
+    // 纵深加固：用 isValidSourceRoot（目录 + catalog 为常规文件 + realpath 不逃出根）
+    if (isValidSourceRoot(sibling)) return sibling;
   }
+  // 用户显式设置过源题库根（app_kv 的 source.library.root）或环境变量 GONGKAO_SOURCE_LIBRARY_ROOT：
+  // 只认「与行测根同级的申论」，不再回退到 cwd —— 否则选了自定义题库（含测试夹具）后还会去读
+  // 仓库里真实的 历年试卷/题库/申论，索引/修复会串到另一套题库。
+  const envRoot = process.env['GONGKAO_SOURCE_LIBRARY_ROOT'] ?? '';
+  if (readKv(_ctx, ROOT_KEY) !== null || envRoot.trim() !== '') return null;
   const candidates: string[] = [];
   try {
     candidates.push(path.join(app.getAppPath(), '历年试卷', '题库', '申论'));
@@ -2535,7 +3177,7 @@ function resolveShenlunRoot(_ctx: DbContext): string | null {
     path.join(process.cwd(), 'gongkao-app', '历年试卷', '题库', '申论')
   );
   for (const candidate of candidates) {
-    if (existsSync(path.join(candidate, 'catalog.json'))) return candidate;
+    if (isValidSourceRoot(candidate)) return candidate;
   }
   return null;
 }
@@ -2618,7 +3260,7 @@ async function buildShenlunDtos(
 ): Promise<PaperBuildResult> {
   const file = jsonPathOf(root, paper);
   if (!existsSync(file)) throw new Error(`源 JSON 不存在：${file}`);
-  const bundle = readSourceBundle(file);
+  const bundle = readSourceBundleAt(root, file);
   const solutions = bundle.solutions.solutions as unknown as ShenlunQuestion[];
   const subsMap = bundle.solutions.q2subQuestionIds ?? {};
   const answerable = solutions.filter((question) => {
@@ -2756,7 +3398,7 @@ async function buildShenlunDtos(
     });
     if (dtos.length % 200 === 0) warnings.push(`已转换 ${dtos.length} 题`);
   }
-  return { dtos, warnings };
+  return { dtos, warnings, skipped: [], paper };
 }
 
 /**
@@ -2786,9 +3428,19 @@ export async function composeShenlunSourceQuestions(
   const catalog = readCatalog(root);
   const nowYear = new Date().getFullYear();
   const rng = seededRandom(config.seed);
+  // F-13：地区 / 难度筛选与行测路径 passes() 同口径（catalog difficulty 与行测同一 0-10 量纲直接比较）。
+  const shenlunRegions =
+    config.regions !== undefined && config.regions.length > 0 ? new Set(config.regions) : null;
   const candidates = catalog.papers
     .filter((paper) => paper.questionCount > 0)
     .filter((paper) => config.yearFrom === undefined || paper.year >= config.yearFrom)
+    .filter((paper) => shenlunRegions === null || shenlunRegions.has(paper.region))
+    .filter(
+      (paper) => config.difficultyMin === undefined || paper.difficulty >= config.difficultyMin
+    )
+    .filter(
+      (paper) => config.difficultyMax === undefined || paper.difficulty <= config.difficultyMax
+    )
     .map((paper) => {
       const age = Math.max(0, nowYear - paper.year);
       const weight = age <= 10 ? 12 - age : 1;
@@ -2797,6 +3449,8 @@ export async function composeShenlunSourceQuestions(
     .sort((a, b) => b.key - a.key)
     .map((entry) => entry.paper);
 
+  // 避重集合与行测一致：avoidDone（避开全部做过的题，抽不满时可放宽）优先；
+  // 否则 excludeRecentDays 是硬过滤（近 N 天作答过的题不抽），不做第二轮放宽。
   const recent =
     config.avoidDone === true
       ? new Set(
@@ -2810,7 +3464,21 @@ export async function composeShenlunSourceQuestions(
               .all() as Array<{ id: string }>
           ).map((row) => row.id)
         )
-      : new Set<string>();
+      : config.excludeRecentDays !== undefined && config.excludeRecentDays > 0
+        ? new Set(
+            (
+              ctx.raw
+                .prepare(
+                  `SELECT DISTINCT q.external_id AS id
+                   FROM answer_records ar JOIN questions q ON q.id = ar.question_id
+                   WHERE ar.answered_at >= ? AND q.external_id IS NOT NULL`
+                )
+                .all(Date.now() - config.excludeRecentDays * 24 * 60 * 60 * 1000) as Array<{
+                id: string;
+              }>
+            ).map((row) => row.id)
+          )
+        : new Set<string>();
 
   const assets = new AssetStore(root);
   const dtosByPaper = new Map<number, QuestionImportDto[]>();
@@ -2826,8 +3494,10 @@ export async function composeShenlunSourceQuestions(
     return dtos;
   };
 
-  // 第一轮避开做过的题；仍不足时第二轮才放宽，符合“尽量避开、不绝对”的口径。
-  for (const allowDone of [false, true]) {
+  // 第一轮避开做过的题；仅 avoidDone 模式允许第二轮放宽（尽量避开、不绝对）；
+  // excludeRecentDays 是硬过滤，不做第二轮。
+  const avoidRounds: boolean[] = config.avoidDone === true ? [false, true] : [false];
+  for (const allowDone of avoidRounds) {
     for (const paper of candidates) {
       if (remaining.size === 0) break;
       const dtos = await loadDtos(paper.paperId, paper);
@@ -2864,12 +3534,14 @@ export async function composeShenlunSourceQuestions(
     'shenlun_practical_writing',
     'shenlun_essay'
   ];
-  selected.sort(
-    (a, b) =>
-      shenlunOrder.indexOf(String(a.module)) - shenlunOrder.indexOf(String(b.module))
-  );
+  // P2-69：未知模块不能因 indexOf(-1) 排到最前；统一排到已知模块之后（保持稳定顺序）
+  const orderOf = (module: unknown): number => {
+    const index = shenlunOrder.indexOf(String(module));
+    return index < 0 ? shenlunOrder.length : index;
+  };
+  selected.sort((a, b) => orderOf(a.module) - orderOf(b.module));
 
-  const summary = executeImport(ctx, selected, 'skip', null, true, {
+  const summary = await executeImportAsync(ctx, selected, 'skip', null, true, {
     sourceFile: 'source-compose:shenlun/智能组卷',
     format: 'json'
   });
@@ -2908,13 +3580,20 @@ export async function composeShenlunSourceQuestions(
 
   const moduleDistribution: Record<string, number> = {};
   const subModuleDistribution: Record<string, number> = {};
+  // P2-36：按实际选中的题目统计难度分布与预计用时（旧实现硬编码 {easy:0,...} 与每题 25 分钟）
+  const difficultyDistribution: Record<string, number> = { easy: 0, medium: 0, hard: 0 };
+  // 申论整卷 150 分钟（9,000 秒）/ 5 题 ≈ 每题 1,800 秒，按选中题数均摊作为预估用时
+  const shenlunSecondsPerQuestion = Math.round((150 * 60) / Math.max(1, requestedTotal));
   let totalTimeEstimateSeconds = 0;
   for (const dto of selected) {
     const module = String(dto.module);
     moduleDistribution[module] = (moduleDistribution[module] ?? 0) + 1;
     const subModule = String(dto.subModule ?? '');
     if (subModule !== '') subModuleDistribution[subModule] = (subModuleDistribution[subModule] ?? 0) + 1;
-    totalTimeEstimateSeconds += 25 * 60;
+    const difficulty = Number(dto.difficulty);
+    const bucket = difficulty <= 2.5 ? 'easy' : difficulty >= 4 ? 'hard' : 'medium';
+    difficultyDistribution[bucket] = (difficultyDistribution[bucket] ?? 0) + 1;
+    totalTimeEstimateSeconds += shenlunSecondsPerQuestion;
   }
 
   return {
@@ -2922,7 +3601,7 @@ export async function composeShenlunSourceQuestions(
     meta: {
       moduleDistribution,
       subModuleDistribution,
-      difficultyDistribution: { easy: 0, medium: 0, hard: 0 },
+      difficultyDistribution,
       totalTimeEstimateSeconds,
       warnings: summary.skipped > 0 ? [`${summary.skipped} 道申论题已存在，直接复用`] : []
     }
@@ -2979,7 +3658,7 @@ export async function importShenlunSourcePaper(
     const problem = validateDto(dto);
     if (problem !== null) throw new Error(`题目 ${String(dto.externalId)} 校验失败：${problem}`);
   }
-  const summary = executeImport(ctx, dtos, 'skip', null, true, {
+  const summary = await executeImportAsync(ctx, dtos, 'skip', null, true, {
     sourceFile: `source-library:${paper.folder}/${jsonFileNameOf(paper)}`,
     format: 'json'
   });
@@ -3011,7 +3690,7 @@ export async function importShenlunSourcePaper(
     if (numericId !== undefined) byExternal.set(numericId, row.id);
   }
   upsertPaper(ctx, paper, byExternal, root, id);
-  indexSinglePaper(ctx, root, paper);
+  indexSinglePaper(ctx, root, paper, 'shenlun');
   return {
     paperId: id,
     imported: summary.imported,
@@ -3092,33 +3771,6 @@ function seededRandom(seed: number | string | undefined): () => number {
   };
 }
 
-/** 把粉笔 keypoint 名称归到用户要求的宽口径子模块。 */
-function broadSubModule(
-  module: QuestionImportDto['module'],
-  keypoint: string | undefined
-): string | null {
-  const name = (keypoint ?? '').trim();
-  if (module === 'verbal') {
-    if (/语句|排序|接语|衔接|下文推断/.test(name)) return '语句表达';
-    if (/词句理解/.test(name)) return '片段阅读';
-    if (/选词|填空|成语|实词|虚词|词的辨析|混搭/.test(name)) return '选词填空';
-    return '片段阅读';
-  }
-  if (module === 'judgment') {
-    if (/图形|数量规律|位置规律|样式规律|属性规律|空间|六面体|截面|视图|拼合|黑白块|特殊规律/.test(name)) {
-      return '图形推理';
-    }
-    if (/定义/.test(name)) return '定义判断';
-    // 类比推理的 keypoint 常写作「语义-其他 / 逻辑关系-对应关系 / 语义关系-近义关系」，
-    // 不一定带「类比」二字；必须在逻辑判断之前识别。
-    if (/类比|语义|逻辑关系|全同|近义|反义|并列|包容|交叉|对应/.test(name)) {
-      return '类比推理';
-    }
-    return '逻辑判断';
-  }
-  return null;
-}
-
 /**
  * 按「模块 + 宽口径子模块」从候选源卷中抽题。
  * 只读取候选卷 JSON 的 keypoints/题号，不下载图片、不写数据库；
@@ -3173,7 +3825,7 @@ function selectSourceBySubModules(
     readPapers += 1;
     let bundle: SourceBundle;
     try {
-      bundle = readSourceBundle(jsonPathOf(root, paper));
+      bundle = readSourceBundleAt(root, jsonPathOf(root, paper));
     } catch (error) {
       warnings.push(`跳过「${paper.source}」：${error instanceof Error ? error.message : String(error)}`);
       continue;
@@ -3199,9 +3851,9 @@ function selectSourceBySubModules(
       if (recent !== null && recent.has(id)) continue;
 
       const targetForModule = subTargets[module];
-      let subModule: string | null = null;
+      // P2-64：无论是否配置了 subModuleCounts 都解析宽口径子模块，供 subModuleDistribution 统计
+      const subModule = broadSubModule(module, bundle.keypoints[index]?.[0]?.name);
       if (targetForModule !== undefined) {
-        subModule = broadSubModule(module, bundle.keypoints[index]?.[0]?.name);
         if (subModule === null) continue;
         const target = Math.max(0, Math.floor(Number(targetForModule[subModule] ?? 0)));
         if (target <= 0) continue;
@@ -3469,8 +4121,16 @@ export async function composeSourceQuestions(
     const paper = catalogById.get(paperId);
     if (paper === undefined) continue;
     try {
-      const { dtos } = await buildPaperDtos(root, paper, assets, new Set(externalIds));
-      const summary = executeImport(ctx, dtos, 'skip', null, true, {
+      const { dtos, skipped } = await buildPaperDtos(root, paper, assets, new Set(externalIds));
+      if (skipped.length > 0) {
+        warnings.push(
+          `「${paper.source}」跳过 ${skipped.length} 题：${skipped
+            .slice(0, 5)
+            .map((detail) => `${detail.externalId}（${detail.reason}）`)
+            .join('、')}`
+        );
+      }
+      const summary = await executeImportAsync(ctx, dtos, 'skip', null, true, {
         sourceFile: `source-compose:${paper.folder}/${jsonFileNameOf(paper)}`,
         format: 'json'
       });

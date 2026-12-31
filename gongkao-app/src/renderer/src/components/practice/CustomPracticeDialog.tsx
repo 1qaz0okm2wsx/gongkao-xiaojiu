@@ -1,22 +1,21 @@
 /**
  * components/practice/CustomPracticeDialog.tsx — 专项练习「自定义刷题」设置。
  *
- * 对标粉笔自定义刷题：出题模式 / 年份 / 地区筛选 / 出题难度（正确率区间）/
+ * 对标粉笔自定义刷题：出题年份 / 出题难度（正确率区间）/
  * 每组题的数量（统一题量或按模块预设）。保存后只作用于「专项练习」的题库，
  * 不会改变快速练习（快速练习固定使用历年试卷）。
+ *
+ * F19-4/F19-5：移除了从未被读取的安慰剂筛选项（无地区列表、HomePage 未消费）与恒为 practice 的 mode 字段；专项练习的题源口径只由年份/正确率/题量决定。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ExamModule } from '@shared/types';
+import { useFocusTrap } from '@renderer/lib/focusTrap';
 
 export type CustomPracticeYearRange = 'all' | '3y' | '5y' | '10y';
-export type CustomPracticeMode = 'practice' | 'study';
-export type CustomPracticeRegionMode = 'all' | 'block';
 export type CustomPracticeCountMode = 'uniform' | 'byPoint';
 
 export interface CustomPracticeSettings {
-  mode: CustomPracticeMode;
   yearRange: CustomPracticeYearRange;
-  regionMode: CustomPracticeRegionMode;
   accuracyMin: number;
   accuracyMax: number;
   countMode: CustomPracticeCountMode;
@@ -27,9 +26,7 @@ export interface CustomPracticeSettings {
 const CURRENT_YEAR = new Date().getFullYear();
 
 export const DEFAULT_CUSTOM_PRACTICE: CustomPracticeSettings = {
-  mode: 'practice',
   yearRange: 'all',
-  regionMode: 'all',
   accuracyMin: 0,
   accuracyMax: 100,
   countMode: 'uniform',
@@ -117,13 +114,10 @@ export function sanitizeCustomPractice(value: unknown): CustomPracticeSettings {
     }
   }
   return {
-    // 2026-12-02：已移除背题模式，旧设置一律按做题处理。
-    mode: 'practice',
     yearRange:
       raw['yearRange'] === '3y' || raw['yearRange'] === '5y' || raw['yearRange'] === '10y'
         ? raw['yearRange']
         : 'all',
-    regionMode: raw['regionMode'] === 'block' ? 'block' : 'all',
     accuracyMin: Number.isFinite(accuracyMin) ? accuracyMin : 0,
     accuracyMax: Number.isFinite(accuracyMax) ? accuracyMax : 100,
     countMode: raw['countMode'] === 'byPoint' ? 'byPoint' : 'uniform',
@@ -143,16 +137,37 @@ export function CustomPracticeDialog({
   section: 'xingce' | 'shenlun';
   initial: CustomPracticeSettings;
   onClose: () => void;
-  onSave: (settings: CustomPracticeSettings) => void;
+  onSave: (settings: CustomPracticeSettings) => void | Promise<void>;
 }): JSX.Element | null {
   const [draft, setDraft] = useState<CustomPracticeSettings>(initial);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(open, dialogRef);
+  // F19-20：保存失败（settings:set 抛错）不再静默吞掉，弹窗保持打开并显示原因
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const modules = section === 'xingce' ? XINGCE_MODULES : SHENLUN_MODULES;
 
   useEffect(() => {
-    if (open) setDraft(initial);
+    if (open) {
+      setDraft(initial);
+      setSaveError(null);
+      setSaving(false);
+    }
   }, [open, initial]);
 
   if (!open) return null;
+
+  const save = async (): Promise<void> => {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await onSave(draft);
+    } catch (e) {
+      setSaveError(`保存失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const set = <K extends keyof CustomPracticeSettings>(
     key: K,
@@ -177,6 +192,8 @@ export function CustomPracticeDialog({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label="自定义刷题设置"
@@ -211,41 +228,6 @@ export function CustomPracticeDialog({
               </button>
             ))}
           </div>
-        </section>
-
-        <section className="mt-3 rounded-lg border border-slate-200 p-4 dark:border-slate-700">
-          <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-            地区筛选
-            <span className="ml-2 text-[11px] font-normal text-slate-400">
-              {draft.regionMode === 'all' ? '不限制题目所属地区，所有题目都会出现' : '屏蔽指定地区题目'}
-            </span>
-          </h3>
-          <div className="mt-2 grid grid-cols-2 gap-2">
-            {(
-              [
-                ['all', '不限地区'],
-                ['block', '屏蔽地区']
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                className={`rounded-md border py-2 text-sm ${
-                  draft.regionMode === value
-                    ? 'border-[#4775FE] bg-blue-50 font-medium text-[#4775FE] dark:bg-blue-900/30 dark:text-blue-300'
-                    : 'border-slate-200 text-slate-600 dark:border-slate-600 dark:text-slate-300'
-                }`}
-                onClick={() => set('regionMode', value)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {draft.regionMode === 'block' && (
-            <p className="mt-2 text-[11px] text-slate-400">
-              屏蔽地区会排除该地区试卷中的专项题；专项题库有题目后按地区筛选生效。
-            </p>
-          )}
         </section>
 
         <section className="mt-3 rounded-lg border border-slate-200 p-4 dark:border-slate-700">
@@ -378,20 +360,27 @@ export function CustomPracticeDialog({
           )}
         </section>
 
+        {saveError !== null && (
+          <p role="alert" className="mt-3 text-center text-xs text-red-600 dark:text-red-400">
+            {saveError}
+          </p>
+        )}
         <div className="mt-5 flex items-center justify-center gap-3">
           <button
             type="button"
             className="rounded-full border border-slate-200 px-8 py-2 text-sm text-slate-600 hover:border-slate-300 dark:border-slate-600 dark:text-slate-300"
+            disabled={saving}
             onClick={onClose}
           >
             取消
           </button>
           <button
             type="button"
-            className="rounded-full bg-[#4775FE] px-8 py-2 text-sm font-medium text-white hover:bg-[#3563f0]"
-            onClick={() => onSave(draft)}
+            className="rounded-full bg-[#4775FE] px-8 py-2 text-sm font-medium text-white hover:bg-[#3563f0] disabled:opacity-60"
+            disabled={saving}
+            onClick={() => void save()}
           >
-            保存
+            {saving ? '保存中…' : '保存'}
           </button>
         </div>
       </div>

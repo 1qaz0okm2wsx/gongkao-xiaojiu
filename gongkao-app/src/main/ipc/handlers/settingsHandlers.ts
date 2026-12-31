@@ -5,11 +5,17 @@ import type { IpcMainInvokeEvent } from 'electron';
 import { app, dialog, shell } from 'electron';
 import { readFileSync } from 'node:fs';
 import type { IpcContract } from '../contract';
-import { getDb } from '@main/db/client';
-import { restoreDatabaseFromFile } from '@main/services/dbRestore';
+import { getDb, resolveDatabasePath } from '@main/db/client';
+import { discardRestoreSafetyCopies, restoreDatabaseFromFile } from '@main/services/dbRestore';
 import { resolvePersonalDataRoot } from '@main/services/personalDataService';
 import { issueFileToken } from '@main/services/fileAccessToken';
-import { scheduleUserDataExport } from '@main/services/userDataService';
+import {
+  getUserDataConflictStatus,
+  resetUserDataRuntimeState,
+  resolveUserDataConflictWithDb,
+  resolveUserDataConflictWithJson,
+  scheduleUserDataExport
+} from '@main/services/userDataService';
 import { runCloseRecovery } from '@main/closeRecovery';
 import { appKv } from '@main/db/schema';
 import { eq } from 'drizzle-orm';
@@ -122,15 +128,46 @@ export const settingsHandlers: Partial<{
     if (backupPath === undefined) {
       return { restored: false, dbPath: null };
     }
-    // 校验、建立安全副本、替换、重开与回滚都在 service 内完成；
+    // 校验、建立含 WAL 的安全副本、原子替换、重开与回滚都在 service 内完成；
     // 失败时抛出可读中文错误，当前数据保持可用。
-    const restored = restoreDatabaseFromFile(ctx, backupPath);
-    if (restored.restored) {
-      // 恢复的是 SQLite 缓存，不代表 user-data 真源也跟着回退。
-      // 清掉版本标记，下一次启动/关闭会检测到 JSON 更新，拒绝用旧缓存覆盖。
-      getDb().raw.prepare("DELETE FROM data_meta WHERE key = 'userdata.rev'").run();
-    }
+    // S-6：恢复后 service 会删 userdata.rev 并写入「冲突待确认」状态，
+    // 此后所有自动导出被拒绝，直到用户在界面选择以 JSON 或当前库为准。
+    resetUserDataRuntimeState();
+    const restored = restoreDatabaseFromFile(ctx, backupPath, { conflictReason: 'db-restore' });
     return restored;
+  },
+
+  /* ============================== 个人数据冲突（S-6） ============================== */
+
+  'userdata:conflictStatus': () => getUserDataConflictStatus(getDb()),
+
+  'userdata:resolveConflict': (payload) => {
+    const ctx = getDb();
+    if (payload.choice === 'json') {
+      // 「用桌面 JSON 覆盖当前库」：校验 JSON → 清个人表 → 导入 → 清冲突状态
+      const imported = resolveUserDataConflictWithJson(ctx);
+      discardRestoreSafetyCopies(resolveDatabasePath());
+      return {
+        ok: true,
+        imported: {
+          sessions: imported.sessions,
+          answers: imported.answers,
+          notes: imported.notes,
+          flags: imported.flags
+        }
+      };
+    }
+    // 「用当前库覆盖桌面 JSON」：数据库个人数据少于桌面 JSON 时必须显式确认
+    const status = getUserDataConflictStatus(ctx);
+    const manifestHasMore = (['sessions', 'answers', 'notes', 'flags'] as const).some(
+      (key) => (status.manifestCounts[key] ?? 0) > status.dbCounts[key]
+    );
+    if (manifestHasMore && payload.confirmOverwriteUserData !== true) {
+      throw new Error('当前数据库的个人数据少于桌面 JSON；若仍要用当前库覆盖桌面 JSON，请先明确确认');
+    }
+    const exported = resolveUserDataConflictWithDb(ctx, { allowEmpty: true });
+    discardRestoreSafetyCopies(resolveDatabasePath());
+    return { ok: true, exported: { counts: exported.counts } };
   },
 
   'app:openDataDir': async () => {

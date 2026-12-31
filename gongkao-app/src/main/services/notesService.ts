@@ -3,7 +3,7 @@
  * FTS5 可用时全文搜索，否则 LIKE 模糊查询。所有写操作同步 FTS 索引。
  */
 import { randomUUID } from 'node:crypto';
-import { and, eq, inArray, like, or, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, like, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { Note, NoteSummary, PageRes, NoteTargetType } from '@shared/types';
 import type { DbContext } from '@main/db/client';
 import { deleteNoteFts, syncNoteFts } from '@main/db/client';
@@ -27,20 +27,46 @@ function rowToNote(row: NoteRow): Note {
   };
 }
 
+function toNoteSummary(row: NoteRow): NoteSummary {
+  return {
+    id: row.id,
+    targetType: row.targetType,
+    targetId: row.targetId ?? null,
+    title: row.title,
+    excerpt: row.contentMarkdown.slice(0, 120),
+    updatedAt: row.updatedAt
+  };
+}
+
 export function listNotes(
   ctx: DbContext,
   req: NotesListReq
 ): PageRes<NoteSummary> {
   const { page, pageSize, filters } = req;
-  const conditions = [];
+  const base: SQL[] = [];
   if (filters.targetType !== undefined) {
-    conditions.push(eq(notes.targetType, filters.targetType));
+    base.push(eq(notes.targetType, filters.targetType));
   }
   if (filters.questionId !== undefined && filters.questionId.length > 0) {
-    conditions.push(eq(notes.targetId, filters.questionId));
+    base.push(eq(notes.targetId, filters.questionId));
+  }
+  // F-15：模块 / 时间筛选（规格：列表按模块 / 时间 / 关键词筛选）。
+  // 模块只对挂在题目上的笔记生效（notes.target_type='question' 且题目的 module 命中）。
+  if (filters.module !== undefined) {
+    base.push(
+      sql`EXISTS (SELECT 1 FROM questions q WHERE q.id = ${notes.targetId} AND ${notes.targetType} = 'question' AND q.module = ${filters.module})`
+    );
+  }
+  if (filters.sinceMs !== undefined) {
+    base.push(gte(notes.updatedAt, filters.sinceMs));
+  }
+  if (filters.untilMs !== undefined) {
+    base.push(lte(notes.updatedAt, filters.untilMs));
   }
 
   const keyword = filters.keyword?.trim() ?? '';
+  let rankOrderIds: string[] | null = null;
+  let keywordFallback: SQL | undefined;
   if (keyword.length > 0) {
     const kw = `%${keyword}%`;
     const likeCond = or(like(notes.title, kw), like(notes.contentMarkdown, kw));
@@ -56,17 +82,49 @@ export function listNotes(
         );
         const ids = rows.map((r) => r.note_id);
         // 纯符号等无法形成 trigram 的关键字 FTS 命中为空时，回退 LIKE 兜底
-        conditions.push(ids.length > 0 ? inArray(notes.id, ids) : likeCond);
+        if (ids.length > 0) rankOrderIds = ids;
+        else keywordFallback = likeCond;
       } catch (error) {
         // FTS 查询语法错误（如含特殊字符）时降级 LIKE
         console.warn('[notes] FTS query failed, fallback to LIKE:', error);
-        conditions.push(likeCond);
+        keywordFallback = likeCond;
       }
     } else {
-      conditions.push(likeCond);
+      keywordFallback = likeCond;
     }
   }
 
+  const offset = (page - 1) * pageSize;
+
+  // F-16：FTS 命中时保留 bm25 相关度顺序（旧实现只用 rank 取 id 集合、最终按 updated_at 排序，
+  // 相关度顺序完全丢失）。先按基础条件过滤命中集合，再按 rank 顺序分页取行。
+  if (rankOrderIds !== null) {
+    const baseWhere = base.length > 0 ? and(...base) : undefined;
+    const present = new Set<string>();
+    for (let i = 0; i < rankOrderIds.length; i += 500) {
+      const chunk = rankOrderIds.slice(i, i + 500);
+      const rows = ctx.orm
+        .select({ id: notes.id })
+        .from(notes)
+        .where(baseWhere !== undefined ? and(baseWhere, inArray(notes.id, chunk)) : inArray(notes.id, chunk))
+        .all();
+      for (const row of rows) present.add(row.id);
+    }
+    const rankedIds = rankOrderIds.filter((id) => present.has(id));
+    const total = rankedIds.length;
+    const pageIds = rankedIds.slice(offset, offset + pageSize);
+    if (pageIds.length === 0) return { items: [], total, page, pageSize };
+    const rows = ctx.orm.select().from(notes).where(inArray(notes.id, pageIds)).all();
+    const byId = new Map(rows.map((row) => [row.id, row] as const));
+    const items = pageIds
+      .map((id) => byId.get(id))
+      .filter((row): row is NoteRow => row !== undefined)
+      .map(toNoteSummary);
+    return { items, total, page, pageSize };
+  }
+
+  const conditions = [...base];
+  if (keywordFallback !== undefined) conditions.push(keywordFallback);
   const where = conditions.length > 0 ? and(...conditions) : undefined;
 
   const countRows = ctx.orm
@@ -82,17 +140,10 @@ export function listNotes(
     .where(where)
     .orderBy(sql`updated_at DESC`)
     .limit(pageSize)
-    .offset((page - 1) * pageSize)
+    .offset(offset)
     .all();
 
-  const items: NoteSummary[] = rows.map((r) => ({
-    id: r.id,
-    targetType: r.targetType,
-    targetId: r.targetId ?? null,
-    title: r.title,
-    excerpt: r.contentMarkdown.slice(0, 120),
-    updatedAt: r.updatedAt
-  }));
+  const items: NoteSummary[] = rows.map(toNoteSummary);
   return { items, total, page, pageSize };
 }
 
@@ -104,26 +155,33 @@ export function getNote(ctx: DbContext, id: string): Note | null {
 
 export function saveNote(ctx: DbContext, req: SaveNoteReq): string {
   const now = Date.now();
+  // F-3：空串表示「清空富文本结构」（从富文本切回 Markdown 模式保存），统一存 NULL
+  const normalizedContentJson = req.contentJson === '' ? null : req.contentJson;
+  // P2-57：笔记行与 FTS 索引写入必须在同一事务内（旧实现先提交笔记再单独写 FTS，
+  // 中途崩溃会把笔记留在库里而 FTS 行缺失/过期，搜索永久搜不到）。
   if (req.id !== undefined) {
-    const rows = ctx.orm.select().from(notes).where(eq(notes.id, req.id)).all();
-    const existing = rows[0];
-    if (existing === undefined) throw new Error(`笔记不存在: ${req.id}`);
-    ctx.orm
-      .update(notes)
-      .set({
-        targetType: req.targetType,
-        targetId: req.targetId,
-        title: req.title,
-        contentMarkdown: req.contentMarkdown,
-        contentJson: req.contentJson,
-        updatedAt: now
-      })
-      .where(eq(notes.id, req.id))
-      .run();
-    if (ctx.ftsAvailable) {
-      syncNoteFts(ctx.raw, req.id, req.title, req.contentMarkdown);
-    }
-    return req.id;
+    const noteId = req.id;
+    return ctx.raw.transaction(() => {
+      const rows = ctx.orm.select().from(notes).where(eq(notes.id, noteId)).all();
+      const existing = rows[0];
+      if (existing === undefined) throw new Error(`笔记不存在: ${noteId}`);
+      ctx.orm
+        .update(notes)
+        .set({
+          targetType: req.targetType,
+          targetId: req.targetId,
+          title: req.title,
+          contentMarkdown: req.contentMarkdown,
+          contentJson: normalizedContentJson,
+          updatedAt: now
+        })
+        .where(eq(notes.id, noteId))
+        .run();
+      if (ctx.ftsAvailable) {
+        syncNoteFts(ctx.raw, noteId, req.title, req.contentMarkdown);
+      }
+      return noteId;
+    })();
   }
   // 题目笔记一题一条：旧调用方若没带 id（重复点击保存/旧编辑器），直接更新已有笔记，
   // 不能每次插入新记录，否则错题/收藏/笔记列表会出现同一道题的多条笔记。
@@ -134,42 +192,59 @@ export function saveNote(ctx: DbContext, req: SaveNoteReq): string {
       )
       .get(req.targetId) as { id: string } | undefined;
     if (existing !== undefined) {
-      ctx.orm
-        .update(notes)
-        .set({
-          targetType: req.targetType,
-          targetId: req.targetId,
-          title: req.title,
-          contentMarkdown: req.contentMarkdown,
-          contentJson: req.contentJson,
-          updatedAt: now
-        })
-        .where(eq(notes.id, existing.id))
-        .run();
-      if (ctx.ftsAvailable) {
-        syncNoteFts(ctx.raw, existing.id, req.title, req.contentMarkdown);
-      }
-      return existing.id;
+      return ctx.raw.transaction(() => {
+        ctx.orm
+          .update(notes)
+          .set({
+            targetType: req.targetType,
+            targetId: req.targetId,
+            title: req.title,
+            contentMarkdown: req.contentMarkdown,
+            contentJson: normalizedContentJson,
+            updatedAt: now
+          })
+          .where(eq(notes.id, existing.id))
+          .run();
+        if (ctx.ftsAvailable) {
+          syncNoteFts(ctx.raw, existing.id, req.title, req.contentMarkdown);
+        }
+        return existing.id;
+      })();
     }
   }
   const id = randomUUID();
-  ctx.orm
-    .insert(notes)
-    .values({
-      id,
-      targetType: req.targetType,
-      targetId: req.targetId,
-      title: req.title,
-      contentMarkdown: req.contentMarkdown,
-      contentJson: req.contentJson,
-      createdAt: now,
-      updatedAt: now
-    })
-    .run();
-  if (ctx.ftsAvailable) {
-    syncNoteFts(ctx.raw, id, req.title, req.contentMarkdown);
-  }
+  ctx.raw.transaction(() => {
+    ctx.orm
+      .insert(notes)
+      .values({
+        id,
+        targetType: req.targetType,
+        targetId: req.targetId,
+        title: req.title,
+        contentMarkdown: req.contentMarkdown,
+        contentJson: normalizedContentJson,
+        createdAt: now,
+        updatedAt: now
+      })
+      .run();
+    if (ctx.ftsAvailable) {
+      syncNoteFts(ctx.raw, id, req.title, req.contentMarkdown);
+    }
+  })();
   return id;
+}
+
+/** P2-57：从 notes 表全量重建 FTS 索引（自愈入口；initFts 在检测到行数不一致时也会重建）。 */
+export function rebuildNoteFtsIndex(ctx: DbContext): number {
+  if (!ctx.ftsAvailable) return 0;
+  return ctx.raw.transaction(() => {
+    ctx.raw.exec('DELETE FROM notes_fts');
+    ctx.raw.exec(
+      `INSERT INTO notes_fts (note_id, title, content) SELECT id, title, content_markdown FROM notes`
+    );
+    const row = ctx.raw.prepare('SELECT COUNT(*) AS c FROM notes').get() as { c: number };
+    return row.c;
+  })();
 }
 
 export function deleteNotes(ctx: DbContext, ids: string[]): number {
@@ -208,6 +283,29 @@ export function listAllNotes(ctx: DbContext): Note[] {
   return rows.map(rowToNote);
 }
 
+/** P2-58：YAML 标量转义（换行/冒号/井号等按需加双引号并 JSON 转义，普通标题保持可读原文）。 */
+function yamlScalar(value: string): string {
+  if (value === '') return '""';
+  if (/[\n\r:#]/.test(value) || /^\s|\s$/.test(value) || /^[-?,[\]{}&*!|>'"%@`]/.test(value)) {
+    return JSON.stringify(value);
+  }
+  return value;
+}
+
+/** P2-58：单篇与批量导出共用同一套 Markdown（带 YAML front-matter）格式。 */
+export function noteToMarkdown(note: Note): string {
+  return [
+    '---',
+    `title: ${yamlScalar(note.title)}`,
+    `targetType: ${yamlScalar(note.targetType)}`,
+    `targetId: ${yamlScalar(note.targetId ?? '')}`,
+    `updatedAt: ${new Date(note.updatedAt).toISOString()}`,
+    '---',
+    '',
+    note.contentMarkdown
+  ].join('\n');
+}
+
 /**
  * 笔记打包为 zip buffer：每篇一个 .md（front-matter 记录类型/目标/更新时间）。
  * 纯函数（无 dialog/文件系统依赖），保存对话框与写盘由 handler 负责。
@@ -222,17 +320,7 @@ export async function buildNotesZipBuffer(items: Note[]): Promise<Buffer> {
     const seen = used.get(safe) ?? 0;
     used.set(safe, seen + 1);
     const name = seen === 0 ? `${seq}-${safe}.md` : `${seq}-${safe}-${seen + 1}.md`;
-    const md = [
-      '---',
-      `title: ${note.title}`,
-      `targetType: ${note.targetType}`,
-      `targetId: ${note.targetId ?? ''}`,
-      `updatedAt: ${new Date(note.updatedAt).toISOString()}`,
-      '---',
-      '',
-      note.contentMarkdown
-    ].join('\n');
-    zip.file(name, md, { date: new Date(note.updatedAt) });
+    zip.file(name, noteToMarkdown(note), { date: new Date(note.updatedAt) });
   });
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }

@@ -1,6 +1,0 @@
-
-[pdf-render] 20/96 ok=0 skip=10 fail=10
-[pdf-render] 40/96 ok=0 skip=10 fail=30
-[pdf-render] 60/96 ok=0 skip=10 fail=50
-[pdf-render] 80/96 ok=0 skip=10 fail=70
-[pdf-render] DONE ok=0 skip=11 fail=85 seconds=76

@@ -6,7 +6,7 @@
  * - 查重以 fingerprint 为唯一键，三种策略：skip / overwrite / keep。
  * - 本模块仅通过参数获得 DbContext（type-only import），纯计算部分可单测。
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { eq, inArray } from 'drizzle-orm';
 import { IMPORT_BATCH_SIZE } from '@shared/constants';
 import type {
@@ -92,14 +92,24 @@ function toRowValues(prepared: PreparedRow): {
 }
 
 /** 查找或创建标签，返回标签 id 列表 */
-function ensureTags(ctx: DbContext, names: readonly string[]): string[] {
+function ensureTags(
+  ctx: DbContext,
+  names: readonly string[],
+  cache?: Map<string, string>
+): string[] {
   const ids: string[] = [];
   for (const name of names) {
     const trimmed = name.trim();
     if (trimmed.length === 0) continue;
+    const cached = cache?.get(trimmed);
+    if (cached !== undefined) {
+      ids.push(cached);
+      continue;
+    }
     const existing = ctx.orm.select().from(tags).where(eq(tags.name, trimmed)).all();
     const found = existing[0];
     if (found !== undefined) {
+      cache?.set(trimmed, found.id);
       ids.push(found.id);
       continue;
     }
@@ -109,7 +119,10 @@ function ensureTags(ctx: DbContext, names: readonly string[]): string[] {
       .returning()
       .all();
     const created = inserted[0];
-    if (created !== undefined) ids.push(created.id);
+    if (created !== undefined) {
+      cache?.set(trimmed, created.id);
+      ids.push(created.id);
+    }
   }
   return ids;
 }
@@ -125,19 +138,38 @@ function clearTags(ctx: DbContext, questionId: string): void {
   ctx.orm.delete(questionTags).where(eq(questionTags.questionId, questionId)).run();
 }
 
-/** 生成不与现有指纹冲突的变体指纹（策略 keep：作为新题保留） */
-function makeKeepVariantFingerprint(ctx: DbContext, baseFingerprint: string): string {
+/**
+ * 生成不与现有指纹冲突的变体指纹（策略 keep：作为新题保留）。
+ * P2-44：同一 base 的已有 #keepN 一次范围查询缓存起来（走 fingerprint 唯一索引），
+ * 不再每次尝试都做一次全表 SELECT；新生成的候选也记入缓存供同批后续行使用。
+ */
+function makeKeepVariantFingerprint(
+  ctx: DbContext,
+  baseFingerprint: string,
+  cache: Map<string, Set<string>>
+): string {
+  let existing = cache.get(baseFingerprint);
+  if (existing === undefined) {
+    const prefix = `${baseFingerprint}#keep`;
+    const rows = queryAll<{ fingerprint: string }>(
+      ctx.raw,
+      'SELECT fingerprint FROM questions WHERE fingerprint >= ? AND fingerprint < ?',
+      [prefix, `${prefix}\uffff`]
+    );
+    existing = new Set(rows.map((row) => row.fingerprint));
+    cache.set(baseFingerprint, existing);
+  }
   for (let n = 1; n < 1000; n += 1) {
     const candidate = `${baseFingerprint}#keep${n}`;
-    const hit = ctx.orm
-      .select({ id: questions.id })
-      .from(questions)
-      .where(eq(questions.fingerprint, candidate))
-      .all();
-    if (hit.length === 0) return candidate;
+    if (!existing.has(candidate)) {
+      existing.add(candidate);
+      return candidate;
+    }
   }
   // 极端兜底：时间戳后缀
-  return `${baseFingerprint}#keep${Date.now()}`;
+  const fallback = `${baseFingerprint}#keep${Date.now()}`;
+  existing.add(fallback);
+  return fallback;
 }
 
 export type ProgressCallback = (progress: ImportProgress) => void;
@@ -156,6 +188,10 @@ interface ImportRun {
   totalRows: number;
   /** 进入 DTO 之前就失败的行（JSON/CSV 解析错误）：进度与批次审计必须计入 */
   preFailedCount: number;
+  /** P2-42：墓碑集合整次导入只解析一次（旧实现每个 200 行批次重新 JSON.parse 整份） */
+  deletedKeys: Set<string>;
+  /** P2-44：每个 base 指纹的 #keepN 占用集合缓存 */
+  keepVariantCache: Map<string, Set<string>>;
 }
 
 function createImportRun(
@@ -206,7 +242,9 @@ function createImportRun(
     batchId,
     totalBatches,
     totalRows,
-    preFailedCount: preFailed.length
+    preFailedCount: preFailed.length,
+    deletedKeys: readDeletedQuestionKeys(ctx),
+    keepVariantCache: new Map()
   };
 }
 
@@ -254,7 +292,24 @@ function processImportBatch(
     }
   }
 
-  const deletedKeys = readDeletedQuestionKeys(ctx);
+  const deletedKeys = run.deletedKeys;
+
+  // P2-41：本批所有标签名一次预取（旧实现每个标签名一次 SELECT，每行 N+1）
+  const tagCache = new Map<string, string>();
+  const tagNames = [
+    ...new Set(
+      batch
+        .flatMap((row) => row.dto.tags ?? [])
+        .map((name) => name.trim())
+        .filter((name) => name !== '')
+    )
+  ];
+  for (let offset = 0; offset < tagNames.length; offset += 500) {
+    const chunk = tagNames.slice(offset, offset + 500);
+    for (const row of ctx.orm.select().from(tags).where(inArray(tags.name, chunk)).all()) {
+      tagCache.set(row.name, row.id);
+    }
+  }
 
   ctx.orm.transaction(() => {
     for (let i = 0; i < batch.length; i += 1) {
@@ -285,7 +340,7 @@ function processImportBatch(
           if (externalId !== '') existingId = externalMap.get(externalId);
         }
         const rowValues = toRowValues(preparedRow);
-        const tagIds = ensureTags(ctx, preparedRow.dto.tags ?? []);
+        const tagIds = ensureTags(ctx, preparedRow.dto.tags ?? [], tagCache);
 
         if (existingId !== undefined) {
           if (strategy === 'skip') {
@@ -313,7 +368,11 @@ function processImportBatch(
             summary.overwritten += 1;
           } else {
             // keep：作为新题保留（使用变体指纹绕过唯一约束）
-            const variant = makeKeepVariantFingerprint(ctx, preparedRow.fingerprint);
+            const variant = makeKeepVariantFingerprint(
+              ctx,
+              preparedRow.fingerprint,
+              run.keepVariantCache
+            );
             const newId = randomUUID();
             ctx.orm
               .insert(questions)
@@ -418,6 +477,27 @@ function yieldToEventLoop(): Promise<void> {
  * @param preFailed 进入 DTO 前就失败的行（CSV 映射/JSON 解析错误）；
  *   必须计入 import_batches.total_rows / failed_count，否则审计记录与实际源行数对不上。
  */
+/** P2-18：导入中途抛错也要收尾批次行（写 finished_at），不能留下永远 finished_at=NULL 的幽灵批次 */
+function failImportRun(ctx: DbContext, run: ImportRun): void {
+  try {
+    const { summary, batchId } = run;
+    ctx.orm
+      .update(importBatches)
+      .set({
+        imported: summary.imported,
+        skipped: summary.skipped,
+        overwritten: summary.overwritten,
+        kept: summary.kept,
+        failedCount: summary.failed.length,
+        finishedAt: Date.now()
+      })
+      .where(eq(importBatches.id, batchId))
+      .run();
+  } catch (error) {
+    console.warn('[import] 导入异常后收尾批次行失败：', error);
+  }
+}
+
 export function executeImport(
   ctx: DbContext,
   dtos: readonly QuestionImportDto[],
@@ -428,8 +508,13 @@ export function executeImport(
   preFailed: readonly ImportRowError[] = []
 ): ImportSummary {
   const run = createImportRun(ctx, dtos, strategy, onProgress, batchMeta, preFailed);
-  for (let batchIndex = 0; batchIndex < run.totalBatches; batchIndex += 1) {
-    processImportBatch(ctx, run, batchIndex, strategy, preserveUserTags, onProgress);
+  try {
+    for (let batchIndex = 0; batchIndex < run.totalBatches; batchIndex += 1) {
+      processImportBatch(ctx, run, batchIndex, strategy, preserveUserTags, onProgress);
+    }
+  } catch (error) {
+    failImportRun(ctx, run);
+    throw error;
   }
   return finalizeImportRun(ctx, run, onProgress);
 }
@@ -445,9 +530,14 @@ export async function executeImportAsync(
   preFailed: readonly ImportRowError[] = []
 ): Promise<ImportSummary> {
   const run = createImportRun(ctx, dtos, strategy, onProgress, batchMeta, preFailed);
-  for (let batchIndex = 0; batchIndex < run.totalBatches; batchIndex += 1) {
-    await yieldToEventLoop();
-    processImportBatch(ctx, run, batchIndex, strategy, preserveUserTags, onProgress);
+  try {
+    for (let batchIndex = 0; batchIndex < run.totalBatches; batchIndex += 1) {
+      await yieldToEventLoop();
+      processImportBatch(ctx, run, batchIndex, strategy, preserveUserTags, onProgress);
+    }
+  } catch (error) {
+    failImportRun(ctx, run);
+    throw error;
   }
   return finalizeImportRun(ctx, run, onProgress);
 }
@@ -515,16 +605,15 @@ export function deleteImportBatch(ctx: DbContext, batchId: string, deleteQuestio
 
 /** 全库查重扫描：返回指纹重复的分组 */
 export function scanDuplicates(ctx: DbContext): Array<{ fingerprint: string; questionIds: string[]; preview: string }> {
-  const rows = ctx.orm
-    .select({ id: questions.id, stem: questions.stem })
-    .from(questions)
-    .all();
-  // 按「归一化题干」分组，而不是按 fingerprint：fingerprint 有唯一索引，
-  // 正常库里永远不可能重复，旧实现的全库查重永远返回空。内容包同题干题带
-  // fingerprintKey 会产生不同 fingerprint，但用户视角仍是重复题。
+  // P2-43：不再把整张 questions 表（id + 完整 stem）一次性 select().all() 进数组；
+  // 用 SQLite 游标逐行迭代，分组键用归一化题干的 sha256（64 字节 key）而不是整段题干，
+  // 50 万题时峰值内存大幅下降。fingerprint 字段返回归一化题干的 sha256 作为分组键。
+  const stmt = ctx.raw.prepare<[], { id: string; stem: string }>('SELECT id, stem FROM questions');
   const groups = new Map<string, { ids: string[]; preview: string }>();
-  for (const row of rows) {
-    const key = normalizeStem(row.stem);
+  for (const row of stmt.iterate()) {
+    const key = createHash('sha256')
+      .update(normalizeStem(row.stem), 'utf8')
+      .digest('hex');
     const list = groups.get(key);
     if (list !== undefined) {
       list.ids.push(row.id);

@@ -5,9 +5,7 @@ import {
 } from '@renderer/components/practice/CustomPracticeDialog';
 
 const settings: CustomPracticeSettings = {
-  mode: 'practice',
   yearRange: 'all',
-  regionMode: 'all',
   accuracyMin: 0,
   accuracyMax: 100,
   countMode: 'uniform',

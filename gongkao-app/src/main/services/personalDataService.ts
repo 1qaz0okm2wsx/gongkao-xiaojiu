@@ -29,8 +29,18 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { app } from 'electron';
 import type { DbContext } from '@main/db/client';
+import { stripDataImages } from '@shared/text';
 import { resolveSourceRoot } from './sourceLibraryService';
 import { wrongBookScopeSql } from './analytics';
+
+/** F-10：派生视图（给人看的 JSON）里剥离内嵌 base64 图片；数据库与 user-data 真源保持原样 */
+function stripDataImagesValue(value: unknown): unknown {
+  if (typeof value === 'string') return stripDataImages(value);
+  if (Array.isArray(value)) {
+    return value.map((item) => (typeof item === 'string' ? stripDataImages(item) : item));
+  }
+  return value;
+}
 
 interface PersonalCatalogEntry {
   subject: 'xingce' | 'shenlun';
@@ -296,10 +306,25 @@ function writeJsonAtomic(file: string, data: unknown): void {
     } finally {
       closeSync(fd);
     }
-    try {
-      renameSync(tmp, file);
-    } catch {
-      // Windows 杀毒/索引器偶发占用目标文件：复制覆盖后清理临时文件。
+    let renamed = false;
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      try {
+        renameSync(tmp, file);
+        renamed = true;
+        break;
+      } catch {
+        // P2-22：Windows 杀毒/索引器偶发占用目标文件 —— 先短间隔重试 rename
+        // （原子替换、旧文件保留到成功那一刻），多次仍失败才退化 copyFileSync。
+        if (attempt < 19) {
+          try {
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+    if (!renamed) {
       copyFileSync(tmp, file);
       unlinkSync(tmp);
     }
@@ -398,9 +423,9 @@ export function syncPersonalPaper(ctx: DbContext, paperDbId: string): string | n
       module: row.module,
       subModule: row.sub_module,
       type: row.type,
-      stem: row.stem,
-      correctAnswer: parseJsonColumn(row.correct_answer, ''),
-      explanation: row.explanation,
+      stem: stripDataImages(row.stem),
+      correctAnswer: stripDataImagesValue(parseJsonColumn(row.correct_answer, '')),
+      explanation: stripDataImages(row.explanation),
       userAnswer: latest === undefined ? null : parseJsonColumn(latest.user_answer, null),
       isCorrect: latest === undefined || latest.is_correct === null ? null : latest.is_correct === 1,
       attemptCount: attempted.length,
@@ -536,9 +561,9 @@ export function syncQuestionCollections(ctx: DbContext): void {
         module: String(row['module']),
         subModule: String(row['subModule'] ?? ''),
         type: String(row['type']),
-        stem: String(row['stem']),
-        correctAnswer: parseJsonColumn(row['correctAnswer'], ''),
-        explanation: String(row['explanation'] ?? ''),
+        stem: stripDataImages(String(row['stem'])),
+        correctAnswer: stripDataImagesValue(parseJsonColumn(row['correctAnswer'], '')),
+        explanation: stripDataImages(String(row['explanation'] ?? '')),
         attemptCount: Number(row['attemptCount'] ?? 0),
         wrongCount: Number(row['wrongCount'] ?? 0),
         lastAnsweredAt: row['lastAnsweredAt'] === null ? null : Number(row['lastAnsweredAt']),
@@ -596,9 +621,9 @@ export function syncQuestionCollections(ctx: DbContext): void {
         module: String(row['module']),
         subModule: String(row['subModule'] ?? ''),
         type: String(row['type']),
-        stem: String(row['stem']),
-        correctAnswer: parseJsonColumn(row['correctAnswer'], ''),
-        explanation: String(row['explanation'] ?? ''),
+        stem: stripDataImages(String(row['stem'])),
+        correctAnswer: stripDataImagesValue(parseJsonColumn(row['correctAnswer'], '')),
+        explanation: stripDataImages(String(row['explanation'] ?? '')),
         content: String(row['content'] ?? ''),
         updatedAt: Number(row['updatedAt'] ?? 0)
       }))
@@ -721,7 +746,7 @@ export function syncPracticeHistory(ctx: DbContext): void {
         module: q.module,
         subModule: q.subModule,
         type: q.type,
-        stem: q.stem,
+        stem: stripDataImages(q.stem),
         userAnswer: parseJsonColumn(q.userAnswer, null),
         isCorrect: q.isCorrect === null ? null : q.isCorrect === 1,
         answeredAt: q.answeredAt
